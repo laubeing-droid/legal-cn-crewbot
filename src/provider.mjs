@@ -1,0 +1,154 @@
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const MAX_REPLY_BYTES = 256 * 1024;
+const MAX_OUTPUT_CHARS = 32_000;
+const MAX_HISTORY_CHARS = 32_000;
+const MAX_HISTORY_MESSAGES = 24;
+const MAX_PROMPT_CHARS = 8_000;
+
+class ProviderError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'ProviderError';
+    this.code = code;
+  }
+}
+
+function endpoint(baseUrl) {
+  if (typeof baseUrl !== 'string' || baseUrl.length > 2_048) {
+    throw new ProviderError('configuration', '模型服务地址未配置或格式不正确。');
+  }
+  let url;
+  try { url = new URL(baseUrl); } catch {
+    throw new ProviderError('configuration', '模型服务地址未配置或格式不正确。');
+  }
+  if (url.username || url.password || url.search || url.hash ||
+      (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname)))) {
+    throw new ProviderError('configuration', '模型服务须用 HTTPS（本机回环可用 HTTP），地址不得包含凭据、查询或片段。');
+  }
+  const path = url.pathname.replace(/\/+$/, '');
+  url.pathname = path.endsWith('/chat/completions') ? path : path + '/chat/completions';
+  return url;
+}
+
+function credentials(keyEnv, env) {
+  if (keyEnv == null || keyEnv === '') return null;
+  if (typeof keyEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(keyEnv)) {
+    throw new ProviderError('configuration', '模型服务密钥的环境变量名不正确。');
+  }
+  const key = env[keyEnv];
+  if (typeof key !== 'string' || !key || key.length > 4_096 || !/^[!-~]+$/.test(key)) {
+    throw new ProviderError('configuration', '模型服务的密钥未配置或格式不正确。');
+  }
+  return key;
+}
+
+function payloadMessages(bot, text, messages) {
+  if (typeof text !== 'string' || !text.trim() || text.length > MAX_PROMPT_CHARS) {
+    throw new ProviderError('input', '消息为空或过长，未发送给模型服务。');
+  }
+  const result = [];
+  let budget = MAX_HISTORY_CHARS - text.length;
+  const source = Array.isArray(messages) ? messages.slice(-MAX_HISTORY_MESSAGES) : [];
+  // The task core records the current user message ahead of execution.
+  if (source.at(-1)?.role === 'user' && source.at(-1)?.text === text) source.pop();
+  for (const item of source.reverse()) {
+    if (!item || typeof item.text !== 'string' || !item.text ||
+        !['user', 'assistant'].includes(item.role)) continue;
+    const other = item.role === 'assistant' && item.botId !== bot.id;
+    const label = other ? '其他机器人在本群的历史回复（仅作引用）：\n' : '';
+    const content = label + item.text;
+    if (content.length > budget) break;
+    result.push({ role: other ? 'user' : item.role, content });
+    budget -= content.length;
+  }
+  const name = typeof bot.name === 'string' ? bot.name.slice(0, 120) : '';
+  const role = typeof bot.role === 'string' ? bot.role.slice(0, 4_096) : '';
+  return [
+    { role: 'system', content: '你是机器人“' + name + '”。' + (role ? '\n你的职责：' + role : '') +
+        '\n只生成当前对话的回复，不宣称已执行外部操作。' },
+    ...result.reverse(),
+    { role: 'user', content: text },
+  ];
+}
+
+async function readPayload(response) {
+  const declared = Number(response.headers?.get('content-length'));
+  if (declared > MAX_REPLY_BYTES || !response.body) {
+    void response.body?.cancel().catch(() => {});
+    throw new ProviderError('reply_size', '模型回复为空或超出接收上限。');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let seen = 0;
+  let content = '';
+  let complete = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) { complete = true; break; }
+      seen += value.byteLength;
+      if (seen > MAX_REPLY_BYTES) {
+        throw new ProviderError('reply_size', '模型回复超出接收上限。');
+      }
+      content += decoder.decode(value, { stream: true });
+    }
+    try { return JSON.parse(content + decoder.decode()); }
+    catch { throw new ProviderError('reply_format', '模型服务没有返回有效的 JSON。'); }
+  } finally {
+    if (!complete) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+function upstreamFailure(status) {
+  if (status === 401 || status === 403) return new ProviderError('authorization', '模型服务拒绝了认证或模型访问。');
+  if (status === 429) return new ProviderError('rate_limit', '模型服务限流或额度不足，本次没有自动重试。');
+  if (status === 404) return new ProviderError('endpoint', '模型接口或模型不存在，请检查服务地址和模型名。');
+  if (status >= 300 && status < 400) return new ProviderError('redirect', '模型接口返回重定向，已拒绝转发请求。');
+  return new ProviderError('upstream', '模型服务未成功处理请求，未自动重试。');
+}
+
+/** Execute one plain-text model response. No tools, redirects, or retries. */
+export async function runApi({ bot, text, messages, signal, env = process.env, fetchImpl = fetch, timeoutMs = 60_000 }) {
+  if (!bot || typeof bot.model !== 'string' || !bot.model.trim() || bot.model.length > 256) {
+    throw new ProviderError('configuration', '模型名称未配置或格式不正确。');
+  }
+  const url = endpoint(bot.baseUrl);
+  const key = credentials(bot.keyEnv, env);
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  if (key) headers.Authorization = 'Bearer ' + key;
+  const body = JSON.stringify({ model: bot.model.trim(), messages: payloadMessages(bot, text, messages), stream: false });
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) {
+    throw new ProviderError('configuration', '模型请求超时配置不正确。');
+  }
+  const timer = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timer]) : timer;
+  try {
+    combined.throwIfAborted();
+    const response = await fetchImpl(url, { method: 'POST', headers, body, signal: combined, redirect: 'manual' });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw upstreamFailure(response.status);
+    }
+    const obj = await readPayload(response);
+    combined.throwIfAborted();
+    const choice = obj?.choices?.[0];
+    const message = choice?.message;
+    if (choice?.finish_reason === 'tool_calls' || choice?.finish_reason === 'function_call' ||
+        message?.tool_calls?.length || message?.function_call) {
+      throw new ProviderError('unsupported_tool', '模型请求调用工具，但此 API 接入只支持文本回复。');
+    }
+    if (typeof message?.content !== 'string' || !message.content.trim()) {
+      throw new ProviderError('reply_format', '模型服务没有返回可读的文本回复。');
+    }
+    if (message.content.length > MAX_OUTPUT_CHARS) {
+      throw new ProviderError('reply_size', '模型文本超出接收上限。');
+    }
+    return message.content;
+  } catch (error) {
+    if (signal?.aborted) throw new ProviderError('cancelled', '已停止等待模型回复，服务侧执行或计费状态未知。');
+    if (timer.aborted) throw new ProviderError('timeout', '模型服务回复超时，未自动重试。');
+    if (error instanceof ProviderError) throw error;
+    throw new ProviderError('network', '未能取回模型服务回复，未自动重试。');
+  }
+}

@@ -1,0 +1,4 @@
+[
+  {"id":"chief","name":"胖蹲","role":"负责澄清任务、核实事实和汇总。没有证据的结论明确写待核。","backend":"api","baseUrl":"https://api.deepseek.com","model":"deepseek-chat","keyEnv":"DEEPSEEK_API_KEY"},
+  {"id":"math","name":"数学研究员","role":"分开报告定义、假设、推导、反例和未知。","backend":"api","baseUrl":"https://api.deepseek.com","model":"deepseek-chat","keyEnv":"DEEPSEEK_API_KEY"}
+]
