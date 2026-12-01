@@ -90,6 +90,18 @@ export async function createSnapshot(source, snapshotDirectory) {
     try {
       const mode = snapshot.prepare('PRAGMA journal_mode=DELETE').get().journal_mode;
       if (mode !== 'delete') throw new Error('Could not finalize snapshot journal mode');
+      // A portable copy must not impersonate the live process or run queued work after restore.
+      if(snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_owner'").get()){
+        snapshot.exec('BEGIN IMMEDIATE');
+        try{
+          snapshot.exec('DELETE FROM runtime_owner');
+          if(snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks'").get()){
+            snapshot.prepare("UPDATE tasks SET status='interrupted',error=?,updated_at=? WHERE status IN ('queued','running','stopping')")
+              .run('从备份恢复：请先核对原任务，再决定是否续办。',new Date().toISOString());
+          }
+          snapshot.exec('COMMIT');
+        }catch(e){snapshot.exec('ROLLBACK');throw e;}
+      }
     } finally { snapshot.close(); }
     await quietSnapshot(path);
     await sealFile(path);

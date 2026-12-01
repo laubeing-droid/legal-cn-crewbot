@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { lstat, mkdir, readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const MAX_PROMPT = 32_000;
@@ -18,6 +18,19 @@ const inside = (root, child) => {
 const absolute = (p) => typeof p === 'string' && path.isAbsolute(p) && !INVALID_PATH.test(p);
 const interrupted = () => new DOMException('DSH 已停止等待；本地进程已退出，远端调用可能已发生。', 'AbortError');
 const permissionRoot = (dir) => path.join(dir, '*');
+const BWRAP_VERSION = '0.2.2-rc.5';
+// Exact names from the installed rc.5 dsh-base composition. Remove all
+// model-facing tool registrations. Retain core tool registry and executor.
+const DISABLE = [
+  'tool-plugin-manager', 'plugin-manager', 'tool-working-directory', 'tool-bash',
+  'tool-pwsh', 'tool-jobs', 'tool-fs', 'tool-fs-search', 'tool-skill', 'tool-agent-team',
+  'tool-subagent-control', 'tool-subagent', 'tool-subagent-fork', 'tool-workflow',
+  'tool-todo', 'tool-goal', 'tool-web', 'subagent-spawn-in-process',
+  'subagent-fork-in-process', 'ptc-runtime', 'workflow-ptc', 'web', 'web-search-deepseek',
+  'web-deepseek-api', 'web-fetch-http', 'otel', 'session-telemetry-otel', 'session-title-llm', 'llm-retry',
+];
+const PATCH = DISABLE.map((name) => '- id: ' + name + '\n  disabled: true\n').join('');
+
 
 async function childDir(root, ...segments) {
   const dir = path.join(root, ...segments);
@@ -86,7 +99,62 @@ async function paths(env, bot) {
     if (!env[bot.keyEnv]) throw problem('DSH 缺少指定的模型密钥。');
     childEnv.DEEPSEEK_API_KEY = env[bot.keyEnv];
   }
-  return { entry, install, state, work, childEnv };
+  const mode = env.PANGDUN_DSH_ISOLATION;
+  if (mode != null && mode !== 'linux-bwrap') throw problem('DSH 隔离模式未知。');
+  if (mode === 'linux-bwrap') {
+    if (process.platform !== 'linux' || metadata.version !== BWRAP_VERSION) {
+      throw problem('此 DSH 隔离执行模式只适配 Linux 和指定的 0.2.2-rc.5。');
+    }
+    const bwrap = '/usr/bin/bwrap';
+    if (!(await stat(bwrap)).isFile()) throw problem('DSH 缺少 Linux 隔离执行器。');
+    const policy = path.join(work, '.pangdun-text-policy.yml');
+    try { await writeFile(policy, PATCH, { flag: 'wx', mode: 0o600 }); }
+    catch (error) { if (error?.code !== 'EEXIST') throw error; }
+    if (await realpath(policy) !== policy || (await stat(policy)).size !== Buffer.byteLength(PATCH) ||
+        await readFile(policy, 'utf8') !== PATCH) throw problem('DSH 文本隔离规则不匹配。');
+    const sandboxEnv = {
+      HOME: '/data/home', USERPROFILE: '/data/home', DSH_HOME: '/data/home',
+      DSH_AGENTS_HOME: '/data/home/agents', XDG_CONFIG_HOME: '/data/home/config',
+      XDG_DATA_HOME: '/data/home/data', APPDATA: '/data/home', LOCALAPPDATA: '/data/home',
+      TMPDIR: '/data/tmp', TEMP: '/data/tmp', TMP: '/data/tmp', LANG: 'C.UTF-8',
+    };
+    if (childEnv.DEEPSEEK_API_KEY) sandboxEnv.DEEPSEEK_API_KEY = childEnv.DEEPSEEK_API_KEY;
+    if (env.PANGDUN_DSH_LOOPBACK_BASE_URL != null) {
+      let url;
+      try { url = new URL(env.PANGDUN_DSH_LOOPBACK_BASE_URL); } catch {}
+      if (!url || url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port ||
+          url.username || url.password || url.search || url.hash) {
+        throw problem('合成模型地址只能是显式端口的 127.0.0.1 HTTP 地址。');
+      }
+      sandboxEnv.DEEPSEEK_BASE_URL = url.href;
+    }
+    const argv = [
+      '--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts',
+      '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+      '--ro-bind', '/usr', '/usr', '--ro-bind-try', '/lib', '/lib',
+      '--ro-bind-try', '/lib64', '/lib64', '--ro-bind-try', '/etc/resolv.conf', '/etc/resolv.conf',
+      '--ro-bind-try', '/etc/nsswitch.conf', '/etc/nsswitch.conf', '--ro-bind-try', '/etc/hosts', '/etc/hosts',
+      '--ro-bind-try', '/etc/ssl/certs', '/etc/ssl/certs',
+      '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
+      '--ro-bind', process.execPath, '/runtime/node', '--ro-bind', install, '/install',
+      '--bind', state, '/data', '--ro-bind', policy, '/policy.yml', '--chdir', '/data/work',
+      '/runtime/node', '/install/node_modules/@deepseek-ai/dsh/lib/bin.js',
+      '--patch', '/policy.yml', ...CLI_ARGS,
+    ];
+    return { command: bwrap, args: argv, work, childEnv: sandboxEnv };
+  }
+  if (metadata.version === BWRAP_VERSION) {
+    throw problem('实际 DSH 版本需要 Linux 隔离执行模式；本机请先用直连 API。');
+  }
+  // Conservative fallback, intentionally never enables native addons or
+  // subprocesses. Real rc.5 needs a native loader, so it needs Linux mode.
+  return { command: process.execPath, args: [
+    '--permission',
+    '--allow-fs-read=' + install, '--allow-fs-read=' + permissionRoot(install),
+    '--allow-fs-read=' + state, '--allow-fs-read=' + permissionRoot(state),
+    '--allow-fs-write=' + state, '--allow-fs-write=' + permissionRoot(state),
+    entry, ...CLI_ARGS,
+  ], work, childEnv };
 }
 
 function promptFor(bot, text, messages) {
@@ -110,16 +178,12 @@ function promptFor(bot, text, messages) {
   throw problem('DSH 任务超出长度上限。');
 }
 
-function execute({ entry, install, state, work, childEnv }, input, signal, timeoutMs) {
+function execute({ command, args, work, childEnv }, input, signal, timeoutMs) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(interrupted());
-    const child = spawn(process.execPath, [
-      '--permission',
-      '--allow-fs-read=' + install, '--allow-fs-read=' + permissionRoot(install),
-      '--allow-fs-read=' + state, '--allow-fs-read=' + permissionRoot(state),
-      '--allow-fs-write=' + state, '--allow-fs-write=' + permissionRoot(state),
-      entry, ...CLI_ARGS,
-    ], { cwd: work, env: childEnv, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(command, args, {
+      cwd: work, env: childEnv, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    });
     let cause, elapsed, force, stdout = [], out = 0, err = 0;
     const terminate = (why) => {
       if (cause) return;

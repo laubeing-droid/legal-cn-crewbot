@@ -26,6 +26,7 @@
       <div id="timeline" class="timeline" tabindex="0" aria-label="会话消息"><div id="messages" class="messages" aria-live="polite"></div><div id="tasks" class="tasks" aria-label="任务"></div></div>
       <form id="composer" class="composer">
         <div class="routing"><label for="recipient">派给</label><select id="recipient" aria-label="选择接收消息的机器人"></select><span id="route-hint"></span></div>
+        <div id="handoff" class="routing" hidden><span id="handoff-label"></span><button id="cancel-handoff" class="quiet" type="button">取消转交</button></div>
         <div class="compose-row"><textarea id="draft" rows="2" maxlength="12000" placeholder="发消息或交办一件事…" aria-label="消息" required></textarea><button id="send" class="primary" type="submit">发送</button></div>
         <p id="compose-error" class="error" role="alert"></p>
       </form>

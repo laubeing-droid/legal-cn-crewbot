@@ -88,3 +88,31 @@ test('two restores racing for one file publish only once without replacing the w
   try { assert.equal(db.prepare('SELECT count(*) AS rows FROM tasks').get().rows, 1); }
   finally { db.close(); }
 });
+
+test('live app snapshot loses process ownership and will not resume work automatically',async t=>{
+  const {createCore}=await import('../src/core.mjs');
+  const {mkdtemp,mkdir,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const root=await mkdtemp(join(tmpdir(),'pangdun-live-backup-'));
+  const bots=[{id:'chief',name:'胖蹲'}];
+  let began, calls=0;
+  const started=new Promise(resolve=>{began=resolve;});
+  const live=createCore({dbPath:join(root,'live.sqlite'),bots,run:({signal})=>new Promise((resolve,reject)=>{
+    signal.addEventListener('abort',()=>reject(new Error('stop')),{once:true});began();
+  })});
+  let reopened;
+  t.after(async()=>{await reopened?.close();await live.close();await rm(root,{recursive:true,force:true});});
+  const task=live.submit({roomId:'dm:chief',text:'synthetic one',requestId:'one'});
+  await started;
+  const second=live.submit({roomId:'dm:chief',text:'synthetic two',requestId:'two'});
+  await createSnapshot(join(root,'live.sqlite'),join(root,'snapshot'));
+  await mkdir(join(root,'recover'));
+  await restoreSnapshot(join(root,'snapshot'),join(root,'recover','pangdun.sqlite'));
+  reopened=createCore({dbPath:join(root,'recover','pangdun.sqlite'),bots,run:async()=>{calls++;return 'not expected';}});
+  assert.equal(reopened.getTask(task.id).status,'interrupted');
+  assert.equal(reopened.getTask(second.id).status,'interrupted');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,0);
+  assert.equal(live.getTask(task.id).status,'running');
+});

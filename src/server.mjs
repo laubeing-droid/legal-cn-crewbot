@@ -4,6 +4,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore } from './core.mjs';
 import { runApi } from './provider.mjs';
+import { resolveLeadingMentions } from './routing.mjs';
 
 const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']]]);
 const privateKeys = ['baseUrl','keyEnv'];
@@ -53,10 +54,11 @@ async function dispatch(input) {
   await wait(1600,input.signal);
   return '【合成验收，未调用真实模型】'+input.bot.name+'收到：'+input.text;
 }
+const isLoopbackHost = host => /^(127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(host);
 function requestHost(req, allowed) {
   const host=req.headers.host;
   if (!host) return false;
-  return /^(127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(host) || allowed.some(u=>new URL(u).host===host);
+  return isLoopbackHost(host) || allowed.some(u=>new URL(u).host===host);
 }
 
 export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,run,synthetic=false,allowedOrigins=originsFor()}) {
@@ -89,7 +91,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       try {
         if (!requestHost(req,allowedOrigins)) throw err(403,'此访问地址未获配置');
         const origin=req.headers.origin;
-        if (origin && origin!=='http://'+req.headers.host && !allowedOrigins.includes(origin)) throw err(403,'此来源未获配置');
+        if (origin && !((isLoopbackHost(req.headers.host) && origin==='http://'+req.headers.host) || (allowedOrigins.includes(origin) && new URL(origin).host===req.headers.host))) throw err(403,'此来源未获配置');
         const p=new URL(req.url,'http://localhost').pathname;
         if(req.method==='GET'&&assets.has(p)){
           const [name,type]=assets.get(p);
@@ -105,8 +107,20 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           const id=decodeURIComponent(m[1]);
           if(req.method==='GET'&&!m[2]){const room=core.getRoom(id);return room?json(200,viewRoom(room)):json(404,{error:'未找到会话'});}
           if(req.method==='POST'&&m[2]){
-            const {text,botId,requestId}=await body(req);
-            return json(202,viewTask(core.submit({roomId:id,text,botId,requestId})));
+            let {text,botId,botIds,requestId,sourceTaskId}=await body(req);
+            if(!botId && botIds===undefined && typeof text==='string' && text.startsWith('@')){
+              const room=core.getRoom(id);
+              if(room?.kind==='group'){
+                const mentions=resolveLeadingMentions(text,room.members,visible);
+                if(mentions.length===0)throw err(400,'找不到明确的群成员；请从接话人列表选');
+                if(mentions.length===1)botId=mentions[0]; else botIds=mentions;
+              }
+            }
+            if(botIds!==undefined){
+              if(botId||sourceTaskId)throw err(400,'只能指定一种接话方式；转交须单独选一个人');
+              return json(202,{tasks:core.submitMany({roomId:id,text,botIds,requestId}).map(viewTask)});
+            }
+            return json(202,viewTask(core.submit({roomId:id,text,botId,requestId,sourceTaskId})));
           }
         }
         m=/^\/api\/tasks\/([^/]+)(?:\/(stop|resume))?$/.exec(p);

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { createServer, request as rawHttp } from 'node:http';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer } from '../src/server.mjs';
@@ -33,11 +33,11 @@ async function until(fn, label) {
   } while (Date.now() < expiry);
   assert.fail('未观察到：' + label);
 }
-async function fixture(t, run, configuredBots = bots) {
+async function fixture(t, run, configuredBots = bots, options = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'pangdun-http-'));
   let server;
   async function open() {
-    server = await startServer({ dataDir, token: ownerToken, bots: configuredBots, host: '127.0.0.1', port: 0, run });
+    server = await startServer({ dataDir, token: ownerToken, bots: configuredBots, host: '127.0.0.1', port: 0, run, ...options });
   }
   async function close() {
     const current = server;
@@ -70,7 +70,7 @@ async function fixture(t, run, configuredBots = bots) {
   }
   async function submit(roomId, body) { const r = await request(roomPath(roomId) + '/messages', { body }); ok(r); return taskBody(r); }
   const id = newBot => ({ text: newBot, requestId: randomUUID() });
-  return { request, open, close, getRoom, getTaskState, submit, id };
+  return { request, open, close, getRoom, getTaskState, submit, id, url: () => server.url };
 }
 
 test('HTTP：登录、手机网页、私聊隔离、群成员与定向回复', async t => {
@@ -279,4 +279,65 @@ test('HTTP：从真实应用入口路由到可配置兼容 API（仅本机合成
   await f.getTaskState(id, failure.id, ['failed']);
   assert.equal(received.length, 2);
   assert.doesNotMatch(JSON.stringify(await f.getRoom(id)), /合成敏感上游错误/);
+});
+
+test('HTTP：环回监听；私网入口的 Host、来源与访问口令边界', async t => {
+  const originA = 'https://pangdun-a.example.test';
+  const originB = 'https://pangdun-b.example.test';
+  const f = await fixture(t, async () => '合成回执', bots.map(bot => ({ ...bot, keyEnv: 'SYNTHETIC_PRIVATE_PROVIDER_KEY' })), { allowedOrigins: [originA, originB] });
+  // Test the app boundary directly; fetch may rewrite a custom Host.
+  const req = (host, origin, token = ownerToken) => new Promise((resolve, reject) => {
+    const outbound = rawHttp(new URL('/api/state', f.url()), {
+      headers: { ...(host ? { host } : {}), ...(origin ? { origin } : {}), ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      signal: AbortSignal.timeout(2500),
+    }, response => {
+      const chunks = [];
+      response.on('data', part => chunks.push(part));
+      response.on('end', () => resolve({ status: response.statusCode, raw: Buffer.concat(chunks).toString() }));
+      response.on('error', reject);
+    });
+    outbound.on('error', reject);
+    outbound.end();
+  });
+  assert.equal((await req('other.example.test')).status, 403);
+  assert.equal((await req(null, 'https://other.example.test')).status, 403);
+  assert.equal((await req('pangdun-a.example.test', originA, null)).status, 401);
+  const correct = await req('pangdun-a.example.test', originA);
+  ok(correct);
+  assert.doesNotMatch(correct.raw, /baseUrl|keyEnv|SYNTHETIC_PRIVATE_PROVIDER_KEY|127[.]0[.]0[.]1:1/);
+  assert.equal((await req('pangdun-a.example.test', 'http://pangdun-a.example.test')).status, 403);
+  assert.equal((await req('pangdun-a.example.test', originB)).status, 403);
+  const page = await f.request('/', { token: null });
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.match(page.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+  await assert.rejects(() => startServer({ dataDir: 'not-created', token: ownerToken, bots, host: '0.0.0.0' }), /环回/);
+});
+
+test('HTTP：连续点名多位只写一条人类消息，每位独立；结果可在同群有据转交', async t => {
+  const calls=[];
+  const f=await fixture(t,async ({bot,text,messages})=>{
+    calls.push({bot:bot.id,text,messages});
+    return '合成回执 '+bot.id+' '+text;
+  });
+  const group=roomBody(await f.request('/api/groups',{body:{name:'复核小组',members:['chief','math','history']}}));
+  const body={text:'@数学，@文史：各自给一个初步判断',requestId:randomUUID()};
+  const first=await f.request(roomPath(group.id)+'/messages',{body});
+  assert.equal(first.status,202);
+  const ids=first.body.tasks.map(x=>x.id);
+  assert.deepEqual(first.body.tasks.map(x=>x.botId),['math','history']);
+  const again=await f.request(roomPath(group.id)+'/messages',{body});
+  assert.deepEqual(again.body.tasks.map(x=>x.id),ids);
+  const changed=await f.request(roomPath(group.id)+'/messages',{body:{...body,text:'另一个意思'}});
+  assert.equal(changed.status,409);
+  await Promise.all(ids.map(id=>f.getTaskState(group.id,id,['complete'])));
+  assert.equal((await f.getRoom(group.id)).messages.filter(m=>m.role==='user').length,1);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].messages.length,0,'同批任务不把前一位的回答当自己的上下文');
+  const handoff=await f.submit(group.id,{text:'汇总数学回执',botId:'chief',sourceTaskId:ids[0],requestId:randomUUID()});
+  const result=await f.getTaskState(group.id,handoff.id,['complete']);
+  assert.equal(result.sourceTaskId,ids[0]);
+  assert.equal(calls.length,3);
+  assert.match(calls[2].messages.at(-1).text,/同群转交的上一步回执.*\n合成回执 math/u);
+  const reject=await f.request('/api/rooms/dm%3Achief/messages',{body:{text:'不要外传',sourceTaskId:ids[0],requestId:randomUUID()}});
+  assert.equal(reject.status,400);
 });

@@ -79,3 +79,4 @@ dialog::backdrop{background:#090c0ce0}
   .routing{gap:5px}
   .routing select{max-width:68%}
 }
+.reply-button{margin-top:.25rem;padding:.2rem .45rem;font-size:.73rem}

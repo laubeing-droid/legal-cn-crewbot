@@ -81,6 +81,14 @@ function directory(force = false) {
   }
 }
 
+const handoffs = new Map();
+function displayHandoff() {
+  const src=handoffs.get(roomId);
+  $("handoff").hidden=!src;
+  $("handoff-label").textContent=src ? "转交 "+botLabel(src.botId)+" 的上一步结果。请选接手人并写交代。" : "";
+}
+$("cancel-handoff").addEventListener("click",()=>{handoffs.delete(roomId);displayHandoff();});
+
 function roomHeader(room) {
   const isGroup = room.kind === "group";
   $("room-name").textContent = room.name;
@@ -98,7 +106,7 @@ function roomHeader(room) {
     if (options.some((o)=>o.value === before)) select.value = before;
   }
   select.disabled = !isGroup;
-  $("route-hint").textContent = isGroup ? "只由选中的机器人接话" : "";
+  $("route-hint").textContent = isGroup ? "可以在开头连续 @ 多个群成员" : "";
 }
 
 function makeOption(value,label) { const opt = make("option","",label); opt.value=value; return opt; }
@@ -118,7 +126,7 @@ function selectRoom(id) {
   $("recipient").dataset.signature="";
   $("recipient").value="";
   $("draft").value=drafts.get(id)?.text || "";
-  roomHeader(room); directory();
+  roomHeader(room); displayHandoff(); directory();
   $("messages").replaceChildren(make("p","empty","正在加载会话…"));
   $("tasks").replaceChildren();
   if (roomCache.has(id)) renderRoom(roomCache.get(id),true);
@@ -140,6 +148,12 @@ function renderRoom(room, newRoom = false) {
     const who = mine ? "你" : botLabel(authorId);
     const node=make("article","msg" + (mine?" mine":""));
     node.append(make("p","meta",[who,stamp(m.createdAt)].filter(Boolean).join(" · ")),make("div","bubble",m.text));
+    if(!mine && room.kind==="group" && room.members.includes(authorId)){
+      const reply=make("button","quiet reply-button","回复 "+who);
+      reply.type="button";
+      reply.addEventListener("click",()=>{ $("recipient").value=authorId; snapshotDraft(); $("draft").focus(); });
+      node.append(reply);
+    }
     return node;
   });
   $("messages").replaceChildren(...(messageNodes.length ? messageNodes : [make("p","empty","还没有消息。")]));
@@ -155,6 +169,14 @@ function renderRoom(room, newRoom = false) {
       button.addEventListener("click",()=>doTaskAction(task, action, button));
       head.append(button);
     }
+    if(s==="complete" && room.kind==="group" && room.members.some(id=>id!==task.botId)){
+      const button=make("button","quiet","转交");
+      button.type="button";
+      button.addEventListener("click",()=>{
+        handoffs.set(room.id,task); $("recipient").value=""; snapshotDraft(); displayHandoff(); $("draft").focus();
+      });
+      head.append(button);
+    }
     card.append(head);
     if (task.error) card.append(make("p","error",task.error));
     return card;
@@ -166,7 +188,7 @@ function renderRoom(room, newRoom = false) {
 async function doTaskAction(task, action, button) {
   if (taskActions.has(task.id)) return;
   const s=task.state || task.status;
-  if (action==="resume" && ["interrupted","uncertain","failed"].includes(s) && !window.confirm("请先确认上一轮没有完成。续办可能重新请求模型，是否继续？")) return;
+  if (action==="resume" && ["stopped","interrupted","uncertain","failed"].includes(s) && !window.confirm("请先确认上一轮没有完成。续办可能重新请求模型，是否继续？")) return;
   const current=roomId, generation=epoch;
   taskActions.add(task.id); button.disabled=true;
   try {
@@ -252,28 +274,27 @@ $("composer").addEventListener("submit",async (e)=>{
   if (!text) return;
   const room=rooms.find((r)=>r.id===id);
   if (room?.kind==="group") {
-    const named=room.members.map((id)=>({id,name:botLabel(id)})).sort((a,b)=>b.name.length-a.name.length).find((b)=>{
-      const prefix="@"+b.name;
-      return text===prefix || (text.startsWith(prefix) && /^[\s:：,，]/u.test(text.slice(prefix.length)));
-    });
-    if (!botId && named) botId=named.id;
-    if (!botId && !room.members.includes("chief")) {
+    if (!botId && !text.startsWith("@") && !room.members.includes("chief")) {
       $("compose-error").textContent="群里没有胖蹲，请选一个接话的机器人。"; return;
     }
   }
+  const sourceTaskId=handoffs.get(id)?.id;
+  if(sourceTaskId && (!botId || botId===handoffs.get(id)?.botId)){
+    $("compose-error").textContent="请选择另一位群成员接手。";return;
+  }
   const previous=pending.get(id);
-  const key=previous?.text===text && previous.botId===botId ? previous.requestId : requestId();
-  pending.set(id,{text,botId,requestId:key});
+  const key=previous?.text===text && previous.botId===botId && previous.sourceTaskId===sourceTaskId ? previous.requestId : requestId();
+  pending.set(id,{text,botId,sourceTaskId,requestId:key});
   $("send").disabled=true; $("compose-error").textContent="";
   try {
-    await api("/api/rooms/"+encodeURIComponent(id)+"/messages",{text, ...(botId ? {botId}:{}), requestId:key});
+    await api("/api/rooms/"+encodeURIComponent(id)+"/messages",{text, ...(botId ? {botId}:{}), ...(sourceTaskId ? {sourceTaskId}:{}), requestId:key});
     if (generation!==epoch) return;
     if (roomId===id && $("draft").value.trim()===text) {
       $("draft").value=""; snapshotDraft();
     } else if (drafts.get(id)?.text.trim()===text && roomId!==id) {
       drafts.set(id,{...drafts.get(id),text:""});
     }
-    pending.delete(id); if(roomId===id) await pollRoom();
+    pending.delete(id); if(handoffs.get(id)?.id===sourceTaskId)handoffs.delete(id); if(roomId===id){displayHandoff();await pollRoom();}
   } catch (e) {
     if (generation!==epoch) return;
     if (!e.uncertain) pending.delete(id);
