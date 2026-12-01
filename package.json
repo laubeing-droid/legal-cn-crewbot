@@ -1,1 +1,1 @@
-{"name":"pangdun-desk","version":"0.1.0","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node src/cli.mjs","test":"node --test"}}
+{"name":"crewbot","version":"0.2.0-dev","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node src/cli.mjs","test":"node --test"}}

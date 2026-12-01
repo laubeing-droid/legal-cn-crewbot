@@ -98,7 +98,7 @@ function roomHeader(room) {
   const select = $("recipient");
   const before = drafts.get(room.id)?.to ?? select.value;
   const options = [];
-  if (isGroup) options.push(makeOption("", room.members.includes("chief") ? "默认（胖蹲）" : "请选择群成员"));
+  if (isGroup) options.push(makeOption("", room.members.find(id=>byId.get(id)?.primary) ? "默认（"+botLabel(room.members.find(id=>byId.get(id)?.primary))+"）" : "请选择群成员"));
   for (const id of room.members) options.push(makeOption(id, isGroup ? "@" + botLabel(id) : botLabel(id)));
   const next = JSON.stringify(options.map((o)=>[o.value,o.textContent]));
   if (select.dataset.signature !== next) {
@@ -274,8 +274,8 @@ $("composer").addEventListener("submit",async (e)=>{
   if (!text) return;
   const room=rooms.find((r)=>r.id===id);
   if (room?.kind==="group") {
-    if (!botId && !text.startsWith("@") && !room.members.includes("chief")) {
-      $("compose-error").textContent="群里没有胖蹲，请选一个接话的机器人。"; return;
+    if (!botId && !text.startsWith("@") && !room.members.some(id=>byId.get(id)?.primary)) {
+      $("compose-error").textContent="群里没有配置默认接话人，请选一位群成员。"; return;
     }
   }
   const sourceTaskId=handoffs.get(id)?.id;

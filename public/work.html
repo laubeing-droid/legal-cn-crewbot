@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrewBot · 任务与审批</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/work.js"></script>
+</head>
+<body class="crew-work">
+<main class="work-wrap">
+<header class="work-head"><div><h1>CrewBot</h1><p>交接、执行、核回执</p></div><a href="/">回会话</a></header>
+<p id="work-error" role="alert"></p>
+<form id="work-form" class="work-form">
+<label for="worker">交给谁</label><select id="worker" required></select>
+<label for="goal">需要完成什么</label><textarea id="goal" maxlength="8000" rows="4" required></textarea>
+<button type="submit" id="work-submit" class="primary">交办</button>
+</form>
+<section aria-label="任务记录"><h2>任务与审批</h2><div id="work-tasks" class="tasks"></div></section>
+</main>
+</body>
+</html>

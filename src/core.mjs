@@ -67,6 +67,8 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     roster.set(bot.id, Object.freeze({ ...bot, name: tidy(bot.name, 100, '机器人名称无效') }))
   }
 
+  const primaryBot=[...roster.values()].find(b=>b.primary===true)?.id;
+
   const db = new DatabaseSync(dbPath, { timeout: 5000 })
   db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;')
   db.exec(DDL)
@@ -166,7 +168,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     const room = roomByID(roomId)
     if (!room) fail(404, '找不到会话')
     if (botId === undefined || botId === null || botId === '') {
-      botId = room.members.includes('chief') ? 'chief' : room.members.length === 1 ? room.members[0] : null
+      botId = room.members.includes(primaryBot) ? primaryBot : room.members.length === 1 ? room.members[0] : null
     }
     if (!botId || !room.members.includes(botId) || !roster.has(botId)) fail(400, '请指定会话内的机器人')
     if(sourceTaskId){

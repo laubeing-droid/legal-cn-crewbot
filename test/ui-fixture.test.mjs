@@ -19,7 +19,7 @@ const ids=[...fs.readFileSync('public/index.html','utf8').matchAll(/<([a-z]+)[^>
 const elements=Object.fromEntries(ids.map(x=>[x[2],new El(x[1])]));
 Object.assign(elements['sign-out'],{hidden:true});
 const fixture={
-  bots:[{id:'chief',name:'胖蹲',model:'fake'},{id:'math',name:'数学员',model:'fake'}],
+  bots:[{id:'chief',primary:true,name:'胖蹲',model:'fake'},{id:'math',name:'数学员',model:'fake'}],
   rooms:[{id:'chief',kind:'dm',name:'胖蹲',members:['chief'],messages:[],tasks:[]},{id:'math',kind:'dm',name:'数学员',members:['math'],messages:[],tasks:[]}]
 };
 const msgs=[];

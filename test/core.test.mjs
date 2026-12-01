@@ -7,7 +7,7 @@ import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createCore } from '../src/core.mjs'
 
-const bots = [{ id: 'chief', name: '胖蹲' }, { id: 'law', name: '法规巡检' }, { id: 'tech', name: '施工' }]
+const bots = [{ id: 'chief', primary:true, name: '胖蹲' }, { id: 'law', name: '法规巡检' }, { id: 'tech', name: '施工' }]
 const reply = ({ text }) => '答：' + text
 const args = (text, opts = {}) => ({ roomId: 'dm:chief', requestId: crypto.randomUUID(), text, ...opts })
 const open = (run = reply, opts = {}) => createCore({ dbPath: ':memory:', bots, run, ...opts })

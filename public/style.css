@@ -80,3 +80,14 @@ dialog::backdrop{background:#090c0ce0}
   .routing select{max-width:68%}
 }
 .reply-button{margin-top:.25rem;padding:.2rem .45rem;font-size:.73rem}
+
+.crew-work{overflow:auto;min-height:100dvh}
+.work-wrap{max-width:55rem;margin:auto;padding:clamp(.85rem,3vw,2.5rem)}
+.work-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.crew-work a,.work-link{color:inherit;text-decoration:underline;text-underline-offset:.25em}
+.work-form{margin:1.2rem 0;display:grid;gap:.65rem}
+.work-form label{font-weight:650}
+.crew-work textarea,.crew-work select{max-width:100%}
+.crew-work .task{overflow-wrap:anywhere;margin:.6rem 0}
+.crew-work pre{white-space:pre-wrap;max-height:22rem;overflow:auto}
+.crew-work .quiet{margin-inline-end:.5rem}

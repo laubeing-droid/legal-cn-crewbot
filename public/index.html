@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#121719">
-<title>胖蹲 · 联系人</title>
+<title>CrewBot · 工作台</title>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
 <div id="app" class="layout" data-pane="directory">
   <aside class="directory" aria-label="联系人与群聊">
-    <div class="brand"><span class="mark" aria-hidden="true">蹲</span><div><strong>胖蹲</strong><small>团队聊天</small></div><button id="sign-out" type="button" class="quiet" hidden>退出</button></div>
+    <div class="brand"><span class="mark" aria-hidden="true">蹲</span><div><strong>CrewBot</strong><small>团队工作台</small></div><button id="sign-out" type="button" class="quiet" hidden>退出</button></div>
     <div class="directory-body">
+      <a class="work-link" href="/work">任务与审批</a>
       <h2>机器人</h2><div id="contacts" class="roster"></div>
       <div class="section-heading"><h2>群聊</h2><button id="new-group" class="quiet" type="button" disabled>＋ 新建群</button></div>
       <div id="groups" class="roster"></div>
@@ -42,7 +43,7 @@
 </dialog>
 <dialog id="group-dialog" aria-labelledby="group-title">
 <form id="group-form" class="modal">
-  <h1 id="group-title">新建群聊</h1><p>选至少两个机器人。群里可以点名派活，也可以让胖蹲接话（群里须有胖蹲）。</p>
+  <h1 id="group-title">新建群聊</h1><p>选至少两个机器人。群里可以点名派活；管理员也可以从配置中指定一位默认接话人。</p>
   <label for="group-name">群聊名称</label><input id="group-name" type="text" maxlength="80" required>
   <fieldset><legend>群成员</legend><div id="member-picker"></div></fieldset>
   <p id="group-error" class="error" role="alert"></p>

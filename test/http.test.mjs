@@ -13,7 +13,7 @@ import { startServer } from '../src/server.mjs';
 
 const ownerToken = 'synthetic-local-owner-token-0123456789abcdef';
 const bots = [
-  { id: 'chief', name: '胖蹲', role: '总调度', backend: 'api', model: 'synthetic-chief', baseUrl: 'http://127.0.0.1:1/v1' },
+  { id: 'chief', primary:true, name: '胖蹲', role: '总调度', backend: 'api', model: 'synthetic-chief', baseUrl: 'http://127.0.0.1:1/v1' },
   { id: 'math', name: '数学', role: '数学复核', backend: 'api', model: 'synthetic-math', baseUrl: 'http://127.0.0.1:1/v1' },
   { id: 'history', name: '文史', role: '史料复核', backend: 'api', model: 'synthetic-history', baseUrl: 'http://127.0.0.1:1/v1' },
 ];
