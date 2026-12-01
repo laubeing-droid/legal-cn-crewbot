@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!package.json
+!src/
+!src/**
+!public/
+!public/**
+!scripts/
+!scripts/backup.mjs
+!scripts/crewbot-snapshot.mjs
+!config/
+!config/bots.example.json

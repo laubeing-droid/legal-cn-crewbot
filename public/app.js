@@ -91,6 +91,9 @@ $("cancel-handoff").addEventListener("click",()=>{handoffs.delete(roomId);displa
 
 function roomHeader(room) {
   const isGroup = room.kind === "group";
+  $("room-work").setAttribute("href","/work?room="+encodeURIComponent(room.id)+(isGroup?"":"&bot="+encodeURIComponent(room.members[0])));
+  $("team-work").hidden=!isGroup;
+  $("team-work").setAttribute("href","/team?room="+encodeURIComponent(room.id));
   $("room-name").textContent = room.name;
   $("room-avatar").textContent = avatar(room.name,isGroup);
   const bot = !isGroup && byId.get(room.members[0]);
@@ -137,7 +140,7 @@ const statuses = {queued:"排队中",running:"进行中",stopping:"正在停手"
 function renderRoom(room, newRoom = false) {
   roomHeader(room);
   const messages = room.messages || [], tasks = room.tasks || [];
-  const signature=JSON.stringify([messages,tasks]);
+  const signature=JSON.stringify([messages,tasks,room.crewTasks,room.teamFinals]);
   if (rendered === signature && !newRoom) return;
   rendered=signature;
   const timeline=$("timeline");
@@ -181,6 +184,21 @@ function renderRoom(room, newRoom = false) {
     if (task.error) card.append(make("p","error",task.error));
     return card;
   });
+  for(const task of room.crewTasks||[]){
+    const card=make("article","task");
+    card.append(make("p","task-status",botLabel(task.botId)+" · "+(task.state==="awaiting_approval"?"需要你审批":task.state==="completed"?"已交付":statuses[task.state]??task.state)));
+    card.append(make("p","",task.goal));
+    if(task.result)card.append(make("p","",task.result));
+    const link=make("a","work-link","查看审批、工具回执和文件证据");
+    link.setAttribute("href","/work?room="+encodeURIComponent(room.id)+"&bot="+encodeURIComponent(task.botId));
+    card.append(link);taskNodes.push(card);
+  }
+  for(const delivery of room.teamFinals||[]){
+    const card=make("article","task");
+    card.append(make("p","task-status","协作最终交付 · "+(delivery.status==="completed"?"完成":"受阻")),
+      make("p","",delivery.reason),make("small","",delivery.messageId));
+    taskNodes.push(card);
+  }
   $("tasks").replaceChildren(...taskNodes);
   if (nearBottom) timeline.scrollTop=timeline.scrollHeight;
 }

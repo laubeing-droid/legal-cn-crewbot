@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openRoutines} from '../src/crew/routines.mjs';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+test('例程主动启用前不投递、单周期只派一次、停机不补发、受阻暂停',async t=>{
+ const d=await mkdtemp(join(tmpdir(),'crewbot-routine-'));let engine;let now=1000;
+ const jobs=new Map();
+ const bot={id:'arbitrary',backend:'api',model:'mock'};
+ const crew={submit(s){if(!jobs.has(s.requestId))jobs.set(s.requestId,{...s,id:s.requestId,state:'queued'});return jobs.get(s.requestId);},get:id=>jobs.get(id)};
+ const open=()=>openRoutines({dbPath:join(d,'r.sqlite'),crew,botFor:id=>id===bot.id?bot:null,clock:()=>now,pollMs:60000});
+ t.after(async()=>{engine?.close();await rm(d,{recursive:true,force:true});});
+ engine=open();
+ const r=engine.create({requestId:'r1',botId:bot.id,title:'定期测试',goal:'读取夹具',intervalMinutes:15});
+ assert.equal(r.enabled,false);
+ now+=900000;engine.tick();assert.equal(jobs.size,0);
+ assert.throws(()=>engine.setEnabled(r.id,{enabled:true}),/明确确认/u);
+ const s=engine.setEnabled(r.id,{enabled:true,confirmed:true});
+ now=Date.parse(s.nextAt);engine.tick();engine.tick();assert.equal(jobs.size,1);
+ now+=900000;engine.tick();assert.equal(jobs.size,1);
+ const task=[...jobs.values()][0];task.state='completed';
+ engine.close();engine=open();now+=2700000;engine.tick();assert.equal(jobs.size,1);
+ now=Date.parse(engine.recent()[0].nextAt);engine.tick();assert.equal(jobs.size,2);
+ [...jobs.values()][1].state='interrupted';
+ now+=900000;engine.tick();assert.equal(engine.recent()[0].enabled,false);assert.equal(jobs.size,2);
+});

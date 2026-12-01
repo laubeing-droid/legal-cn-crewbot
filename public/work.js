@@ -1,73 +1,441 @@
-const $=s=>document.getElementById(s);
-const token=sessionStorage.getItem('pangdun-token');
-const texts={queued:'排队',running:'执行中',awaiting_approval:'等你批准',completed:'已完成',denied:'你已拒绝',blocked:'受阻',interrupted:'中断，结果未知'};
-const bots=new Map();
-const pending=new Set();
-let submitting=false, serial=0, lastPreview='';
-function text(tag,value){const e=document.createElement(tag);e.textContent=value;return e;}
-async function api(path,body,wantsText=false){
- const r=await fetch(path,{headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
-  ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
- if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'未能确认结果，请刷新再操作');
- return wantsText?r.text():r.json();
+const $ = (id) => document.getElementById(id);
+const make = (tag, value, cls) => {
+  const el = document.createElement(tag);
+  if (value !== undefined) el.textContent = value;
+  if (cls) el.className = cls;
+  return el;
+};
+const params = new URLSearchParams(location.search);
+let token = "";
+try { token = sessionStorage.getItem("pangdun-token") || ""; } catch {}
+const bots = new Map(), cards = new Map(), active = new Set(), needsReadback = new Set();
+const stateNames = {
+  queued:"排队",running:"执行中",awaiting_approval:"等你批准",completed:"已完成",complete:"已完成",
+  denied:"你已拒绝",blocked:"受阻",interrupted:"中断，结果未知",stopping:"正在停手",stopped:"已停手",
+  failed:"失败",paused:"已暂停",uncertain:"结果未知"
+};
+const eventNames = {
+  "bot.message":"收到你的任务","plan.created":"建立任务计划","model.requested":"发出模型请求",
+  "model.responded":"模型回执","tool.call":"开始执行工具","tool.result":"工具回执","policy.allowed":"权限允许",
+  "policy.denied":"权限拦截","approval.required":"请求人工审批","approval.granted":"你已批准","approval.denied":"你已拒绝",
+  "task.completed":"任务完成","task.interrupted":"执行中断","task.stopping":"收到停手","task.stopped":"已停手",
+  "task.resumed":"收到续办","task.blocked":"任务受阻","task.failed":"任务失败"
+};
+const timeFormat = new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
+let lastPoll = 0, submitting = false, draft, known = [], authFailed = false, roomId = null, invalidRoom = false;
+function stamp(value) {
+  const date = new Date(value);
+  return value && Number.isFinite(date.getTime()) ? timeFormat.format(date) : "";
 }
-function show(error){$('work-error').textContent=error?.message||'';}
-function button(title,fn){const el=text('button',title);el.type='button';el.className='quiet';el.addEventListener('click',fn);return el;}
-function draw(tasks){
- const signature=JSON.stringify(tasks);
- if(lastPreview===signature)return;
- lastPreview=signature;
- const out=tasks.map(t=>{
-  const card=document.createElement('article');card.className='task';
-  card.append(text('h3',t.goal),text('p',(bots.get(t.botId)||t.botId)+' · '+(texts[t.state]||t.state)+' · '+t.step+' 轮'));
-  if(t.error)card.append(text('p',t.error));
-  if(t.result)card.append(text('pre',t.result));
-  if(t.approval){
-   card.append(text('p',t.approval.reason),text('p','目标：'+t.approval.call.args.path),text('pre',t.approval.call.args.content??''));
-   for(const allow of [true,false]){
-    const el=button(allow?'批准这次写入':'拒绝',async()=>{
-     if(pending.has(t.id))return;
-     pending.add(t.id);el.disabled=true;
-     try{await api('/api/work/'+t.id+'/approval',{argHash:t.approval.argHash,allow});await poll();}
-     catch(e){show(e);}finally{pending.delete(t.id);el.disabled=false;}
+function requestId() {
+  return globalThis.crypto.randomUUID?.() || [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((b)=>b.toString(16).padStart(2,"0")).join("");
+}
+function button(title, fn, cls = "quiet") {
+  const el = make("button",title,cls); el.type = "button"; el.addEventListener("click",fn); return el;
+}
+function show(message = "") { $("work-error").textContent = message; }
+function status(message) { $("work-connection").textContent = message; }
+function url(id, suffix = "") { return "/api/work/"+encodeURIComponent(id)+(suffix?"/"+suffix:""); }
+function botName(id) { return bots.get(id)?.name || id || "未知机器人"; }
+
+async function api(path, body, format = "json") {
+  let response;
+  try {
+    response = await fetch(path, {
+      headers:{Authorization:"Bearer "+token,...(body!==undefined?{"Content-Type":"application/json"}:{})},
+      cache:"no-store", ...(body!==undefined?{method:"POST",body:JSON.stringify(body)}:{})
     });
-    card.append(el);
-   }
+  } catch { throw Object.assign(new Error("没有收到服务器回执。"),{uncertain:true}); }
+  if (!response.ok) {
+    const data = await response.json().catch(()=>null);
+    throw Object.assign(new Error(data?.error || "请求未完成（"+response.status+"）"),{uncertain:response.status>=500,status:response.status});
   }
-  const evidence=document.createElement('details');
-  evidence.append(text('summary','查看工具证据和审批记录'));
-  const pre=text('pre','');evidence.append(pre);
-  evidence.addEventListener('toggle',async()=>{if(evidence.open)try{pre.textContent=await api('/api/work/'+t.id+'/events',undefined,true);}catch(e){pre.textContent=e.message;}});
-  card.append(evidence);return card;
- });
- $('work-tasks').replaceChildren(...out);
+  if (format==="text") return response.text();
+  return response.json().catch(()=>{throw Object.assign(new Error("回执无法读取。"),{uncertain:true});});
 }
+
+function kv(label,value,cls) {
+  const row=make("div",undefined,"work-key-value");
+  row.append(make("dt",label),make("dd",value,cls)); return row;
+}
+
+function isHash(hash) { return typeof hash==="string" && /^[0-9a-f]{64}$/i.test(hash); }
+
+function approvalCard(task) {
+  const data = task.approval;
+  const box = make("section",undefined,"approval-card");
+  const heading = make("h4","待审批：仅这次写入");
+  const reason = make("p",data?.reason || "需要你批准此工具调用。","work-muted");
+  const call=data?.call, hash=data?.argHash, args=call?.args;
+  const approvalId=data?.approvalId;
+  const valid = typeof approvalId==="string" && approvalId.length>0 && isHash(hash) && call?.name==="create_file" && typeof args?.path==="string" && args.path.length>0 && typeof args?.content==="string";
+  const fields=make("dl",undefined,"work-fields");
+  fields.append(kv("工具",call?.name || "未识别"),kv("目标文件",args?.path || "未提供","work-code"),kv("审批哈希",typeof hash==="string"?hash:"未提供","work-code"),kv("调用编号",approvalId || "未提供","work-code"));
+  box.append(heading,reason,fields);
+  if(typeof args?.content==="string"){
+    const label=make("div", "精确写入正文 · "+new TextEncoder().encode(args.content).length+" 字节","work-meta");
+    const preview=make("pre",args.content,"work-preview"); preview.tabIndex=0;
+    preview.setAttribute("aria-label","完整写入内容");
+    const raw=make("details",undefined,"work-evidence");
+    raw.append(make("summary","查看精确输入（含空格和换行）"),make("pre",JSON.stringify({path:args.path,content:args.content},null,2),"work-preview"));
+    box.append(label,preview,raw);
+  }
+  if(!valid)box.append(make("p","没有足够信息核对具体写入，不能批准。","work-warning"));
+  const actions=make("div",undefined,"work-actions");
+  if(valid)actions.append(button("批准这次写入",()=>void change(task,"approval",{argHash:hash,allow:true,approvalId}),"primary"));
+  if(isHash(hash) && typeof approvalId==="string")actions.append(button("拒绝",()=>void change(task,"approval",{argHash:hash,allow:false,approvalId})));
+  box.append(actions);
+  return box;
+}
+
+function taskContent(task) {
+  const block=make("div",undefined,"work-card-body");
+  const head=make("div",undefined,"work-card-head");
+  head.append(make("div",botName(task.botId),"work-bot"),make("span",stateNames[task.state] || task.state || "状态未知","work-badge"));
+  block.append(head,make("h3",task.goal,"work-goal"));
+  const meta=[stamp(task.createdAt),Number.isInteger(task.step)?task.step+" 轮模型调用":"",task.id?"任务 "+task.id:""].filter(Boolean);
+  block.append(make("p",meta.join(" · "),"work-meta"));
+  if(task.error)block.append(make("p",task.error,"work-warning"));
+  const unknown=["interrupted","uncertain"].includes(task.state);
+  if(unknown)block.append(make("p","上一步可能已经发生。先点开回执，核模型回复和实际文件；不要另派同一任务。","work-warning"));
+  if(task.plan?.length){
+    const plan=make("ol",undefined,"work-plan");
+    for(const step of task.plan)plan.append(make("li",step));
+    const d=make("details",undefined,"work-plan-details"); d.append(make("summary","计划"),plan); block.append(d);
+  }
+  if(task.approval && task.state==="awaiting_approval")block.append(approvalCard(task));
+  if(typeof task.result==="string" && task.result){
+    const result=make("section",undefined,"work-result");
+    result.append(make("h4","机器人交付"),make("pre",task.result,"work-preview")); block.append(result);
+  }
+  const verification=task.verification;
+  if(verification){
+    const names={artifact_verified:"产物已在服务器读回核验",read_receipts:"已取得读取回执",response_only:"只有模型答复，未核实实际产物",tool_errors:"有工具错误，不能按成功验收",not_completed:"未完成验收",mutation_uncertain:"写入结果未知，需人工核对"};
+    const check=make("section",undefined,"work-verification");
+    check.append(make("h4","验收依据"),make("p",names[verification.state] || "验收状态未知","work-muted"));
+    for(const item of verification.verifiedArtifacts || []){
+      const info=make("dl",undefined,"work-fields");
+      info.append(kv("文件",item.path,"work-code"),kv("字节",String(item.bytes ?? "未知")),kv("SHA-256",item.sha256,"work-code"));check.append(info);
+    }
+    block.append(check);
+  }
+  const actions=make("div",undefined,"work-actions");
+  if(["queued","running","awaiting_approval"].includes(task.state))actions.append(button("停手",()=>void change(task,"stop",{})));
+  if(["stopped","paused","interrupted","uncertain","failed"].includes(task.state) && task.verification?.state!=="mutation_uncertain") {
+    const resume=button(unknown?"核对后续办":"续办",()=>{
+      if(unknown && !window.confirm("我已核对上一步的回执或实际文件。确认续办？未完整回执的动作不会在此处自动重放。"))return;
+      void change(task,"resume",unknown?{confirmed:true}:{});
+    });
+    actions.append(resume);
+  }
+  const disable=active.has(task.id)||needsReadback.has(task.id);
+  if(needsReadback.has(task.id))block.append(make("p","上一步回执未知。刷新成功前，先不要重复操作。","work-warning"));
+  for(const control of actions.children)control.disabled=disable;
+  for(const control of block.querySelectorAll(".approval-card button"))control.disabled=disable;
+  if(actions.children.length)block.append(actions);
+  return block;
+}
+
+function compact(data){
+  if(!data || typeof data!=="object")return [];
+  return [
+    ["动作",data.name],["文件",data.path ?? data.output?.path],["审批",data.by ?? data.approvedBy],
+    ["输入哈希",data.argHash ?? data.inputHash],["产物哈希",data.output?.sha256 ?? data.outputHash ?? data.resultHash],
+    ["模型回执",data.responseId],["耗时",typeof data.elapsedMs==="number"?data.elapsedMs+" ms":null],
+    ["原因",data.reason ?? data.error ?? data.output?.error]
+  ].filter(([,v])=>typeof v==="string" && v).map(([key,value])=>key+"："+value);
+}
+function renderEvents(rec, events) {
+  const rows=make("ol",undefined,"work-events");
+  for(const ev of events){
+    const item=make("li");
+    const top=make("div",undefined,"work-event-head");
+    top.append(make("strong",eventNames[ev.event] || ev.event || "未知事件"),make("span",["#"+ev.seq,stamp(ev.time)].filter(Boolean).join(" · "),"work-meta"));
+    item.append(top);
+    const summary=compact(ev.payload);
+    if(summary.length)item.append(make("p",summary.join("\n"),"work-event-summary"));
+    const details=make("details");
+    details.append(make("summary","原始回执与链上摘要"),make("pre",JSON.stringify(ev,null,2),"work-preview"));
+    item.append(details);
+    rows.append(item);
+  }
+  rec.evidenceBody.replaceChildren(events.length ? rows : make("p","当前没有可读回执。","work-muted"));
+}
+async function loadEvents(rec) {
+  if(rec.loading || !rec.evidence.open)return;
+  rec.loading=true;
+  try{
+    const raw=await api(url(rec.id,"events"),undefined,"text");
+    const rows=raw.trim().split("\n").filter(Boolean).map(line=>JSON.parse(line));
+    if(rec.raw!==raw){rec.raw=raw;renderEvents(rec,rows);}
+  } catch(e){
+    rec.evidenceBody.replaceChildren(make("p","无法读回执："+e.message,"work-warning"));
+    rec.raw=null;
+  } finally {rec.loading=false;}
+}
+
+function initCard(task) {
+  const element=make("article",undefined,"task work-card");
+  const content=make("div");
+  const evidence=make("details",undefined,"work-evidence");
+  const summary=make("summary","查看证据和审批记录");
+  const evidenceBody=make("div",undefined,"work-evidence-body");
+  evidence.append(summary,evidenceBody);
+  element.append(content,evidence);
+  const rec={id:task.id,element,content,evidence,evidenceBody,signature:"",raw:null};
+  evidence.addEventListener("toggle",()=>{if(evidence.open)void loadEvents(rec);});
+  return rec;
+}
+function draw(tasks) {
+  known=tasks;
+  const ids=new Set(tasks.map((t)=>t.id));
+  for(const [id,rec] of cards)if(!ids.has(id)){rec.element.remove();cards.delete(id);}
+  const list=$("work-tasks");
+  if(!tasks.length){if(list.childNodes.length!==1 || list.firstChild?.dataset.empty!=="true"){const e=make("p","还没有任务。交办后可在这里停手、审批或续办。","work-muted");e.dataset.empty="true";list.replaceChildren(e);}return;}
+  if(list.firstChild?.dataset.empty==="true")list.replaceChildren();
+  const ordered=tasks.map((task)=>{
+    const rec=cards.get(task.id) || initCard(task);cards.set(task.id,rec);
+    const next=JSON.stringify([task,active.has(task.id),needsReadback.has(task.id)]);
+    if(next!==rec.signature){
+      const planWasOpen=rec.content.querySelector(".work-plan-details")?.open;
+      rec.signature=next;rec.content.replaceChildren(taskContent(task));
+      if(planWasOpen){const plan=rec.content.querySelector(".work-plan-details");if(plan)plan.open=true;}
+      if(rec.evidence.open)void loadEvents(rec);
+    }
+    return rec.element;
+  });
+  for(const [i,el] of ordered.entries())if(list.children[i]!==el)list.insertBefore(el,list.children[i] || null);
+}
+
 async function poll(){
- const n=++serial;
- try{const r=await api('/api/work');if(n===serial)draw(r.tasks);}
- catch(e){if(n===serial)show(e);}
-}
-let draft;
-$('work-form').addEventListener('submit',async e=>{
- e.preventDefault();if(submitting||!token)return;
- const botId=$('worker').value, goal=$('goal').value.trim();
- if(!goal||!botId)return;
- if(draft?.goal!==goal||draft?.botId!==botId)draft={botId,goal,requestId:crypto.randomUUID()};
- submitting=true;$('work-submit').disabled=true;show(null);
- try{await api('/api/work',draft);draft=undefined;$('goal').value='';await poll();}
- catch(e){show(e);}finally{submitting=false;$('work-submit').disabled=false;}
-});
-async function launch(){
- if(!token){$('work-submit').disabled=true;show(new Error('先回会话输入访问口令。'));return;}
- try{
-  const state=await api('/api/state');
-  for(const b of state.bots){
-   bots.set(b.id,b.name);
-   if(!['api','synthetic'].includes(b.backend))continue;
-   const opt=text('option',b.name);opt.value=b.id;$('worker').append(opt);
+  if(!token||invalidRoom)return;
+  const serial=++lastPoll;
+  try{
+    const response=await api("/api/work"+(roomId?"?room="+encodeURIComponent(roomId):""));
+    if(serial!==lastPoll)return;
+    for(const item of response.tasks || [])needsReadback.delete(item.id);
+    draw(response.tasks || []); status("服务在线");
+    void pollTickets();
+    for(const rec of cards.values())if(rec.evidence.open)void loadEvents(rec);
+  } catch(e){
+    if(serial!==lastPoll)return;
+    status(e.status===401?"访问口令已失效，请回会话重新连接":"未能刷新；当前显示的是上次读到的状态");
+    if(e.status===401)bearerExpired();
   }
-  await poll();
-  setInterval(()=>{if(!document.hidden)void poll();},2300);
- }catch(e){show(e);}
 }
+function bearerExpired(){
+  authFailed=true;$("work-submit").disabled=true;
+  show("先回会话重新输入访问口令。");
+}
+async function change(task, suffix, body){
+  if(active.has(task.id)||needsReadback.has(task.id))return;
+  active.add(task.id);draw(known);show();
+  try{
+    const next=await api(url(task.id,suffix),body);
+    if(next?.id===task.id){lastPoll++;draw(known.map(t=>t.id===task.id?next:t));}
+    await poll();
+  }catch(e){
+    show(e.message+(e.uncertain?" 不要重复点；先核对任务状态和回执。":""));
+    if(e.status===401)bearerExpired();
+    if(e.uncertain){needsReadback.add(task.id);await poll();}
+  }finally{active.delete(task.id);draw(known);}
+}
+$("work-form").addEventListener("submit",async(e)=>{
+  e.preventDefault();
+  if(submitting||!token)return;
+  const botId=$("worker").value, goal=$("goal").value.trim();
+  if(!goal||!botId)return;
+  if(draft?.goal!==goal || draft.botId!==botId)draft={botId,goal,requestId:requestId(),...(roomId?{roomId}:{} )};
+  submitting=true;$("work-submit").disabled=true;show();
+  try{
+    const submitted=await api("/api/work",draft);
+    draft=undefined;
+    if($("goal").value.trim()===goal && $("worker").value===botId)$("goal").value="";
+    if(submitted?.id){lastPoll++;draw([submitted,...known.filter(task=>task.id!==submitted.id)]);}
+    await poll();
+  }catch(err){
+    show(err.message+(err.uncertain?" 原样重发会沿用原请求号。":""));
+    if(err.status===401)bearerExpired();
+  }finally{submitting=false;$("work-submit").disabled=authFailed||!$("worker").value;}
+});
+$("work-refresh").addEventListener("click",()=>void poll());
+$("worker").addEventListener("change",()=>{$("work-submit").disabled=authFailed||submitting||invalidRoom||!$("worker").value;});
+
+async function launch(){
+  if(!token){status("尚未连接");bearerExpired();return;}
+  try{
+    const state=await api("/api/state");
+    for(const bot of state.bots)bots.set(bot.id,bot);
+    const askedRoom=params.get("room");
+    const room=state.rooms?.find(r=>r.id===askedRoom);
+    if(askedRoom && !room){
+      invalidRoom=true;status("找不到这条关联会话");
+      show("未将这个链接改派到其他会话。请回会话列表重新打开工作台。");return;
+    }
+    roomId=room?.id || null;
+    const workers=state.bots.filter(b=>["api","synthetic"].includes(b.backend) && (!room || room.members.includes(b.id)));
+    const label=room?.name;
+    if(label)$("work-context").textContent="来自会话："+label+"。只将下方任务文字发给指定机器人，不附带聊天正文。";
+    if(label)$("work-back").href="/?room="+encodeURIComponent(room.id);
+    const blank=make("option","请选择机器人");blank.value="";
+    $("worker").replaceChildren(blank,...workers.map((b)=>{
+      const option=make("option",b.name+(b.role?" · "+b.role:""));option.value=b.id;return option;
+    }));
+    const requested=params.get("bot");
+    if(workers.some(b=>b.id===requested))$("worker").value=requested;
+    if(!workers.length){
+      $("work-context").textContent="当前没有可执行工作任务的机器人。先配置 API 工作后端；DSH 接入的对话仍在会话页。";
+    }
+    $("work-submit").disabled=!$("worker").value;
+    await poll();
+    setInterval(()=>{if(!document.hidden)void poll();},2500);
+  }catch(e){status("尚未连接");show(e.message);}
+}
+
+const ticketCards=new Map(), pendingTickets=new Set(), followDrafts=new Map();
+let ticketPollActive=false,ticketSources="", initialTicketDraft, initialTicketBusy=false;
+const ticketStatus=(message="")=>{$("ticket-status").textContent=message;};
+function operationOptions(){
+  return [["inventory","盘点目录"],["file","读取一个文件"]].map(([value,label])=>{
+    const option=make("option",label);option.value=value;return option;
+  });
+}
+function displayArtifact(event, ticket){
+  const details=make("details",undefined,"work-evidence");
+  const pre=make("pre","","work-preview");
+  let loading=false;
+  details.append(make("summary","读回已核产物"),pre);
+  details.addEventListener("toggle",async()=>{
+    if(!details.open || loading || pre.dataset.loaded==="yes")return;
+    loading=true;pre.textContent="正在读取…";
+    try{
+      const data=await api("/api/tickets/"+encodeURIComponent(ticket.id)+"/artifacts/"+encodeURIComponent(event.id));
+      pre.textContent=JSON.stringify(data,null,2);pre.dataset.loaded="yes";
+    }catch(e){pre.textContent="未能读回："+e.message;}
+    finally{loading=false;}
+  });
+  return details;
+}
+function renderTicket(ticket,rec){
+  const content=rec.data;
+  const head=make("div",undefined,"work-card-head");
+  const running=ticket.events.some(e=>["queued","running"].includes(e.state));
+  const status=ticket.final?.status ?? (running?"处理中":"未结案");
+  const statusText={completed:"已结案",partial:"部分完成",blocked:"受阻","处理中":"处理中","未结案":"未结案"};
+  head.append(make("h3",ticket.title),make("span",statusText[status]||"状态未知","work-badge"));
+  const meta=make("div",undefined,"work-meta");
+  meta.append(make("p","来源："+ticket.source),make("p","工单 "+ticket.id+" · 线程 "+ticket.thread+" · 工作员 "+ticket.worker));
+  const items=make("ol",undefined,"work-events");
+  for(const ev of ticket.events){
+    const row=make("li",undefined,"ticket-event");
+    const cp=ev.checkpoint;
+    const name=ev.kind==="manual"?"首轮":"续办";
+    row.append(make("div",name+" · "+(stateNames[ev.state]||ev.state)+" · "+ev.id,"work-meta"));
+    if(ev.error)row.append(make("p",ev.error,"work-warning"));
+    if(cp){
+      const fields=make("dl",undefined,"work-fields");
+      fields.append(kv("对象",cp.path || "来源根目录","work-code"),kv("记录数",String(cp.seen ?? "未知")),kv("覆盖",cp.coverage==="sampled"?"抽样":"限定范围"),kv("摘要",cp.sha256,"work-code"));
+      if(cp.previous)fields.append(kv("承接",cp.previous,"work-code"));
+      row.append(fields);
+      if(cp.unknown)row.append(make("p",cp.unknown,"work-warning"));
+      let artifact=rec.artifacts.get(ev.id);
+      if(ev.state==="completed"){
+        if(!artifact){artifact=displayArtifact(ev,ticket);rec.artifacts.set(ev.id,artifact);}
+        row.append(artifact);
+      }
+    }
+    items.append(row);
+  }
+  const children=[head,meta,items];
+  if(ticket.final){
+    children.push(make("p","结案回执 "+ticket.final.messageId+" · "+ticket.final.evidence.length+" 个阶段，状态以逐项证据为准。","work-meta"));
+  }
+  content.replaceChildren(...children);
+  rec.form.hidden=!!ticket.final;
+  rec.finish.hidden=!!ticket.final || running || !ticket.events.length;
+  rec.finish.disabled=pendingTickets.has(ticket.id);
+  rec.send.disabled=pendingTickets.has(ticket.id);
+}
+async function ticketChange(ticket, job){
+  if(pendingTickets.has(ticket.id))return;
+  pendingTickets.add(ticket.id);
+  const rec=ticketCards.get(ticket.id);
+  if(rec){rec.send.disabled=true;rec.finish.disabled=true;}
+  ticketStatus();
+  try{await job();return true;}
+  catch(e){ticketStatus(e.message+(e.uncertain?" 先刷新核对；原样续办会用同一请求编号。":""));return false;}
+  finally{pendingTickets.delete(ticket.id);if(rec){rec.send.disabled=false;rec.finish.disabled=false;}void pollTickets();}
+}
+function createTicketCard(ticket){
+  const element=make("article",undefined,"task work-card");
+  const data=make("div");
+  const form=make("form",undefined,"ticket-entry");
+  const action=make("select"),path=make("input");
+  action.append(...operationOptions()); action.setAttribute("aria-label","续办操作");
+  path.maxLength=512; path.placeholder="相对路径（盘点可留空）"; path.setAttribute("aria-label","续办相对路径");
+  const send=make("button","提交同线程续办","quiet");send.type="submit";
+  const finish=button("按现有证据结案",async()=>{
+    if(!window.confirm("结案后本线程不再接收新事项。要按现有证据结案吗？"))return;
+    await ticketChange(ticket,()=>api("/api/tickets/"+encodeURIComponent(ticket.id)+"/final",{}));
+  });
+  const controls=make("div",undefined,"work-actions");controls.append(send,finish);
+  form.append(make("label","同线程续办"),action,path,controls);element.append(data,form);
+  const rec={element,data,form,send,finish,signature:"",artifacts:new Map()};
+  form.addEventListener("submit",async(e)=>{
+    e.preventDefault();const input={kind:"follow_up",action:action.value,path:path.value.trim()};
+    if(input.action==="file"&&!input.path){ticketStatus("读取文件须填相对路径。");return;}
+    const previous=followDrafts.get(ticket.id);
+    const draft=previous?.action===input.action && previous.path===input.path ? previous : {...input,requestId:requestId()};
+    followDrafts.set(ticket.id,draft);
+    if(await ticketChange(ticket,()=>api("/api/threads/"+encodeURIComponent(ticket.thread)+"/events",draft))){
+      if(path.value.trim()===draft.path)path.value="";
+      followDrafts.delete(ticket.id);
+    }
+  });
+  return rec;
+}
+function paintTickets(data){
+  const sources=data.sources || [], tickets=data.tickets || [];
+  $("ticket-panel").hidden=!sources.length && !tickets.length;
+  $("ticket-form").hidden=!sources.length;
+  const key=JSON.stringify(sources);
+  if(key!==ticketSources){
+    const old=$("ticket-source").value;
+    $("ticket-source").replaceChildren(...sources.map(s=>{const opt=make("option",s);opt.value=s;return opt;}));
+    if(sources.includes(old))$("ticket-source").value=old;
+    ticketSources=key;
+  }
+  const ids=new Set(tickets.map(t=>t.id)), list=$("tickets");
+  for(const[id,rec]of ticketCards)if(!ids.has(id)){rec.element.remove();ticketCards.delete(id);}
+  for(const [i,ticket]of tickets.entries()){
+    const rec=ticketCards.get(ticket.id)||createTicketCard(ticket);
+    ticketCards.set(ticket.id,rec);
+    const sig=JSON.stringify(ticket);
+    if(sig!==rec.signature){rec.signature=sig;renderTicket(ticket,rec);}
+    if(list.children[i]!==rec.element)list.insertBefore(rec.element,list.children[i]||null);
+  }
+}
+async function pollTickets(){
+  if(!token||ticketPollActive)return;
+  ticketPollActive=true;
+  try{paintTickets(await api("/api/tickets"));}
+  catch(e){if(!$("ticket-panel").hidden && !($("ticket-status").textContent))ticketStatus("工单列表未刷新："+e.message);}
+  finally{ticketPollActive=false;}
+}
+$("ticket-refresh").addEventListener("click",()=>void pollTickets());
+$("ticket-form").addEventListener("submit",async(e)=>{
+  e.preventDefault();if(initialTicketBusy||!token)return;
+  const input={source:$("ticket-source").value,title:$("ticket-goal").value.trim(),action:$("ticket-action").value,path:$("ticket-path").value.trim()};
+  if(!input.title||!input.source || (input.action==="file"&&!input.path)){ticketStatus("请填写工单名称、选择来源；读取文件须填相对路径。");return;}
+  if(!initialTicketDraft || Object.keys(input).some(key=>input[key]!==initialTicketDraft[key]))initialTicketDraft={...input,requestId:requestId()};
+  initialTicketBusy=true;$("ticket-submit").disabled=true;ticketStatus();
+  try{
+    await api("/api/tickets",initialTicketDraft);
+    initialTicketDraft=undefined;
+    if($("ticket-goal").value.trim()===input.title)$("ticket-goal").value="";
+    if($("ticket-path").value.trim()===input.path)$("ticket-path").value="";
+    ticketStatus("已收到创建回执。");await pollTickets();
+  }catch(e){ticketStatus(e.message+(e.uncertain?" 原样重发会沿用原请求号。":""));}
+  finally{initialTicketBusy=false;$("ticket-submit").disabled=false;}
+});
 void launch();

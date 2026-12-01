@@ -105,7 +105,7 @@ export function openRouter({dbPath,artifactRoot,sources={},worker=runWatchdog}){
     unknown:'未运行样本；动态调用与越过抽取边界的代码未核。'};
   db.prepare("UPDATE ticket_inputs SET state='completed',checkpoint=?,artifact=? WHERE id=?").run(JSON.stringify(checkpoint),filename,e.id);
  }
- function finalize(id){
+ function finalize(id,expectedEvents=null){
   return tx(()=>{
    const t=ticket(id);
    if(!t)err(404,'Ticket 不存在');
@@ -113,6 +113,7 @@ export function openRouter({dbPath,artifactRoot,sources={},worker=runWatchdog}){
    if(previous)return JSON.parse(previous.payload);
    const tasks=ticketResult(t).events;
    if(!tasks.length||db.prepare("SELECT 1 FROM ticket_inputs WHERE ticket=? AND state IN ('queued','running')").get(id))err(409,'仍有步骤未结束');
+   if(expectedEvents&&JSON.stringify(tasks.map(x=>[x.id,x.state,x.checkpoint?.sha256??null]))!==expectedEvents)err(409,'验收期间 Ticket 有变化，请重新核对');
    const registry=db.prepare('SELECT count(*) n FROM ticket_inputs WHERE ticket=?').get(id).n;
    if(tasks.length!==registry)err(409,'阶段证据超过当前可验收范围');
    const final={messageId:randomUUID(),ticketId:id,threadId:t.thread,sender:'router',time:now(),
@@ -121,6 +122,17 @@ export function openRouter({dbPath,artifactRoot,sources={},worker=runWatchdog}){
    db.prepare('INSERT INTO ticket_finals VALUES(?,?,?)').run(id,final.messageId,JSON.stringify(final));
    return final;
   });
+ }
+ async function checkedFinalize(id){
+  const result=ticketResult(ticket(id));
+  if(!result)err(404,'Ticket 不存在');
+  if(result.final)return result.final;
+  const signature=JSON.stringify(result.events.map(x=>[x.id,x.state,x.checkpoint?.sha256??null]));
+  for(const event of result.events){
+   if(event.state!=='completed')continue;
+   await artifact(id,event.id);
+  }
+  return finalize(id,signature);
  }
  async function artifact(ticketId,eventId){
   const e=input(eventId);
@@ -131,7 +143,7 @@ export function openRouter({dbPath,artifactRoot,sources={},worker=runWatchdog}){
  }
  schedule();
  return {
-   sources:()=>[...roots.keys()],initial,onThread,artifact,finalize,get:id=>ticketResult(ticket(id)),
+   sources:()=>[...roots.keys()],initial,onThread,artifact,finalize,checkedFinalize,get:id=>ticketResult(ticket(id)),
    recent:()=>db.prepare('SELECT * FROM tickets ORDER BY rowid DESC LIMIT 50').all().map(ticketResult),
    close(){if(closed)return;closed=true;clearImmediate(timer);db.prepare("UPDATE ticket_inputs SET state='interrupted',error='服务停止，等待人工核对' WHERE state='running'").run();db.close();},
  };

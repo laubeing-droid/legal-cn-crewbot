@@ -91,3 +91,46 @@ dialog::backdrop{background:#090c0ce0}
 .crew-work .task{overflow-wrap:anywhere;margin:.6rem 0}
 .crew-work pre{white-space:pre-wrap;max-height:22rem;overflow:auto}
 .crew-work .quiet{margin-inline-end:.5rem}
+
+/* Work surface only; chat remains intentionally unchanged. */
+.work-brand{display:flex;align-items:center;gap:.85rem}
+.work-brand h1{margin:.1rem 0;font-size:clamp(1.45rem,5vw,2rem)}
+.work-brand p,.work-muted,.work-meta,.work-connection{color:var(--muted)}
+.work-brand p{margin:.25rem 0 0;font-size:.85rem}
+.work-connection{margin:1.2rem 0 .65rem;font-size:.85rem}
+.work-panel{padding:clamp(.9rem,3vw,1.3rem);border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.work-panel h2{font-size:1.13rem;margin:.1rem 0}
+.work-panel p,.work-card p{margin:.45rem 0;line-height:1.58}
+.work-panel .work-form{margin:.85rem 0 0}
+.work-muted{font-size:.86rem}
+.work-meta{font-size:.77rem}
+.work-submit-row,.work-section-head,.work-card-head,.work-event-head{display:flex;align-items:center;justify-content:space-between;gap:.7rem}
+.work-section-head{margin-top:1.25rem}
+.work-section-head h2{font-size:1.13rem}
+.work-submit-row p{margin:0;min-width:0}
+.work-task-list{display:grid;gap:.6rem}
+.crew-work .work-card{margin:0;padding:clamp(.8rem,3vw,1.2rem)}
+.work-card h3,.work-card h4{margin:.55rem 0;font-size:1rem}
+.work-goal{white-space:pre-wrap}
+.work-bot{font-size:.9rem;font-weight:730;color:var(--accent)}
+.work-badge{display:inline-block;background:var(--raised);color:var(--fg);padding:.25rem .55rem;border-radius:12px;font-size:.77rem;text-align:center;flex:none;max-width:70%;overflow-wrap:anywhere}
+.approval-card{background:#252a1f;border:1px solid #a6a96e;border-radius:12px;margin:1rem 0 .65rem;padding:.75rem}
+.approval-card h4{color:var(--accent)}
+.work-fields{display:grid;gap:.4rem;margin:.6rem 0}
+.work-key-value{display:grid;grid-template-columns:minmax(5rem,auto) minmax(0,1fr);align-items:baseline;gap:.55rem;font-size:.85rem}
+.work-key-value dt{color:var(--muted)}
+.work-key-value dd{margin:0}
+.work-code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;word-break:break-all}
+.work-preview{margin:.45rem 0 .75rem;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:.7rem;overflow:auto;overflow-wrap:anywhere;tab-size:4;font-size:.84rem;color:var(--fg)}
+.work-warning{color:var(--danger);font-size:.85rem;white-space:pre-wrap}
+.work-actions{display:flex;flex-wrap:wrap;gap:.3rem .55rem;margin-top:.65rem}
+.crew-work .work-actions .quiet{margin:0}
+.work-evidence,.work-plan-details{margin:.65rem 0 0}
+.work-evidence summary,.work-plan-details summary,.work-events summary{padding:.4rem 0;cursor:pointer;color:var(--accent)}
+.work-events{list-style:none;padding:0;display:grid;gap:.5rem}
+.work-events li,.ticket-event{padding:.65rem .7rem;border-left:2px solid #72856f;background:var(--raised);border-radius:.35rem}
+.work-event-summary{font-size:.84rem;white-space:pre-wrap}
+.ticket-entry{border-top:1px solid var(--line);padding-top:.55rem;margin-top:.65rem}
+.ticket-entry label{display:block;color:var(--muted);font-size:.8rem;margin-bottom:.25rem}
+.ticket-entry select,.ticket-entry input{width:100%;margin-bottom:.5rem}
+@media(max-width:480px){.work-key-value{grid-template-columns:4.8rem minmax(0,1fr)}.work-head a{white-space:nowrap}.work-wrap{padding-bottom:max(1rem,env(safe-area-inset-bottom))}}

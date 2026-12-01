@@ -1,0 +1,71 @@
+name: crewbot
+
+services:
+  crewbot:
+    build: .
+    restart: unless-stopped
+    # App loopback stays inside its own network namespace; the ingress
+    # sidecar shares this namespace and publishes only to host loopback.
+    ports:
+      - "127.0.0.1:${CREWBOT_HOST_PORT:-8765}:8080"
+    env_file:
+      - path: ${CREWBOT_ENV_FILE:-.env.crewbot.local}
+        required: true
+        format: raw
+    environment:
+      PANGDUN_DATA: /var/lib/crewbot/instance
+      PANGDUN_BOTS: /etc/crewbot/bots.json
+      PANGDUN_PORT: "8765"
+    volumes:
+      - data:/var/lib/crewbot
+      - type: bind
+        source: ${CREWBOT_BOTS_FILE:-./config/bots.local.json}
+        target: /etc/crewbot/bots.json
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    stop_grace_period: 45s
+
+  ingress:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      crewbot:
+        condition: service_healthy
+    network_mode: service:crewbot
+    user: "65532:65532"
+    entrypoint: ["caddy"]
+    command: ["run", "--config", "/etc/crewbot/Caddyfile", "--adapter", "caddyfile"]
+    configs:
+      - source: loopback_ingress
+        target: /etc/crewbot/Caddyfile
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+      - /config:uid=65532,gid=65532,mode=0700
+      - /data:uid=65532,gid=65532,mode=0700
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+configs:
+  loopback_ingress:
+    content: |
+      {
+        admin off
+        auto_https off
+        persist_config off
+      }
+      http://:8080 {
+        reverse_proxy 127.0.0.1:8765 {
+          flush_interval -1
+        }
+      }
+
+volumes:
+  data:

@@ -1,21 +1,44 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CrewBot · 任务与审批</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121719">
+<title>CrewBot · 工作台</title>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/work.js"></script>
 </head>
 <body class="crew-work">
 <main class="work-wrap">
-<header class="work-head"><div><h1>CrewBot</h1><p>交接、执行、核回执</p></div><a href="/">回会话</a></header>
-<p id="work-error" role="alert"></p>
-<form id="work-form" class="work-form">
-<label for="worker">交给谁</label><select id="worker" required></select>
-<label for="goal">需要完成什么</label><textarea id="goal" maxlength="8000" rows="4" required></textarea>
-<button type="submit" id="work-submit" class="primary">交办</button>
-</form>
-<section aria-label="任务记录"><h2>任务与审批</h2><div id="work-tasks" class="tasks"></div></section>
+  <header class="work-head"><div class="work-brand"><span class="mark" aria-hidden="true">工</span><div><h1>工作台</h1><p>派给机器人，按证据验收</p></div></div><a id="work-back" href="/">回会话</a></header>
+  <p id="work-connection" class="work-connection" role="status">正在连接</p>
+  <p id="work-error" class="error" role="alert"></p>
+  <section class="work-panel" aria-labelledby="new-work-title">
+    <h2 id="new-work-title">交办任务</h2>
+    <p id="work-context" class="work-muted"></p>
+    <form id="work-form" class="work-form">
+      <label for="worker">交给谁</label><select id="worker" required></select>
+      <label for="goal">需要完成什么</label><textarea id="goal" maxlength="8000" rows="4" placeholder="写清目标、材料位置和验收标准…" required></textarea>
+      <div class="work-submit-row"><p class="work-muted">文件写入先审后做，任务记录可复查。</p><button type="submit" id="work-submit" class="primary" disabled>交办</button></div>
+    </form>
+  </section>
+  <section aria-labelledby="work-tasks-title">
+    <div class="work-section-head"><h2 id="work-tasks-title">任务与审批</h2><button id="work-refresh" class="quiet" type="button">刷新回执</button></div>
+    <div id="work-tasks" class="work-task-list"></div>
+  </section>
+  <section id="ticket-panel" aria-labelledby="ticket-title" hidden>
+    <div class="work-section-head"><h2 id="ticket-title">代码取证工单</h2><button id="ticket-refresh" class="quiet" type="button">刷新工单</button></div>
+    <p id="ticket-status" class="work-muted" role="status"></p>
+    <form id="ticket-form" class="work-form work-panel">
+      <p class="work-muted">只读取管理员已配置的来源，不执行样本。目录盘点有边界，不代表全量核查。</p>
+      <label for="ticket-source">已授权来源</label><select id="ticket-source" required></select>
+      <label for="ticket-goal">工单名称</label><input id="ticket-goal" maxlength="140" required>
+      <label for="ticket-action">操作</label><select id="ticket-action"><option value="inventory">盘点目录</option><option value="file">读取一个文件</option></select>
+      <label for="ticket-path">相对路径（盘点可留空）</label><input id="ticket-path" maxlength="512" placeholder="例如 src/index.js">
+      <div class="work-submit-row"><button id="ticket-submit" type="submit" class="primary">创建工单</button></div>
+    </form>
+    <div id="tickets" class="work-task-list"></div>
+  </section>
 </main>
 </body>
 </html>

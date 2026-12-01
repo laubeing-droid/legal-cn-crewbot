@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CrewBot · 岗位</title><link rel="stylesheet" href="/style.css"><script type="module" src="/bots.js"></script></head><body class="crew-work"><main class="work-wrap">
+<header class="work-head"><h1>管理同事</h1><a href="/">回会话</a></header><p id="bot-error" role="alert"></p>
+<label for="bot-list">选择岗位</label><select id="bot-list"></select><button id="new-bot" type="button">新增</button>
+<form id="bot-form" class="work-form">
+<label for="bot-id">稳定 ID</label><input id="bot-id" required pattern="[a-z][a-z0-9_\-]{0,39}" maxlength="40" autocomplete="off">
+<label for="bot-name">显示名</label><input id="bot-name" required maxlength="64">
+<label for="bot-role">岗位提示词</label><textarea id="bot-role" maxlength="2400" rows="3"></textarea>
+<label for="bot-model">模型</label><input id="bot-model" maxlength="120">
+<label for="bot-url">兼容 API 根地址</label><input id="bot-url" type="url" maxlength="800">
+<label for="bot-key">密钥环境变量名（不要填密钥）</label><input id="bot-key" maxlength="100" autocomplete="off">
+<label for="bot-protocol">工作流模型协议</label><select id="bot-protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option></select>
+<label><input id="bot-primary" type="checkbox">群内无点名时由此岗位接话</label>
+<label><input id="bot-read" type="checkbox">读取自己的文件工作区</label>
+<label><input id="bot-write" type="checkbox">可申请创建文件（每次仍须批准）</label>
+<button id="bot-save" class="primary" type="submit">保存岗位</button>
+</form></main></body></html>

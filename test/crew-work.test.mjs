@@ -54,9 +54,9 @@ test('CrewBot: HTTP 交办、真实 Responses 协议、重启读回审批、落�
  await app.close();await start();
  const reopened=await get();
  assert.equal(reopened.approval.argHash,pending.approval.argHash);
- assert.equal((await call(path+'/approval',{allow:true,argHash:'bad'})).status,409);
+ assert.equal((await call(path+'/approval',{allow:true,approvalId:pending.approval.approvalId,argHash:'0'.repeat(64)})).status,409);
  await assert.rejects(lstat(out),{code:'ENOENT'});
- assert.equal((await call(path+'/approval',{allow:true,argHash:pending.approval.argHash})).status,200);
+ assert.equal((await call(path+'/approval',{allow:true,approvalId:pending.approval.approvalId,argHash:pending.approval.argHash})).status,200);
  const done=await onceReady(async()=>{const i=await get();return i.state==='completed'&&i;});
  assert.match(done.result,/report\.txt/u);
  assert.equal(await readFile(out,'utf8'),'合成工作结果。');
@@ -75,7 +75,7 @@ test('CrewBot: HTTP 交办、真实 Responses 协议、重启读回审批、落�
  for(const {hash,...row} of log){assert.equal(row.prev,chain);assert.equal(sha256(JSON.stringify(row)),hash);chain=hash;}
  const deny=await(await call('/api/work',{...request,requestId:randomUUID()})).json();
  const p=await onceReady(async()=>{const x=await(await call('/api/work/'+deny.id)).json();return x.approval&&x;});
- assert.equal((await(await call('/api/work/'+deny.id+'/approval',{allow:false,argHash:p.approval.argHash})).json()).state,'denied');
+ assert.equal((await(await call('/api/work/'+deny.id+'/approval',{allow:false,approvalId:p.approval.approvalId,argHash:p.approval.argHash})).json()).state,'denied');
  assert.equal(received.length,3);
 });
 

@@ -13,7 +13,7 @@
   <aside class="directory" aria-label="联系人与群聊">
     <div class="brand"><span class="mark" aria-hidden="true">蹲</span><div><strong>CrewBot</strong><small>团队工作台</small></div><button id="sign-out" type="button" class="quiet" hidden>退出</button></div>
     <div class="directory-body">
-      <a class="work-link" href="/work">任务与审批</a>
+      <a class="work-link" href="/work">任务与审批</a> · <a class="work-link" href="/bots">管理同事</a>
       <h2>机器人</h2><div id="contacts" class="roster"></div>
       <div class="section-heading"><h2>群聊</h2><button id="new-group" class="quiet" type="button" disabled>＋ 新建群</button></div>
       <div id="groups" class="roster"></div>
@@ -23,7 +23,7 @@
   <main class="workspace" aria-label="对话">
     <div id="placeholder" class="placeholder"><span class="mark big" aria-hidden="true">蹲</span><h1>和你的团队说句话</h1><p>从联系人开始私聊，或拉几个机器人一起做事。</p></div>
     <section id="chat" class="chat" hidden aria-label="当前会话">
-      <header class="chat-head"><button id="back" class="quiet" type="button" aria-label="返回联系人">‹ 联系人</button><span class="avatar" id="room-avatar" aria-hidden="true"></span><div class="chat-title"><h1 id="room-name"></h1><p id="room-meta"></p></div></header>
+      <header class="chat-head"><button id="back" class="quiet" type="button" aria-label="返回联系人">‹ 联系人</button><span class="avatar" id="room-avatar" aria-hidden="true"></span><div class="chat-title"><h1 id="room-name"></h1><p id="room-meta"></p></div><a id="room-work" class="work-link" href="/work">交办与回执</a><a id="team-work" href="/team" class="work-link" hidden>协作</a></header>
       <div id="timeline" class="timeline" tabindex="0" aria-label="会话消息"><div id="messages" class="messages" aria-live="polite"></div><div id="tasks" class="tasks" aria-label="任务"></div></div>
       <form id="composer" class="composer">
         <div class="routing"><label for="recipient">派给</label><select id="recipient" aria-label="选择接收消息的机器人"></select><span id="route-hint"></span></div>

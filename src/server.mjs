@@ -1,15 +1,22 @@
 import { createServer } from 'node:http';
-import { timingSafeEqual, createHash } from 'node:crypto';
-import { readFile, mkdir } from 'node:fs/promises';
+import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
+import { readFile, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createCore } from './core.mjs';
 import { runApi } from './provider.mjs';
 import { resolveLeadingMentions } from './routing.mjs';
 import { openCrew } from './crew/runtime.mjs';
 import { openRouter } from './crew/router.mjs';
+import { openMemory } from './crew/memory.mjs';
+import { openTeam } from './crew/team.mjs';
+import { nextModel } from './crew/model.mjs';
+import { createConcurrencyGate } from './crew/limits.mjs';
+import { useTool } from './crew/workspace.mjs';
+import { runLocalTool } from './crew/local-exec.mjs';
+import { openRoutines } from './crew/routines.mjs';
 
-const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']]]);
-const privateKeys = ['baseUrl','keyEnv','protocol','store','stream'];
+const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']]]);
+const privateKeys = ['baseUrl','keyEnv','protocol','store','stream','maxOutputTokens','chatTokenField'];
 const originsFor = () => (process.env.PANGDUN_ALLOWED_ORIGINS || '').split(',').map(s=>s.trim()).filter(Boolean);
 
 export function validateBots(bots, synthetic = false) {
@@ -24,6 +31,8 @@ export function validateBots(bots, synthetic = false) {
     for (const [field, max, required] of [['name',64,true],['role',2400,false],['model',120,false],['baseUrl',800,false],['keyEnv',100,false]]) {
       if ((b[field] !== undefined || required) && (typeof b[field] !== 'string' || b[field].length > max || required && !b[field].trim())) throw new Error('机器人配置字段无效：' + field);
     }
+    if(b.maxOutputTokens!==undefined&&(!Number.isSafeInteger(b.maxOutputTokens)||b.maxOutputTokens<64||b.maxOutputTokens>8192))throw Error('maxOutputTokens 需介于 64 和 8192');
+    if(b.chatTokenField!==undefined&&!['max_tokens','max_completion_tokens'].includes(b.chatTokenField))throw Error('chatTokenField 配置无效');
     if(b.primary!==undefined&&typeof b.primary!=='boolean')throw Error('primary 只能是布尔值');
     if(b.tools!==undefined&&(!Array.isArray(b.tools)||b.tools.length>2||b.tools.some(t=>!['read_file','create_file'].includes(t))||new Set(b.tools).size!==b.tools.length))throw Error('工具权限配置无效');
     if(b.protocol!==undefined&&!['responses','chat'].includes(b.protocol))throw new Error('工作流的 API 协议配置无效');
@@ -68,34 +77,86 @@ function requestHost(req, allowed) {
   return isLoopbackHost(host) || allowed.some(u=>new URL(u).host===host);
 }
 
-export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,run,crewModel,analysisSources={},synthetic=false,allowedOrigins=originsFor()}) {
+export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,run,crewModel,analysisSources={},modelConcurrency=3,isolatedReads=process.env.CREWBOT_ISOLATED_READS==='1',memoryKey=process.env.CREWBOT_MEMORY_KEY,synthetic=false,allowedOrigins=originsFor()}) {
   if (!['127.0.0.1','::1'].includes(host)) throw new Error('只监听环回；远程请用私网中的 HTTPS 反向代理');
   if (typeof dataDir!=='string' || !dataDir) throw new Error('需要数据目录');
   if (typeof token!=='string' || token.length<16 || token.length>=300 || /\s/.test(token)) throw new Error('控制口令须为至少 16 位的非空白字符串');
-  const clean=validateBots(bots,synthetic || !!run);
-  const visible=clean.map(({id,name,role,backend,model,primary,tools})=>({id,name,role,backend,model,primary,tools}));
+  let clean=validateBots(bots,synthetic || !!run);
+  const rosterPath=join(dataDir,'crewbot-bots.json');
+  let revision=0, writer=Promise.resolve();
+  try{
+    const managed=await readFile(rosterPath,'utf8');
+    if(managed.length>524288)throw Error('岗位配置盘点超出上限');
+    const record=JSON.parse(managed);
+    if(!Number.isInteger(record.revision)||record.revision<1)throw Error('岗位配置版本无效');
+    clean=validateBots(record.bots,synthetic||!!run);revision=record.revision;
+  }catch(e){if(e.code!=='ENOENT')throw e;}
+  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,tools})=>({id,name,role,backend,model,primary,tools}));
+  function editRoster(req){
+    const operation=writer.then(async()=>{
+      const {bot,revision:expected}=req;
+      if(expected!==revision)throw err(409,'岗位配置有新版本，请重新读取再编辑');
+      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','name','role','backend','model','primary','tools',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
+      const previous=clean.find(x=>x.id===bot.id);
+      const patch={...previous,...bot};
+      if(patch.backend==='api'&&patch.baseUrl){
+        let u;
+        try{u=new URL(patch.baseUrl);}catch{throw err(400,'API 地址无效');}
+        if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||u.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(u.hostname)))throw err(400,'API 地址仅支持 HTTPS 或本机回环 HTTP，且不能嵌入凭据');
+      }
+      let next;
+      try{next=validateBots([...clean.filter(x=>x.id!==bot.id).map(x=>bot.primary?{...x,primary:false}:x),patch],synthetic||!!run);}
+      catch(e){throw err(400,e.message);}
+      const fresh=revision+1, tmp=rosterPath+'.pending-'+randomUUID();
+      const file=await open(tmp,'wx',0o600);
+      try{await file.writeFile(JSON.stringify({revision:fresh,bots:next},null,2)+'\n','utf8');await file.sync();}
+      finally{await file.close();}
+      try{await rename(tmp,rosterPath);}catch(e){await unlink(tmp).catch(()=>{});throw e;}
+      core.replaceRoster(next);
+      crew.replaceRoster?.(next);
+      clean=next;revision=fresh;
+      return {revision,bots:clean};
+    });
+    writer=operation.catch(()=>{});
+    return operation;
+  }
   for(const origin of allowedOrigins){
     const u=new URL(origin);
     if (u.protocol!=='https:' || u.origin!==origin) throw new Error('私网来源必须是准确的 HTTPS origin');
   }
   await mkdir(dataDir,{recursive:true,mode:0o700});
-  let core, server, crew, router;
+  const limit=createConcurrencyGate(modelConcurrency);
+  let core, server, crew, router, memory, team, routines;
   let closed=false;
   const close=async()=>{
     if(closed)return; closed=true;
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
-    try{router?.close();await crew?.close();}finally{await core?.close();}
+    await writer;
+    try{routines?.close();team?.close();router?.close();await crew?.close();}finally{try{memory?.close();}finally{await core?.close();}}
   };
   try {
-    core=createCore({dbPath:join(dataDir,'pangdun.sqlite'),bots:clean,run:run||dispatch});
+    core=createCore({dbPath:join(dataDir,'pangdun.sqlite'),bots:clean,run:input=>limit(()=>(run||dispatch)(input),input.signal)});
     const workspaces=join(dataDir,'crewbot-workspaces');
     await mkdir(workspaces,{recursive:true,mode:0o700});
-    const testModel=async ({items})=> {
+    const testModel=async ({items,bot})=> {
       if(items.at(-1)?.kind==='result')return {text:items.at(-1).output.created?'合成任务：已写入文件并取得工具回执。':'合成任务：工具没有写入成功，请核对回执。'};
-      return {call:{id:'synthetic-create',name:'create_file',args:{path:'sample-result.txt',content:'这是一份合成验收交付。\n'}}};
+      return {call:{id:'synthetic-create',name:'create_file',args:{path:'sample-result-'+randomUUID().slice(0,8)+'.txt',content:'这是一份合成验收交付。\n'}}};
     };
-    crew=openCrew({dbPath:join(dataDir,'crewbot-work.sqlite'),root:workspaces,bots:clean,
-      model:crewModel||(synthetic?testModel:undefined)});
+    const workDb=join(dataDir,'crewbot-work.sqlite');
+    memory=openMemory({dbPath:workDb,keyText:memoryKey});
+    const safeTools=async params=>{
+      if(!isolatedReads||params.call.name!=='read_file')return useTool(params);
+      // The root and Bot ID are selected by the server, never by model args.
+      const anchor=join(workspaces,params.botId);
+      await mkdir(anchor,{recursive:true,mode:0o700});
+      const {text,...meta}=await runLocalTool({root:anchor,action:'read_text',args:{path:params.call.args.path}});
+      return {...meta,content:text};
+    };
+    crew=openCrew({dbPath:workDb,root:workspaces,bots:clean,tool:safeTools,recall:memory.enabled?(botId,ids)=>ids?memory.byIds(botId,ids):memory.list(botId,{onlyApproved:true}):null,
+      model:input=>limit(()=>(crewModel||(synthetic?testModel:nextModel))(input),input.signal)});
+    routines=openRoutines({dbPath:workDb,crew,botFor:id=>clean.find(b=>b.id===id)});
+    team=openTeam({dbPath:workDb,crew,roomFor:id=>core.getRoom(id),botFor:id=>clean.find(b=>b.id===id)});
+    await mkdir(join(dataDir,'crewbot-artifacts'),{recursive:true,mode:0o700});
     router=openRouter({dbPath:join(dataDir,'crewbot-tickets.sqlite'),artifactRoot:join(dataDir,'crewbot-artifacts'),sources:analysisSources});
     const proof=hash('Bearer '+token);
     server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
@@ -108,30 +169,67 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         if (!requestHost(req,allowedOrigins)) throw err(403,'此访问地址未获配置');
         const origin=req.headers.origin;
         if (origin && !((isLoopbackHost(req.headers.host) && origin==='http://'+req.headers.host) || (allowedOrigins.includes(origin) && new URL(origin).host===req.headers.host))) throw err(403,'此来源未获配置');
-        const p=new URL(req.url,'http://localhost').pathname;
+        const u=new URL(req.url,'http://localhost'),p=u.pathname;
         if(req.method==='GET'&&assets.has(p)){
           const [name,type]=assets.get(p);
           const bytes=await readFile(new URL('../public/'+name,import.meta.url));
           res.writeHead(200,{'content-type':type});return res.end(bytes);
         }
+        if(req.method==='GET'&&p==='/healthz')return json(200,{state:'ok'});
         if (!p.startsWith('/api/')) throw err(404,'未找到');
         if (!safeEqual(req.headers.authorization,proof)) throw err(401,'先输入控制口令');
+        const vault=/^\/api\/memory\/([a-z][a-z0-9_-]{0,39})$/.exec(p);
+        if(vault){
+          const botId=vault[1];if(!clean.some(b=>b.id===botId))throw err(404,'岗位不存在');
+          if(req.method==='GET')return json(200,{enabled:memory.enabled,entries:memory.enabled?memory.list(botId):[]});
+          if(req.method==='POST')return json(201,memory.add(botId,await body(req)));
+        }
+        if(req.method==='GET'&&p==='/api/bots')return json(200,{revision,bots:clean});
+        if(req.method==='POST'&&p==='/api/bots'){
+          if(!crew.replaceRoster)throw err(503,'运行时尚未启用岗位热更新');
+          return json(200,await editRoster(await body(req)));
+        }
+        if(req.method==='GET'&&p==='/api/routines')return json(200,{routines:routines.recent()});
+        if(req.method==='POST'&&p==='/api/routines')return json(201,routines.create(await body(req)));
+        const routine=/^\/api\/routines\/([a-zA-Z0-9_-]{1,64})\/enabled$/.exec(p);
+        if(req.method==='POST'&&routine)return json(200,routines.setEnabled(routine[1],await body(req)));
+        if(req.method==='GET'&&p==='/api/team'){
+          const room=u.searchParams.get('room');if(!room||!core.getRoom(room))throw err(404,'会话不存在');
+          return json(200,{teams:team.recent(room)});
+        }
+        if(req.method==='POST'&&p==='/api/team')return json(202,team.submit(await body(req)));
+        const teamRoute=/^\/api\/team\/([a-zA-Z0-9_-]{1,64})$/.exec(p);
+        if(req.method==='GET'&&teamRoute){const x=team.get(teamRoute[1]);return x?json(200,x):json(404,{error:'协作不存在'});}
         if(req.method==='GET'&&p==='/api/tickets')return json(200,{sources:router.sources(),tickets:router.recent()});
         if(req.method==='POST'&&p==='/api/tickets')return json(202,router.initial(await body(req)));
         const ticket=/^\/api\/tickets\/([^/]+)(?:\/(final|artifacts)(?:\/([^/]+))?)?$/.exec(p);
         if(ticket){
           const id=decodeURIComponent(ticket[1]);
           if(req.method==='GET'&&!ticket[2]){const item=router.get(id);return item?json(200,item):json(404,{error:'Ticket 不存在'});}
-          if(req.method==='POST'&&ticket[2]==='final'&&!ticket[3])return json(200,router.finalize(id));
+          if(req.method==='POST'&&ticket[2]==='final'&&!ticket[3])return json(200,await router.checkedFinalize(id));
           if(req.method==='GET'&&ticket[2]==='artifacts'&&ticket[3])return json(200,await router.artifact(id,decodeURIComponent(ticket[3])));
         }
         const inbox=/^\/api\/threads\/([^/]+)\/events$/.exec(p);
         if(req.method==='POST'&&inbox)return json(202,router.onThread(decodeURIComponent(inbox[1]),await body(req)));
-        if(req.method==='GET'&&p==='/api/work')return json(200,{tasks:crew.recent()});
-        if(req.method==='POST'&&p==='/api/work')return json(202,crew.submit(await body(req)));
-        const work=/^\/api\/work\/([^/]+)(?:\/(approval|events))?$/.exec(p);
+        if(req.method==='GET'&&p==='/api/work'){
+          const room=u.searchParams.get('room');
+          if(room&&!core.getRoom(room))throw err(404,'会话不存在');
+          return json(200,{tasks:crew.recent(room)});
+        }
+        if(req.method==='POST'&&p==='/api/work'){
+          const b=await body(req);
+          if(b.roomId!==undefined&&(typeof b.roomId!=='string'||!core.getRoom(b.roomId)?.members.includes(b.botId)))throw err(400,'只能交办给当前会话成员');
+          return json(202,crew.submit(b));
+        }
+        const work=/^\/api\/work\/([^/]+)(?:\/(approval|events|stop|resume))?$/.exec(p);
         if(work){
           const id=decodeURIComponent(work[1]);
+          if(req.method==='POST'&&work[2]==='stop'&&crew.stop)return json(200,crew.stop(id));
+          if(req.method==='POST'&&work[2]==='resume'&&crew.resume){
+            const consent=await body(req);
+            if(consent.confirmed!==true)throw err(400,'续办需要明确核对并确认');
+            return json(200,crew.resume(id,{confirm:true}));
+          }
           if(req.method==='POST'&&work[2]==='approval')return json(200,crew.approve(id,await body(req)));
           if(req.method==='GET'&&work[2]==='events'){
             const rows=crew.events(id);
@@ -140,18 +238,18 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           }
           if(req.method==='GET'&&!work[2]){const item=crew.get(id);return item?json(200,item):json(404,{error:'找不到任务'});}
         }
-        if(req.method==='GET'&&p==='/api/state')return json(200,{bots:visible,rooms:core.listRooms().map(viewRoom)});
+        if(req.method==='GET'&&p==='/api/state')return json(200,{bots:viewBots(),rooms:core.listRooms().map(viewRoom)});
         if(req.method==='POST'&&p==='/api/groups')return json(201,viewRoom(core.createGroup(await body(req))));
         let m=/^\/api\/rooms\/([^/]+)(\/messages)?$/.exec(p);
         if(m){
           const id=decodeURIComponent(m[1]);
-          if(req.method==='GET'&&!m[2]){const room=core.getRoom(id);return room?json(200,viewRoom(room)):json(404,{error:'未找到会话'});}
+          if(req.method==='GET'&&!m[2]){const room=core.getRoom(id);return room?json(200,{...viewRoom(room),crewTasks:crew.recent(id),teamFinals:team.recent(id).map(t=>t.final).filter(Boolean)}):json(404,{error:'未找到会话'});}
           if(req.method==='POST'&&m[2]){
             let {text,botId,botIds,requestId,sourceTaskId}=await body(req);
             if(!botId && botIds===undefined && typeof text==='string' && text.startsWith('@')){
               const room=core.getRoom(id);
               if(room?.kind==='group'){
-                const mentions=resolveLeadingMentions(text,room.members,visible);
+                const mentions=resolveLeadingMentions(text,room.members,viewBots());
                 if(mentions.length===0)throw err(400,'找不到明确的群成员；请从接话人列表选');
                 if(mentions.length===1)botId=mentions[0]; else botIds=mentions;
               }

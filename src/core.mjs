@@ -67,7 +67,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     roster.set(bot.id, Object.freeze({ ...bot, name: tidy(bot.name, 100, '机器人名称无效') }))
   }
 
-  const primaryBot=[...roster.values()].find(b=>b.primary===true)?.id;
+  let primaryBot=[...roster.values()].find(b=>b.primary===true)?.id;
 
   const db = new DatabaseSync(dbPath, { timeout: 5000 })
   db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;')
@@ -115,6 +115,16 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     throw error
   }
 
+  function replaceRoster(next){
+    const fresh=new Map(next.map(bot=>[bot.id,Object.freeze({...bot})]));
+    transaction(()=>{
+      const seed=db.prepare("INSERT INTO rooms(id,name,kind,members,updated_at) VALUES(?,?,'direct',?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name")
+      for(const b of fresh.values())seed.run('dm:'+b.id,b.name,JSON.stringify([b.id]),now());
+    });
+    roster.clear();
+    for(const [id,b] of fresh)roster.set(id,b);
+    primaryBot=[...roster.values()].find(b=>b.primary===true)?.id;
+  }
   const roomRow = row => row ? { id: row.id, name: row.name, kind: row.kind, members: JSON.parse(row.members), updatedAt: row.updated_at } : null
   const roomByID = id => typeof id === 'string' ? roomRow(db.prepare('SELECT * FROM rooms WHERE id=?').get(id)) : null
   const assertOpen = () => { if (closed) fail(503, '服务正在关闭') }
@@ -386,5 +396,5 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
   }
 
   schedule()
-  return { listRooms, createGroup, getRoom, submit, submitMany, stop, resume, getTask, close }
+  return { replaceRoster, listRooms, createGroup, getRoom, submit, submitMany, stop, resume, getTask, close }
 }
