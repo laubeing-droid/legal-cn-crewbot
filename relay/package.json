@@ -1,0 +1,17 @@
+{
+  "name": "crewbot-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CrewBot 加密中继：手机与主机之间的端到端加密隧道；中继只转发不透明帧",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server/main.mjs"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^1.2.1",
+    "@noble/curves": "^1.8.0",
+    "@noble/hashes": "^1.7.0",
+    "ws": "^8.18.0"
+  }
+}

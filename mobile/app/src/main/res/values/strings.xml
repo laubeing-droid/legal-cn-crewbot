@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CrewBot</string>
+    <string name="menu_settings">连接设置</string>
+    <string name="menu_reload">重新加载</string>
+    <string name="mode_direct">直连 CrewBot 地址</string>
+    <string name="mode_relay">经中继连接</string>
+    <string name="addr_label">地址</string>
+    <string name="addr_hint_direct">https://crewbot.example.internal</string>
+    <string name="addr_hint_relay">https://relay.example.internal</string>
+    <string name="secret_label_direct">控制口令</string>
+    <string name="secret_label_relay">配对码</string>
+    <string name="save_connect">保存并连接</string>
+    <string name="pair_prefilled">已带入配对信息。请确认中继页面地址后保存连接。</string>
+    <string name="renderer_rebuilt">页面渲染进程崩溃，已自动重建</string>
+    <string name="no_app_for_link">没有能打开这个链接的应用</string>
+    <string name="download_started">已开始下载：%1$s</string>
+    <string name="download_failed">下载未开始：%1$s</string>
+    <string name="legacy_webview">本机 WebView 较旧，无法自动带入口令，请在页面里登录一次</string>
+    <string name="bad_url">地址无效：需要 http:// 或 https:// 开头、可解析的地址</string>
+    <string name="bad_secret">%1$s不能为空</string>
+</resources>

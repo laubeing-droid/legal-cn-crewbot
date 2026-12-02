@@ -70,6 +70,40 @@ function safeEqual(a,b) { return typeof a === 'string' && a.length < 400 && timi
 const viewRoom = r => ({...r,kind:r.kind === 'direct' ? 'dm' : r.kind,...(r.messages?{messages:r.messages.map(m=>({...m,author:m.role==='user'?'user':m.botId}))}:{}),...(r.tasks?{tasks:r.tasks.map(viewTask)}:{})});
 const viewTask = t => ({...t,state:t.status});
 function err(status,message) { return Object.assign(new Error(message),{status}); }
+// B3 密封推送信封上限：超出即截断，信封只有 kind/title/body/deepLink 四个字段。
+export const NOTIFY_CAPS = Object.freeze({ title: 60, body: 200, deepLink: 200 });
+const ROUTINE_BLOCK_NOTES = {
+  paused_blocked: '岗位变化或前次受阻，例程已暂停待查',
+  skipped_stale: '停机错过多期，不补发旧任务',
+  deliver_failed: '投递未取得回执，例程已暂停',
+};
+// B3 通知分类：紧急三类（待审批/例程失败/私聊新消息）出中继密封推，其余事件只进事件流。
+// 例程 topic 契约（W3 例程工人）：routine.fired/routine.blocked，payload
+// {routineId,runId,outcome,ticketId}；runtime 侧 fired 另有 {taskId,botId,roomId,routineId} 形。
+// fired 不是失败，只记录不推；返回 null 表示不推。
+export function classifyNotify(topic, payload = {}, ctx = {}) {
+  const roomLink = id => '/#room=' + encodeURIComponent(id);
+  if (topic === 'approval.required') {
+    const who = ctx.botName?.(payload.botId) ?? '';
+    const what = [payload.name, payload.path].filter(Boolean).join('：');
+    return { kind: 'approval', title: '需要你审批',
+      body: String(payload.reason || (who ? who + ' ' : '') + '请求 ' + (what || '一次操作')).slice(0, NOTIFY_CAPS.body),
+      deepLink: payload.roomId ? roomLink(payload.roomId) : '/work', roomId: payload.roomId ?? null };
+  }
+  if (topic === 'routine.blocked') {
+    const room = payload.ticketId ? ctx.ticketRoom?.(payload.ticketId) ?? null : null;
+    // 契约 kind 枚举：'approval'|'question'|'message'；例程受阻是「要人来处理的问题」。
+    return { kind: 'question', title: '例程受阻',
+      body: String(ROUTINE_BLOCK_NOTES[payload.outcome] || '例程未能继续，需要人工处理').slice(0, NOTIFY_CAPS.body),
+      deepLink: room ? roomLink(room) : '/routines', roomId: room };
+  }
+  // @me：私聊里发给我的新消息。群内机器人互相讨论不推，未读徽标足够。
+  if (topic === 'message.created' && payload.role === 'assistant' && payload.roomId && ctx.roomKind?.(payload.roomId) === 'direct') {
+    return { kind: 'message', title: String(ctx.botName?.(payload.botId) ?? '新消息').slice(0, NOTIFY_CAPS.title),
+      body: String(payload.text ?? '').slice(0, NOTIFY_CAPS.body), deepLink: roomLink(payload.roomId), roomId: payload.roomId };
+  }
+  return null;
+}
 async function body(req) {
   if (!/^application\/json(?:\s*;.*)?$/i.test(req.headers['content-type']||'')) throw err(415,'请求须用 JSON');
   let total=0, buf=[];
@@ -104,7 +138,7 @@ function requestHost(req, allowed) {
   return isLoopbackHost(host) || allowed.some(u=>new URL(u).host===host);
 }
 
-export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,run,crewModel,analysisSources={},modelConcurrency=3,isolatedReads=process.env.CREWBOT_ISOLATED_READS==='1',memoryKey=process.env.CREWBOT_MEMORY_KEY,synthetic=false,allowedOrigins=originsFor()}) {
+export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,run,crewModel,analysisSources={},modelConcurrency=3,isolatedReads=process.env.CREWBOT_ISOLATED_READS==='1',memoryKey=process.env.CREWBOT_MEMORY_KEY,synthetic=false,allowedOrigins=originsFor(),pushSealed}) {
   if (!['127.0.0.1','::1'].includes(host)) throw new Error('只监听环回；远程请用私网中的 HTTPS 反向代理');
   if (typeof dataDir!=='string' || !dataDir) throw new Error('需要数据目录');
   if (typeof token!=='string' || token.length<16 || token.length>=300 || /\s/.test(token)) throw new Error('控制口令须为至少 16 位的非空白字符串');
@@ -154,13 +188,13 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
   }
   await mkdir(dataDir,{recursive:true,mode:0o700});
   const limit=createConcurrencyGate(modelConcurrency);
-  let core, server, crew, router, memory, team, routines, bus, dbPath;
+  let core, server, crew, router, memory, team, routines, bus, dbPath, relay;
   let closed=false;
   const close=async()=>{
     if(closed)return; closed=true;
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
     await writer;
-    try{await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
+    try{relay?.close();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
   };
   // A10 观测：只读聚合（独立只读连接、纯 SELECT），不写任何账。
   // 口径：token 用量与 elapsedMs 取自 crew_events 的 model.responded/tool.result 明细；
@@ -206,6 +240,25 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     bus=openEvents({dbPath});
     const runDispatch=run||(input=>dispatch(input,(topic,payload)=>bus.emit(topic,payload)));
     core=createCore({dbPath,bots:clean,emit:bus.emit,run:input=>limit(()=>runDispatch(input),input.signal)});
+    // B3 通知闭环：三类紧急事件 → 中继密封推。出口按加密中继工人契约（src/relay-client.mjs：
+    // openRelayClient(...) 返回的 client.pushSealed({kind,title,body,deepLink}) → Promise<boolean>，
+    // 未连接即刻 false）；优先用注入实现（壳内/测试），CREWBOT_RELAY_URL 配置后（监听成功、
+    // 拿到环回地址）才启动出站连接。未配置/未连接都只记事件，不排队不重试，失败如实可见。
+    const pushFn=()=>typeof pushSealed==='function'?pushSealed:relay?.pushSealed??null;
+    const notifyCtx={botName:id=>clean.find(b=>b.id===id)?.name??String(id??''),roomKind:id=>core.getRoom(id)?.kind??null,ticketRoom:id=>crew?.get?.(id)?.roomId??null};
+    bus.subscribe(ev=>{
+      if(closed)return;
+      const note=classifyNotify(ev.topic,ev.payload,notifyCtx);
+      if(!note)return;
+      // 信封契约：只有 kind/title/body/deepLink 四个字段；roomId 只进本地记的事件。
+      // 经 Promise 转换调用：pushSealed 同步抛错也不得打断事件总线（发送路径共用此总线）。
+      const {roomId,...envelope}=note;
+      const fn=pushFn();
+      const sealed=typeof fn==='function'?Promise.resolve().then(()=>fn(envelope)):Promise.resolve(false);
+      void sealed.then(
+        ok=>{if(!ok)bus.emit('notify.push_skipped',{kind:envelope.kind,roomId:roomId??null,reason:typeof fn==='function'?'中继未连接，不排队不重试':'中继未配置或未就绪'});},
+        e=>{bus.emit('notify.push_failed',{kind:envelope.kind,roomId:roomId??null,error:String(e?.message??e).slice(0,200)});});
+    });
     const workspaces=join(dataDir,'crewbot-workspaces');
     await mkdir(workspaces,{recursive:true,mode:0o700});
     const testModel=async ({items,bot})=> {
@@ -239,7 +292,8 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     };
     crew=openCrew({dbPath,root:workspaces,bots:clean,tool:safeTools,emit:bus.emit,recall:memory.enabled?(botId,ids)=>ids?memory.byIds(botId,ids):memory.list(botId,{onlyApproved:true}):null,
       model:input=>limit(()=>(crewModel||(synthetic?testModel:nextModel))(input),input.signal)});
-    routines=openRoutines({dbPath,crew,botFor:id=>clean.find(b=>b.id===id)});
+    // 例程事件（routine.fired/routine.blocked）按 W3 契约接入事件总线，B3 通知消费。
+    routines=openRoutines({dbPath,crew,botFor:id=>clean.find(b=>b.id===id),emit:bus.emit});
     team=openTeam({dbPath,crew,roomFor:id=>core.getRoom(id),botFor:id=>clean.find(b=>b.id===id)});
     await mkdir(join(dataDir,'crewbot-artifacts'),{recursive:true,mode:0o700});
     router=openRouter({dbPath,artifactRoot:join(dataDir,'crewbot-artifacts'),sources:analysisSources});
@@ -371,6 +425,15 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         // outbox 回执：{acked:true} 或 {read:true}（read 蕴含 acked，不降级）。
         const outbox=/^\/api\/outbox\/([^/]+)$/.exec(p);
         if(outbox&&req.method==='POST')return json(200,core.outbox(decodeURIComponent(outbox[1]),await body(req)));
+        // B6 发送账查询：按会话与 rowid 游标补缺，重启/断线后客户端拿它对账四步状态。
+        if(req.method==='GET'&&p==='/api/outbox'){
+          const room=u.searchParams.get('room');
+          if(!room)throw err(400,'请指定会话');
+          if(!core.getRoom(room))throw err(404,'会话不存在');
+          const since=u.searchParams.get('since');
+          if(since!==null&&!/^\d{1,15}$/.test(since))throw err(400,'since 须为非负整数序号');
+          return json(200,{rows:core.outboxList(room,since===null?0:Number(since))});
+        }
         if(req.method==='GET'&&p==='/api/state')return json(200,{hostname:hostname(),bots:viewBots(),rooms:core.listRooms().map(viewRoom)});
         if(req.method==='GET'&&p==='/api/metrics')return json(200,metricsSnapshot());
         if(req.method==='POST'&&p==='/api/groups')return json(201,viewRoom(core.createGroup(await body(req))));
@@ -390,9 +453,14 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
             }
             if(botIds!==undefined){
               if(botId||sourceTaskId)throw err(400,'只能指定一种接话方式；转交须单独选一个人');
-              return json(202,{tasks:core.submitMany({roomId:id,text,botIds,requestId}).map(viewTask)});
+              const tasks=core.submitMany({roomId:id,text,botIds,requestId}).map(viewTask);
+              // B6 第二步：202 返回即置 sent；没拿到 202 的行停在 queued（发送方视为未送达）。
+              if(tasks[0]?.outboxId)core.outboxSent(tasks[0].outboxId);
+              return json(202,{tasks});
             }
-            return json(202,viewTask(core.submit({roomId:id,text,botId,requestId,sourceTaskId})));
+            const sent=viewTask(core.submit({roomId:id,text,botId,requestId,sourceTaskId}));
+            if(sent.outboxId)core.outboxSent(sent.outboxId);
+            return json(202,sent);
           }
         }
         m=/^\/api\/tasks\/([^/]+)(?:\/(stop|resume))?$/.exec(p);
@@ -428,6 +496,12 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     });
     await new Promise((ok,fail)=>{server.once('error',fail);server.listen({host,port},()=>{server.off('error',fail);ok();});});
     const address=server.address();
-    return {url:'http://'+(host==='::1'?'[::1]':host)+':'+address.port,close};
+    const url='http://'+(host==='::1'?'[::1]':host)+':'+address.port;
+    // B3：配置了中继地址才发起出站连接（主机只出站；未配置不起任何连接）。
+    if(!pushSealed&&process.env.CREWBOT_RELAY_URL){
+      const {openRelayClient}=await import('./relay-client.mjs');
+      relay=await openRelayClient({dataDir,relayUrl:process.env.CREWBOT_RELAY_URL,url,token,hostName:hostname()});
+    }
+    return {url,close};
   }catch(e){await close();throw e;}
 }

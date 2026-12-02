@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与 CrewBot Web 端 style.css 的 bg/accent 变量一致的暗色底与浅绿点缀 -->
+    <color name="bg">#121719</color>
+    <color name="accent">#d7edac</color>
+</resources>

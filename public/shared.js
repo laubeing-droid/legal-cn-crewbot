@@ -42,6 +42,7 @@
     const run = async () => {
       let attempt = 0;
       while (!closed) {
+        let failure = null;
         try {
           controller = new AbortController();
           const response = await fetch(endpoints.events + "?since=" + lastSeq(), { headers: { Authorization: "Bearer " + token() }, signal: controller.signal, cache: "no-store" });
@@ -64,9 +65,9 @@
               onEvent?.(event);
             }
           }
-        } catch { /* 断线：经 onStatus("down") 让页面做一次性全量恢复，随后按 since 补缺重连 */ }
+        } catch (e) { /* 断线：经 onStatus("down") 让页面做一次性全量恢复，随后按 since 补缺重连；401 单独上报 */ failure = e; }
         if (closed) return;
-        onStatus?.("down");
+        onStatus?.(failure?.status === 401 ? "unauthorized" : "down");
         await new Promise((resolve) => setTimeout(resolve, Math.min(++attempt * 1000, 8000)));
       }
     };

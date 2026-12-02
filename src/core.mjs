@@ -198,14 +198,22 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
         if(last) db.prepare(`INSERT INTO ticket_links(from_id,to_id,relation,created_at) VALUES(?,?,'followup',?)`).run(id,last.id,stamp)
       }
       db.prepare(`INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)`).run(randomUUID(), room.id, text, stamp, id)
+      // B6 发送四步账：用户消息提交即落 outbox 行（queued）；202 返回时由服务器置 sent，
+      // 回声到手机端由手机回执 acked，会话展开回执 read。重发沿用同 request_id 走上面防重，不新增行。
+      db.prepare(`INSERT INTO message_outbox(id,room_id,from_bot,body_hash,nonce,task_id,state,created_at,updated_at)
+        VALUES(?,?,'user',?,?,?,'queued',?,?)`)
+        .run(randomUUID(), room.id, sha256(text), randomUUID(), id, stamp, stamp)
       db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp, room.id)
       fresh = true
       return getTask(id)
     })
+    const userOutbox = () => db.prepare("SELECT id FROM message_outbox WHERE task_id=? AND from_bot='user' ORDER BY rowid DESC LIMIT 1").get(task.id)?.id ?? null
+    task.outboxId = userOutbox()
     schedule()
     if (fresh) {
       // 事件在落账事务提交之后发出（events 用独立连接，事务内发会被写锁卡死）。
       emit('task.state', { taskId: task.id, roomId: room.id, botId: task.botId, state: 'queued' })
+      if (task.outboxId) emit('outbox.updated', { id: task.outboxId, roomId: room.id, fromBot: 'user', taskId: task.id, state: 'queued' })
       emit('message.created', { roomId: room.id, taskId: task.id, botId: null, role: 'user', text })
     }
     return task
@@ -243,13 +251,19 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
         rows.push(getTask(id))
       })
       db.prepare(`INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)`).run(randomUUID(),roomId,text,stamp,anchorId)
+      // B6：群发也是一次用户消息提交，锚点工单记一行发送账（queued，202 置 sent）。
+      db.prepare(`INSERT INTO message_outbox(id,room_id,from_bot,body_hash,nonce,task_id,state,created_at,updated_at)
+        VALUES(?,?,'user',?,?,?,'queued',?,?)`)
+        .run(randomUUID(),roomId,sha256(text),randomUUID(),anchorId,stamp,stamp)
       db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp,roomId)
       fresh=true
       return rows
     })
+    tasks[0].outboxId=db.prepare("SELECT id FROM message_outbox WHERE task_id=? AND from_bot='user' ORDER BY rowid DESC LIMIT 1").get(tasks[0].id)?.id??null
     schedule()
     if (fresh) {
       for (const task of tasks) emit('task.state', { taskId: task.id, roomId, botId: task.botId, state: 'queued' })
+      if (tasks[0].outboxId) emit('outbox.updated', { id: tasks[0].outboxId, roomId, fromBot: 'user', taskId: tasks[0].id, state: 'queued' })
       emit('message.created', { roomId, taskId: anchorId, botId: null, role: 'user', text })
     }
     return tasks
@@ -502,6 +516,26 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
     return { id, state }
   }
 
+  // B6 第二步：202 返回（服务器已收妥并确认给发送方）才 queued→sent；其余状态不动不降级。
+  function outboxSent(id) {
+    const row = db.prepare('SELECT * FROM message_outbox WHERE id=?').get(id)
+    if (!row) fail(404, 'outbox 记录不存在')
+    if (row.state === 'queued') {
+      db.prepare("UPDATE message_outbox SET state='sent',updated_at=? WHERE id=? AND state='queued'").run(now(), id)
+      emit('outbox.updated', { id, roomId: row.room_id, fromBot: row.from_bot, taskId: row.task_id, state: 'sent' })
+    }
+    return { id, state: db.prepare('SELECT state FROM message_outbox WHERE id=?').get(id).state }
+  }
+
+  // B6 查询：按会话与 rowid 游标补缺，重启/断线后客户端拿它对账四步状态。
+  function outboxList(roomId, since = 0) {
+    assertOpen()
+    if (!Number.isSafeInteger(since) || since < 0) fail(400, 'since 须为非负整数序号')
+    return db.prepare(`SELECT rowid AS seq, id, room_id AS roomId, from_bot AS fromBot, task_id AS taskId,
+      state, created_at AS createdAt, updated_at AS updatedAt
+      FROM message_outbox WHERE room_id=? AND rowid>? ORDER BY rowid LIMIT 500`).all(roomId, since)
+  }
+
   async function close() {
     if (closed) return
     closed = true
@@ -519,5 +553,5 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
   }
 
   schedule()
-  return { replaceRoster, listRooms, createGroup, getRoom, submit, submitMany, stop, resume, getTask, outbox: outboxMark, close }
+  return { replaceRoster, listRooms, createGroup, getRoom, submit, submitMany, stop, resume, getTask, outbox: outboxMark, outboxSent, outboxList, close }
 }

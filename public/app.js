@@ -7,7 +7,8 @@ const make = (tag, cls, content) => {
 };
 const byId = new Map();
 const drafts = new Map();
-const pending = new Map();
+const ledger = new Map();      // B6 四步发送账：requestId -> {roomId,text,botId,sourceTaskId,taskId,outboxId,state,at}
+const readCursor = new Map();  // B5 已读/对账游标：roomId -> 已对账的 outbox rowid
 const taskActions = new Set();
 const fmt = new Intl.DateTimeFormat("zh-CN", {hour:"2-digit", minute:"2-digit", month:"numeric", day:"numeric"});
 const stamp = (time) => Number.isFinite(new Date(time).getTime()) ? fmt.format(new Date(time)) : "";
@@ -18,8 +19,8 @@ try { token = sessionStorage.getItem("pangdun-token") || ""; } catch {}
 let epoch = 0, roomId = null, rooms = [], rendered = "", directories = "", roomEpoch = 0, busy = false;
 let hostname = "";
 
-// D2：草稿与待确认发送记录落 localStorage（含 requestId，重开后原样重发沿用原编号）；
-// 访问口令仍只在 sessionStorage（关标签即失效），绝不落 localStorage。
+// D2/B5：草稿、发送记录、已读游标落 localStorage（重启找回）；访问口令仍只在
+// sessionStorage（关标签即失效），绝不落 localStorage。
 const local = {
   get(key) { try { return localStorage.getItem(key); } catch { return null; } },
   set(key, value) { try { localStorage.setItem(key, value); } catch {} },
@@ -33,11 +34,35 @@ function revive(key) {
   return new Map();
 }
 for (const [key, value] of revive("pangdun-drafts")) if (value && typeof value === "object") drafts.set(key, {text:String(value.text ?? ""), to:String(value.to ?? "")});
-for (const [key, value] of revive("pangdun-pending")) if (value && typeof value === "object" && typeof value.requestId === "string") pending.set(key, value);
+// B6 四步账：prepared → queued（POST 发出）→ sent（服务端 202）→ delivered（SSE 回声）；
+// 失败/超 30 秒未 sent 标 unsent（未送达红点），原文留输入框，重发沿用同一 requestId。
+for (const [key, value] of revive("pangdun-pending")) {
+  if (value && typeof value === "object" && typeof value.requestId === "string") {
+    ledger.set(key, {...value, requestId: key,
+      state: ["prepared","queued","sent","delivered","unsent"].includes(value.state) ? value.state : "queued",
+      taskId: typeof value.taskId === "string" ? value.taskId : null,
+      outboxId: typeof value.outboxId === "string" ? value.outboxId : null,
+      at: Number.isFinite(value.at) ? value.at : Date.now()});
+  }
+}
+for (const [key, value] of revive("pangdun-read-cursor")) if (Number.isFinite(value) && value > 0) readCursor.set(key, value);
 const persist = () => {
   local.set("pangdun-drafts", JSON.stringify(Object.fromEntries(drafts)));
-  local.set("pangdun-pending", JSON.stringify(Object.fromEntries(pending)));
+  local.set("pangdun-pending", JSON.stringify(Object.fromEntries(ledger)));
+  local.set("pangdun-read-cursor", JSON.stringify(Object.fromEntries(readCursor)));
 };
+const UNSENT_MS = 30000;
+// 重启找回：上一次关页时还停在 queued 的发送，超过时限如实标「未送达」。
+for (const [, e] of ledger) if ((e.state === "prepared" || e.state === "queued") && Date.now() - e.at > UNSENT_MS) e.state = "unsent";
+function sweepUnsent() {
+  let changed = false;
+  for (const [, e] of ledger) if ((e.state === "prepared" || e.state === "queued") && Date.now() - e.at > UNSENT_MS) { e.state = "unsent"; changed = true; }
+  if (changed) { persist(); paintPending(); }
+}
+if (typeof setTimeout === "function") {
+  const sweep = () => { sweepUnsent(); setTimeout(sweep, 10000); };
+  setTimeout(sweep, 10000);
+}
 
 // C4/C5：由 SSE 活动事件驱动的本地视图状态。
 const streams = new Map();     // taskId -> {botId, roomId, text} 正在生成的草稿
@@ -45,9 +70,13 @@ const presence = new Map();    // botId -> {kind:"typing"|"working", until}
 const botState = new Map();    // botId -> 最新任务态（六态）
 const unread = new Map();      // roomId -> 未读计数
 const pendingRead = new Map(); // roomId -> Set(outbox 编号)，会话展开才上报 read
-const stateDot = {queued:"dot-queued", running:"dot-running", awaiting_approval:"dot-review", blocked:"dot-blocked", failed:"dot-blocked", completed:"dot-done", complete:"dot-done", delivered:"dot-delivered"};
-const stateTitle = {queued:"排队", running:"在干活", awaiting_approval:"待审", blocked:"受阻", failed:"受阻", completed:"完成", complete:"完成", delivered:"已交付"};
+const stateDot = {queued:"dot-queued", running:"dot-running", awaiting_approval:"dot-review", blocked:"dot-blocked", failed:"dot-blocked", completed:"dot-done", complete:"dot-done", delivered:"dot-delivered", prepared:"dot-queued", sent:"dot-sent", unsent:"dot-unsent"};
+const stateTitle = {queued:"排队", running:"在干活", awaiting_approval:"待审", blocked:"受阻", failed:"受阻", completed:"完成", complete:"完成", delivered:"已交付", prepared:"排队", sent:"已发出", unsent:"未送达"};
 const terminal = ["complete","completed","delivered","failed","blocked","interrupted"];
+// B6 四步发送账的展示词与前进序：unsent 只是本机「尚未听到回音」的标记，
+// 服务器侧的 sent/delivered 证据（202/回声/对账）仍可把它推进回去；重发则直接置回 queued。
+const sendStates = {prepared:"排队中", queued:"排队中", sent:"已发出", delivered:"已送达", unsent:"未送达"};
+const sendRank = {prepared:0, unsent:1, queued:2, sent:3, delivered:4};
 
 function stateLine(value) { $("connection").textContent = value; }
 function rememberToken(value) {
@@ -77,9 +106,9 @@ function loginView(message = "") {
   rooms = []; roomId = null; rendered = ""; directories = ""; roomEpoch = 0; hostname = "";
   events?.close(); events = null; liveDown = false;
   streams.clear(); presence.clear(); botState.clear(); unread.clear(); pendingRead.clear();
-  byId.clear(); drafts.clear(); pending.clear(); taskActions.clear(); roomCache.clear();
-  local.remove("pangdun-drafts"); local.remove("pangdun-pending");
-  for (const id of ["contacts","groups","messages","tasks","recipient","member-picker","streams","new-chat-bot"]) $(id).replaceChildren();
+  byId.clear(); drafts.clear(); ledger.clear(); readCursor.clear(); taskActions.clear(); roomCache.clear();
+  local.remove("pangdun-drafts"); local.remove("pangdun-pending"); local.remove("pangdun-read-cursor");
+  for (const id of ["contacts","groups","messages","pending","tasks","recipient","member-picker","streams","new-chat-bot"]) $(id).replaceChildren();
   for (const id of ["compose-error","group-error","room-name","room-meta","room-avatar","route-hint","presence"]) $(id).textContent = "";
   $("draft").value = "";
   $("group-form").reset();
@@ -103,7 +132,7 @@ function makeOption(value,label) { const opt = make("option","",label); opt.valu
 function dotFor(state) {
   const cls = stateDot[state];
   if (!cls) return null;
-  const dot = make("span", "status-dot " + cls, cls === "dot-done" ? "✓" : cls === "dot-delivered" ? "✓✓" : "");
+  const dot = make("span", "status-dot " + cls, cls === "dot-done" || cls === "dot-sent" ? "✓" : cls === "dot-delivered" ? "✓✓" : cls === "dot-unsent" ? "!" : "");
   dot.dataset.state = state;
   dot.title = stateTitle[state] || state;
   return dot;
@@ -236,8 +265,10 @@ function selectRoom(id) {
   $("streams").replaceChildren();
   $("tasks").replaceChildren();
   markRead();
+  paintPending();
   if (roomCache.has(id)) renderRoom(roomCache.get(id),true);
   void pollRoom();
+  void reconcileOutbox(id);
 }
 
 const statuses = {queued:"排队中",running:"进行中",stopping:"正在停手",stopped:"已停手",failed:"失败",interrupted:"中断，待检查",complete:"已完成",completed:"已完成",uncertain:"结果未知",blocked:"受阻",awaiting_approval:"待你审批",delivered:"已交付"};
@@ -281,7 +312,14 @@ function renderRoom(room, newRoom = false) {
     const mine = m.role==="user" || ["user","owner","human","你"].includes(m.author);
     const who = mine ? "你" : botLabel(authorId);
     const node=make("article","msg" + (mine?" mine":""));
-    node.append(make("p","meta",[who,stamp(m.createdAt)].filter(Boolean).join(" · ")),make("div","bubble",m.text));
+    const meta=make("p","meta",[who,stamp(m.createdAt)].filter(Boolean).join(" · "));
+    // B6：自己的消息带四步账状态点（排队/已发出/已送达/未送达）。
+    if (mine) {
+      const entry = entryForMessage(m);
+      const dot = entry ? dotFor(entry.state) : null;
+      if (dot) meta.append(" ", dot);
+    }
+    node.append(meta,make("div","bubble",m.text));
     if(!mine && room.kind==="group" && room.members.includes(authorId)){
       const reply=make("button","quiet reply-button","回复 "+who);
       reply.type="button";
@@ -371,8 +409,62 @@ function renderRoom(room, newRoom = false) {
     taskNodes.push(card);
   }
   $("tasks").replaceChildren(...[...waitingCards(tasks), ...taskNodes]);
+  paintPending();
   paintStreams();
   if (nearBottom) timeline.scrollTop=timeline.scrollHeight;
+}
+
+// B6：本机还没在服务器消息列表里出现的发送（排队中/未送达）先以本地气泡示出，
+// 状态点随四步账推进；服务器列表里已有同一条（按 taskId 或同室同文本对应）就不再重复。
+function entryForMessage(m) {
+  if (m.taskId) {
+    for (const [, e] of ledger) if (e.taskId === m.taskId) return e;
+    return null;
+  }
+  let hit = null;
+  for (const [, e] of ledger) {
+    if (e.roomId === roomId && e.text === m.text && ["prepared","queued","sent"].includes(e.state)) hit = e;
+  }
+  return hit;
+}
+function paintPending() {
+  const nodes = [];
+  const room = roomCache.get(roomId);
+  const serverUser = new Set((room?.messages || []).filter((m) => m.role === "user" && m.taskId).map((m) => m.taskId));
+  const serverUserTexts = new Set((room?.messages || []).filter((m) => m.role === "user").map((m) => m.text));
+  for (const [key, e] of ledger) {
+    if (e.roomId !== roomId) continue;
+    if (e.state === "delivered" || (e.taskId && serverUser.has(e.taskId))) continue;
+    if (e.state === "sent" && serverUserTexts.has(e.text)) continue;
+    const node = make("article", "msg mine");
+    node.dataset.requestId = key;
+    const meta = make("p", "meta", "你 · " + (sendStates[e.state] || e.state));
+    const dot = dotFor(e.state);
+    if (dot) meta.append(" ", dot);
+    node.append(meta, make("div", "bubble", e.text));
+    if (e.state === "unsent") {
+      const again = make("button", "quiet resend-button", "重发");
+      again.type = "button";
+      again.addEventListener("click", () => void resendEntry(e, again));
+      node.append(again);
+    }
+    nodes.push(node);
+  }
+  $("pending").replaceChildren(...nodes);
+  if (nodes.length) $("timeline").scrollTop = $("timeline").scrollHeight;
+}
+function advance(entry, state) {
+  // 只前进不回退（unsent 位置在 prepared 之后、queued 之前，故服务器证据能盖过它）。
+  if (sendRank[entry.state] === undefined || sendRank[state] === undefined) return false;
+  if (sendRank[state] <= sendRank[entry.state]) return false;
+  entry.state = state;
+  persist();
+  paintPending();
+  return true;
+}
+function ledgerByTask(taskId) {
+  for (const [, e] of ledger) if (e.taskId === taskId) return e;
+  return null;
 }
 
 // C5：task.delta 边生成边渲染；task.state 落定稿（pollRoom 拉回最终消息）。
@@ -422,11 +514,35 @@ function onTaskPhase(payload) {
   else setPresence({botId: payload.botId}, null);
 }
 function onMessage(payload) {
+  // B6 第四步：SSE 回声（自己那条 user 消息经事件流回来）即 delivered，并向服务器回执 acked。
+  if (payload.role === "user" && payload.taskId) {
+    const entry = ledgerByTask(payload.taskId);
+    if (entry && entry.state !== "delivered") {
+      entry.taskId = payload.taskId;
+      advance(entry, "delivered");
+      if (Crew && entry.outboxId) api(Crew.endpoints.outbox(entry.outboxId), {acked: true}).catch((e) => stateLine("送达回执未完成：" + e.message));
+    }
+  }
   if (payload.roomId === roomId && !document.hidden) void pollRoom();
 }
-// outbox.updated：发出的账。开着的会话当场报 read；否则计入未读，等会话展开再报。
+// outbox.updated：发出的账。自己的发送按事件推进四步账；开着的会话当场报 read；
+// 否则他人消息计入未读，等会话展开再报（自己的消息不算未读）。
 function onOutbox(payload) {
   if (!payload.id || !payload.roomId || payload.state === "read") return;
+  if (payload.fromBot === "user") {
+    const entry = ledgerByTask(payload.taskId) || [...ledger.values()].find((e) => e.roomId === payload.roomId && e.state === "queued" && !e.taskId);
+    if (entry) {
+      entry.taskId = entry.taskId || payload.taskId || null;
+      entry.outboxId = entry.outboxId || payload.id;
+      if (payload.state === "sent") advance(entry, "sent");
+      persist();
+      paintPending();
+    }
+    if (payload.roomId === roomId && !document.hidden) {
+      api(Crew.endpoints.outbox(payload.id), {read: true}).catch((e) => stateLine("已读上报未完成：" + e.message));
+    }
+    return;
+  }
   if (payload.roomId === roomId && !document.hidden) {
     api(Crew.endpoints.outbox(payload.id), {read: true}).catch((e) => stateLine("已读上报未完成：" + e.message));
     return;
@@ -456,17 +572,62 @@ function markRead() {
   for (const id of ids || []) api(Crew.endpoints.outbox(id), {read: true}).catch((e) => stateLine("已读上报未完成：" + e.message));
 }
 
-// C4/D1：SSE 订阅；error 时一次性全量恢复（refresh）。
+// C4/D1/B5：SSE 订阅（EventSource 语义：自动重连 + since 补缺）；error 时一次性全量恢复
+// （refresh），恢复后按已读游标对账发送账；401 回登录。
 let events = null, liveDown = false;
 function connectLive() {
   if (events || !Crew || !token) return;
   events = Crew.connectEvents({
     onStatus(status) {
-      if (status === "live") { liveDown = false; stateLine("服务在线 · 实时推送"); }
-      else if (status === "down" && !liveDown) { liveDown = true; stateLine("实时通道中断，全量恢复一次…"); void refresh(); }
+      if (status === "live") {
+        const recovered = liveDown;
+        liveDown = false;
+        stateLine(recovered ? "连接已恢复 · 实时推送" : "服务在线 · 实时推送");
+        if (recovered && roomId) void reconcileOutbox(roomId);
+      } else if (status === "unauthorized") {
+        if (token) loginView("访问口令无效或已失效。");
+      } else if (status === "down") {
+        if (!liveDown) { liveDown = true; stateLine("实时通道中断，正在重连…（先全量恢复一次）"); void refresh(); }
+        else stateLine("重连中…");
+      }
     },
     onEvent: handleEvent,
   });
+}
+// B5/B6：断线回来按已读游标 ?since= 补缺，把自己发送的服务端进度对回四步账。
+async function reconcileOutbox(id) {
+  if (!Crew || !token || !id) return;
+  try {
+    const data = await api("/api/outbox?room=" + encodeURIComponent(id) + "&since=" + (readCursor.get(id) || 0));
+    let top = readCursor.get(id) || 0;
+    for (const row of data.rows || []) {
+      top = Math.max(top, row.seq);
+      if (row.fromBot !== "user" || !row.taskId) continue;
+      const entry = ledgerByTask(row.taskId);
+      if (!entry) continue;
+      entry.taskId = entry.taskId || row.taskId;
+      entry.outboxId = entry.outboxId || row.id;
+      if (row.state === "sent") advance(entry, "sent");
+      if (row.state === "acked" || row.state === "read") advance(entry, "delivered");
+    }
+    readCursor.set(id, top);
+    persist();
+    paintPending();
+  } catch (e) {
+    stateLine("发送账对账未完成：" + e.message);
+  }
+}
+// B3：推送点开跳原会话——深链用 URL hash（#room=<会话编号>），登录后读一次。
+let deepLinkDone = false;
+function openFromHash() {
+  if (deepLinkDone || typeof location === "undefined") return;
+  deepLinkDone = true;
+  let target = null;
+  for (const part of (location.hash || "").replace(/^#/, "").split("&")) {
+    const [k, v] = part.split("=");
+    if (k === "room" && v) target = decodeURIComponent(v);
+  }
+  if (target && rooms.some((r) => r.id === target)) selectRoom(target);
 }
 function handleEvent(event) {
   const topic = event.topic || "", payload = event.payload || {};
@@ -536,6 +697,7 @@ async function refresh() {
     stateLine("服务在线 · 本地工作区");
     connectLive();
     await pollRoom();
+    openFromHash();
   } catch (e) {
     if (generation!==epoch) return;
     if (e.status===401) loginView("访问口令无效或已失效。");
@@ -576,6 +738,42 @@ function requestId() {
   return globalThis.crypto.randomUUID?.() || [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((b)=>b.toString(16).padStart(2,"0")).join("");
 }
 
+// B6 四步账发送：先记 prepared/queued（含 requestId，持久化），POST 202 置 sent，
+// 失败/超时标 unsent（未送达红点、原文留输入框），重发沿用同一 requestId（服务端同编号防重）。
+async function postEntry(entry, button) {
+  entry.state = "queued";
+  entry.at = Date.now();
+  persist();
+  if (entry.roomId === roomId) paintPending();
+  if (button) button.disabled = true;
+  try {
+    const task = await api("/api/rooms/" + encodeURIComponent(entry.roomId) + "/messages",
+      {text: entry.text, ...(entry.botId ? {botId: entry.botId} : {}), ...(entry.sourceTaskId ? {sourceTaskId: entry.sourceTaskId} : {}), requestId: entry.requestId});
+    if (task?.id) entry.taskId = task.id;
+    if (typeof task?.outboxId === "string") entry.outboxId = task.outboxId;
+    // 202 是本次请求的权威回执：即便 sweep 先标了 unsent（响应慢于 30 秒），也回到 sent。
+    if (entry.state !== "delivered") { entry.state = "sent"; persist(); if (entry.roomId === roomId) paintPending(); }
+  } catch (e) {
+    entry.state = "unsent";
+    persist();
+    if (entry.roomId === roomId) paintPending();
+    if (entry.roomId === roomId) $("compose-error").textContent = e.message + " 原文留在输入框，可重发（沿用同一请求编号）。";
+    return false;
+  } finally {
+    if (button) button.disabled = false;
+  }
+  return true;
+}
+
+async function resendEntry(entry, button) {
+  if (!entry || entry.state === "queued" || entry.state === "delivered") return;
+  await postEntry(entry, button);
+  if (entry.state === "sent" && roomId === entry.roomId) {
+    if (handoffs.get(entry.roomId)?.id === entry.sourceTaskId) handoffs.delete(entry.roomId);
+    await pollRoom();
+  }
+}
+
 async function sendCurrent() {
   if (!roomId || !token || $("send").disabled) return;
   const id=roomId, generation=epoch;
@@ -591,26 +789,29 @@ async function sendCurrent() {
   if(sourceTaskId && (!botId || botId===handoffs.get(id)?.botId)){
     $("compose-error").textContent="请选择另一位群成员接手。";return;
   }
-  const previous=pending.get(id);
-  const key=previous?.text===text && previous.botId===botId && previous.sourceTaskId===sourceTaskId ? previous.requestId : requestId();
-  pending.set(id,{text,botId,sourceTaskId,requestId:key});
+  // 同文重发沿用原编号：找本会话最近一条还没送达、内容一致的账目。
+  let previous = null;
+  for (const [, e] of ledger) {
+    if (e.roomId === id && e.text === text && e.botId === botId && e.sourceTaskId === sourceTaskId && e.state !== "delivered") previous = e;
+  }
+  const key=previous ? previous.requestId : requestId();
+  const entry=previous || {requestId:key, roomId:id, text, botId, sourceTaskId, taskId:null, outboxId:null, state:"prepared", at:Date.now()};
+  ledger.set(key,entry);
   persist();
+  paintPending();
   $("send").disabled=true; $("compose-error").textContent="";
   try {
-    await api("/api/rooms/"+encodeURIComponent(id)+"/messages",{text, ...(botId ? {botId}:{}), ...(sourceTaskId ? {sourceTaskId}:{}), requestId:key});
+    const ok = await postEntry(entry);
     if (generation!==epoch) return;
-    if (roomId===id && $("draft").value.trim()===text) {
-      $("draft").value=""; snapshotDraft();
-    } else if (drafts.get(id)?.text.trim()===text && roomId!==id) {
-      drafts.set(id,{...drafts.get(id),text:""}); persist();
+    if (ok) {
+      if (roomId===id && $("draft").value.trim()===text) {
+        $("draft").value=""; snapshotDraft();
+      } else if (drafts.get(id)?.text.trim()===text && roomId!==id) {
+        drafts.set(id,{...drafts.get(id),text:""}); persist();
+      }
+      if(handoffs.get(id)?.id===sourceTaskId)handoffs.delete(id);
+      if(roomId===id){displayHandoff();await pollRoom();}
     }
-    pending.delete(id); persist();
-    if(handoffs.get(id)?.id===sourceTaskId)handoffs.delete(id);
-    if(roomId===id){displayHandoff();await pollRoom();}
-  } catch (e) {
-    if (generation!==epoch) return;
-    if (!e.uncertain) { pending.delete(id); persist(); }
-    if (roomId===id) $("compose-error").textContent=e.message + (e.uncertain ? " 原文重发会沿用同一请求编号。" : "");
   } finally { $("send").disabled=false; }
 }
 $("composer").addEventListener("submit",(e)=>{e.preventDefault(); void sendCurrent();});

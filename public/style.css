@@ -150,6 +150,10 @@ dialog::backdrop{background:#090c0ce0}
 .dot-blocked{background:#ff7a66}
 .dot-done{background:#8fd48a;color:#15290f}
 .dot-delivered{background:var(--accent);color:#273218;font-weight:700}
+/* W4/B6：发送四步账（已发出 单勾/未送达 红点叹号） */
+.dot-sent{background:#6db3f2;color:#0f2438}
+.dot-unsent{background:#ff7a66;color:#40100a;font-weight:700}
+.resend-button{margin-top:.3rem}
 .unread-badge{background:var(--accent);color:#273218;border-radius:9px;font-size:11px;padding:1px 7px;flex:none;font-weight:700}
 .presence{color:var(--muted);font-size:12px;margin:3px 0 0;min-height:1em}
 .presence:empty{display:none}
@@ -176,3 +180,21 @@ dialog::backdrop{background:#090c0ce0}
 .tool-registry label{display:flex;align-items:center;gap:.5rem;min-height:34px;overflow-wrap:anywhere}
 .skill-row,.memory-row,.routine-row{border-top:1px solid var(--line);padding:.6rem 0;display:grid;gap:.3rem}
 .skill-row p,.memory-row p,.routine-row p{margin:.15rem 0;line-height:1.55;overflow-wrap:anywhere}
+
+/* W4/B4：手机窄屏——壳内同一 Web UI。会话内审批卡、交办（转交/点名）、产物下载在
+   窄屏下可达不折断：字段表两列收窄、值列任意断行、按钮加高成触控目标、长路径预览限高。 */
+@media(max-width:685px){
+  .approval-card{padding:.6rem;margin:.6rem 0 .4rem}
+  .work-fields{gap:.35rem}
+  .work-key-value{grid-template-columns:4.6rem minmax(0,1fr);font-size:.82rem}
+  .work-key-value dd{overflow-wrap:anywhere;word-break:break-all}
+  .work-preview{max-height:13rem}
+  .work-actions .primary,.work-actions .quiet{flex:1 1 auto;min-height:44px;white-space:normal}
+  .approval-reason{width:100%}
+  .routing{flex-wrap:wrap}
+  .routing select{max-width:100%;flex:1 1 auto}
+  .handoff-go{max-width:100%}
+  .artifact-links{display:flex;flex-wrap:wrap;gap:.3rem .7rem}
+  .artifact-links a{display:inline-flex;align-items:center;min-height:38px}
+  .task .quiet{min-height:40px}
+}
