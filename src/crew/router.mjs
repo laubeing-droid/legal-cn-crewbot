@@ -107,6 +107,7 @@ export function openRouter({dbPath,artifactRoot,sources={},worker=runWatchdog}){
   if(closed)return;
   const checkpoint={action:req.action,path:req.path,artifact:e.id+'/'+filename,sha256:digest,previous:preceding,
     seen:data.files?.length??data.clues?.length??0,coverage:data.complete===false?'sampled':'bounded',
+    typing:data.typing??null,media:data.media??null,
     unknown:'未运行样本；动态调用与越过抽取边界的代码未核。'};
   db.prepare("UPDATE tickets SET state='completed',checkpoint=?,artifact=?,error=NULL,updated_at=? WHERE id=?").run(JSON.stringify(checkpoint),e.id+'/'+filename,now(),e.id);
  }

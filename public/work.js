@@ -337,18 +337,89 @@ function operationOptions(){
     const option=make("option",label);option.value=value;return option;
   });
 }
+// E·取证界面：文件类型/媒体探测与证据三档只读渲染。字段缺失时兼容渲染
+// （不显示、不报错）；此处不提供任何动态执行入口。
+const asList=(value)=>Array.isArray(value)?value:(value?[value]:[]);
+const sourceNames={magic:"魔数",extension:"扩展名"};
+function typingText(t){
+  if(typeof t==="string")return t;
+  const type=t?.type??t?.mime;
+  const src=typeof t?.source==="string"?t.source:(typeof t?.basis==="string"?t.basis:null);
+  const label=src?(sourceNames[src]||src):null;
+  const text=type&&label?type+"（"+label+"）":(type||label||"类型未知");
+  return (typeof t?.path==="string"&&t.path?t.path+"：":"")+text;
+}
+function mediaText(m){
+  if(typeof m==="string")return m;
+  const bits=[];
+  if(Number.isFinite(m?.width)&&Number.isFinite(m?.height))bits.push(m.width+"×"+m.height);
+  if(Number.isFinite(m?.durationMs)){const s=m.durationMs/1000;bits.push((Number.isInteger(s)?s:s.toFixed(2).replace(/\.?0+$/,""))+" 秒");}
+  else if(typeof m?.duration==="string"&&m.duration)bits.push(m.duration);
+  return bits.join(" · ")||"未见尺寸或时长";
+}
+function probeRows(dl,probe){
+  const typing=asList(probe.typing),media=asList(probe.media);
+  if(typing.length)dl.append(kv("文件类型",typing.map(typingText).join("；")));
+  if(media.length)dl.append(kv("媒体探测",media.map(mediaText).join("；")));
+}
+function tierItems(data){
+  const items=[];
+  for(const key of ["clues","linked"])for(const it of asList(data?.[key]))items.push(it);
+  return items;
+}
+function tierLine(it){
+  if(typeof it==="string")return it;
+  const bits=[];
+  if(Number.isInteger(it?.line))bits.push("行 "+it.line+(Number.isInteger(it?.column)?" 列 "+it.column:""));
+  for(const key of ["symbol","path","target","reason","basis"])if(typeof it?.[key]==="string"&&it[key])bits.push((key==="target"?"→ ":"")+it[key]);
+  return bits.join(" · ")||"（无明细）";
+}
+function tierBoard(data){
+  const items=tierItems(data);
+  if(!items.length)return null;
+  const names={SEEN:"直接所见",INFERRED:"静态推断",UNKNOWN:"未能确认"};
+  const buckets={SEEN:[],INFERRED:[],UNKNOWN:[]};
+  for(const it of items)(buckets[it?.kind]||buckets.UNKNOWN).push(it);
+  const board=make("div");
+  const filter=make("div",undefined,"work-actions");
+  const columns=[];
+  const pick=(shown)=>{for(const [tier,col] of columns)col.hidden=shown!=="all"&&shown!==tier;};
+  for(const tier of ["SEEN","INFERRED","UNKNOWN"]){
+    const col=make("div");
+    col.append(make("p",names[tier]+"（"+tier+"）· "+buckets[tier].length+" 条","work-meta"));
+    for(const it of buckets[tier])col.append(make("p",tierLine(it),"work-muted"));
+    if(!buckets[tier].length)col.append(make("p","无","work-muted"));
+    columns.push([tier,col]);
+  }
+  for(const tier of ["all","SEEN","INFERRED","UNKNOWN"]){
+    const count=tier==="all"?items.length:buckets[tier].length;
+    filter.append(button((tier==="all"?"全部":tier)+" "+count,()=>pick(tier)));
+  }
+  board.append(filter,...columns.map(([,col])=>col));
+  return board;
+}
+function forensicView(data){
+  const view=[make("p","未运行样本；以下为静态所见","work-warning")];
+  if(asList(data?.typing).length||asList(data?.media).length){
+    const dl=make("dl",undefined,"work-fields");probeRows(dl,data||{});view.push(dl);
+  }
+  const board=tierBoard(data);
+  if(board)view.push(board);
+  view.push(make("pre",JSON.stringify(data,null,2),"work-preview"));
+  return view;
+}
 function displayArtifact(event, ticket){
   const details=make("details",undefined,"work-evidence");
-  const pre=make("pre","","work-preview");
+  const body=make("div");
   let loading=false;
-  details.append(make("summary","读回已核产物"),pre);
+  details.append(make("summary","读回已核产物"),body);
   details.addEventListener("toggle",async()=>{
-    if(!details.open || loading || pre.dataset.loaded==="yes")return;
-    loading=true;pre.textContent="正在读取…";
+    if(!details.open || loading || body.dataset.loaded==="yes")return;
+    loading=true;body.replaceChildren(make("p","正在读取…","work-muted"));
     try{
       const data=await api("/api/tickets/"+encodeURIComponent(ticket.id)+"/artifacts/"+encodeURIComponent(event.id));
-      pre.textContent=JSON.stringify(data,null,2);pre.dataset.loaded="yes";
-    }catch(e){pre.textContent="未能读回："+e.message;}
+      body.replaceChildren(...forensicView(data));body.dataset.loaded="yes";
+    }catch(e){body.replaceChildren(make("p","未能读回："+e.message,"work-warning"));}
     finally{loading=false;}
   });
   return details;
@@ -372,6 +443,7 @@ function renderTicket(ticket,rec){
     if(cp){
       const fields=make("dl",undefined,"work-fields");
       fields.append(kv("对象",cp.path || "来源根目录","work-code"),kv("记录数",String(cp.seen ?? "未知")),kv("覆盖",cp.coverage==="sampled"?"抽样":"限定范围"),kv("摘要",cp.sha256,"work-code"));
+      probeRows(fields,cp);
       if(cp.previous)fields.append(kv("承接",cp.previous,"work-code"));
       row.append(fields);
       if(cp.unknown)row.append(make("p",cp.unknown,"work-warning"));
