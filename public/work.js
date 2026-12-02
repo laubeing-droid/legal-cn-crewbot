@@ -96,9 +96,15 @@ function taskContent(task) {
   const unknown=["interrupted","uncertain"].includes(task.state);
   if(unknown)block.append(make("p","上一步可能已经发生。先点开回执，核模型回复和实际文件；不要另派同一任务。","work-warning"));
   if(task.plan?.length){
+    // A12：步进账（plan=[{kind,deps,state}]）读成「已做/未做」清单。
     const plan=make("ol",undefined,"work-plan");
-    for(const step of task.plan)plan.append(make("li",step));
-    const d=make("details",undefined,"work-plan-details"); d.append(make("summary","计划"),plan); block.append(d);
+    const stepState={done:"已做",running:"进行中",blocked:"未做"};
+    for(const step of task.plan){
+      const li=make("li");
+      li.append(make("span",step.kind,"work-code"),make("span",stepState[step.state]||"待定","work-muted"));
+      plan.append(li);
+    }
+    const d=make("details",undefined,"work-plan-details"); d.append(make("summary","已做 / 未做步骤"),plan); block.append(d);
   }
   if(task.approval && task.state==="awaiting_approval")block.append(approvalCard(task));
   if(typeof task.result==="string" && task.result){
@@ -110,6 +116,16 @@ function taskContent(task) {
     const names={artifact_verified:"产物已在服务器读回核验",read_receipts:"已取得读取回执",response_only:"只有模型答复，未核实实际产物",tool_errors:"有工具错误，不能按成功验收",not_completed:"未完成验收",mutation_uncertain:"写入结果未知，需人工核对"};
     const check=make("section",undefined,"work-verification");
     check.append(make("h4","验收依据"),make("p",names[verification.state] || "验收状态未知","work-muted"));
+    // A6 收尾：补上当前卡住的步骤与等待原因（审批中=等本人批准；受阻=给出来因）。
+    const stuckSteps=(task.plan??[]).filter(s=>s.state==="blocked");
+    if(stuckSteps.length||task.state==="awaiting_approval"){
+      const why=task.error||task.approval?.reason||task.blockReason;
+      const fields=make("dl",undefined,"work-fields");
+      for(const step of stuckSteps)fields.append(kv("未做步骤",step.kind,"work-code"));
+      if(task.state==="awaiting_approval")fields.append(kv("未做步骤",task.approval?.call?.name||"等待你的审批","work-code"));
+      if(why)fields.append(kv("等待原因",why));
+      check.append(fields);
+    }
     for(const item of verification.verifiedArtifacts || []){
       const info=make("dl",undefined,"work-fields");
       info.append(kv("文件",item.path,"work-code"),kv("字节",String(item.bytes ?? "未知")),kv("SHA-256",item.sha256,"work-code"));check.append(info);

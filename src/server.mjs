@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import { readFile, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -24,7 +25,7 @@ import { webhookPost } from './crew/outbound.mjs';
 import { mcpCall } from './crew/mcp.mjs';
 import { browserAction, closeBrowser } from './crew/browser.mjs';
 
-const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/shared.js',['shared.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']]]);
+const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/shared.js',['shared.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']], ['/routines',['routines.html','text/html; charset=utf-8']], ['/routines.js',['routines.js','text/javascript; charset=utf-8']]]);
 const privateKeys = ['baseUrl','keyEnv','protocol','store','stream','maxOutputTokens','chatTokenField'];
 const originsFor = () => (process.env.PANGDUN_ALLOWED_ORIGINS || '').split(',').map(s=>s.trim()).filter(Boolean);
 const TOOL_NAMES = Object.keys(ACTIONS);
@@ -153,7 +154,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
   }
   await mkdir(dataDir,{recursive:true,mode:0o700});
   const limit=createConcurrencyGate(modelConcurrency);
-  let core, server, crew, router, memory, team, routines, bus;
+  let core, server, crew, router, memory, team, routines, bus, dbPath;
   let closed=false;
   const close=async()=>{
     if(closed)return; closed=true;
@@ -161,9 +162,47 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     await writer;
     try{await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
   };
+  // A10 观测：只读聚合（独立只读连接、纯 SELECT），不写任何账。
+  // 口径：token 用量与 elapsedMs 取自 crew_events 的 model.responded/tool.result 明细；
+  // 失败与 blocked 计数取自 task.failed/task.blocked 事件；当前卡步取工单现势（state='blocked'）。
+  const metricsSnapshot=()=>{
+    const db=new DatabaseSync(dbPath,{readOnly:true,timeout:5000});
+    try{
+      db.exec('PRAGMA busy_timeout=5000;');
+      const bots=new Map();
+      const ensure=botId=>bots.get(botId)??bots.set(botId,{botId,tokens:{input:0,output:0},
+        elapsedMs:{avg:null,max:null,toolResults:0},failures:0,blocked:0,stuck:[]}).get(botId);
+      for(const r of db.prepare(`
+        SELECT bot_id botId,
+          SUM(CASE WHEN event='model.responded' THEN json_extract(payload,'$.usage.input') END) inputTokens,
+          SUM(CASE WHEN event='model.responded' THEN json_extract(payload,'$.usage.output') END) outputTokens,
+          SUM(CASE WHEN event='tool.result' THEN 1 ELSE 0 END) toolResults,
+          AVG(CASE WHEN event='tool.result' THEN json_extract(payload,'$.elapsedMs') END) avgElapsedMs,
+          MAX(CASE WHEN event='tool.result' THEN json_extract(payload,'$.elapsedMs') END) maxElapsedMs,
+          SUM(CASE WHEN event='task.failed' THEN 1 ELSE 0 END) failures,
+          SUM(CASE WHEN event='task.blocked' THEN 1 ELSE 0 END) blockedCount
+        FROM crew_events GROUP BY bot_id ORDER BY bot_id
+      `).all()){
+        const bot=ensure(r.botId);
+        bot.tokens={input:r.inputTokens??0,output:r.outputTokens??0};
+        bot.elapsedMs={avg:r.avgElapsedMs??null,max:r.maxElapsedMs??null,toolResults:r.toolResults??0};
+        bot.failures=r.failures??0;bot.blocked=r.blockedCount??0;
+      }
+      for(const r of db.prepare(`SELECT id,bot_id botId,goal,block_reason blockReason,updated_at updatedAt
+        FROM tickets WHERE kind IN ('work','routine','team') AND state='blocked'
+        ORDER BY updated_at DESC LIMIT 100`).all()){
+        ensure(r.botId).stuck.push({taskId:r.id,goal:r.goal,blockReason:r.blockReason,updatedAt:r.updatedAt});
+      }
+      const chat={total:0,byState:{}};
+      for(const r of db.prepare(`SELECT state,count(*) n FROM tickets WHERE kind='chat' GROUP BY state`).all()){
+        chat.byState[r.state]=r.n;chat.total+=r.n;
+      }
+      return {bots:[...bots.values()],chat};
+    }finally{db.close();}
+  };
   try {
     // A2 真单一库：先建/迁移 pangdun.sqlite，再让全部子系统各自打开同一文件。
-    const dbPath=await openLedger({dataDir});
+    dbPath=await openLedger({dataDir});
     bus=openEvents({dbPath});
     const runDispatch=run||(input=>dispatch(input,(topic,payload)=>bus.emit(topic,payload)));
     core=createCore({dbPath,bots:clean,emit:bus.emit,run:input=>limit(()=>runDispatch(input),input.signal)});
@@ -229,6 +268,23 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           const botId=vault[1];if(!clean.some(b=>b.id===botId))throw err(404,'岗位不存在');
           if(req.method==='GET')return json(200,{enabled:memory.enabled,entries:memory.enabled?memory.list(botId):[]});
           if(req.method==='POST')return json(201,memory.add(botId,await body(req)));
+        }
+        // 群共享记忆（W3 契约挂点）：路径多一段，与上方单人 vault 不重叠。
+        // 转调记忆与压缩工人按契约导出的 memory.groupList/groupAdd（roomId, botId, …）；
+        // botId 即读写身份，成员闸由其内部把关。接口缺席时明确 503，交修复轮联调。
+        const groupVault=/^\/api\/memory\/group\/([^/]+)$/.exec(p);
+        if(groupVault){
+          if(typeof memory.groupList!=='function'||typeof memory.groupAdd!=='function')throw err(503,'群共享记忆接口尚未就绪');
+          const groupId=decodeURIComponent(groupVault[1]);
+          if(req.method==='GET'){
+            const botId=u.searchParams.get('bot');
+            if(!botId)throw err(400,'请指定读取身份：?bot=群成员编号');
+            return json(200,{enabled:memory.enabled,entries:memory.enabled?memory.groupList(groupId,botId):[]});
+          }
+          if(req.method==='POST'){
+            const entry=await body(req);
+            return json(201,memory.groupAdd(groupId,entry.botId,entry));
+          }
         }
         if(req.method==='GET'&&p==='/api/bots')return json(200,{revision,bots:clean});
         if(req.method==='POST'&&p==='/api/bots'){
@@ -316,6 +372,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         const outbox=/^\/api\/outbox\/([^/]+)$/.exec(p);
         if(outbox&&req.method==='POST')return json(200,core.outbox(decodeURIComponent(outbox[1]),await body(req)));
         if(req.method==='GET'&&p==='/api/state')return json(200,{hostname:hostname(),bots:viewBots(),rooms:core.listRooms().map(viewRoom)});
+        if(req.method==='GET'&&p==='/api/metrics')return json(200,metricsSnapshot());
         if(req.method==='POST'&&p==='/api/groups')return json(201,viewRoom(core.createGroup(await body(req))));
         let m=/^\/api\/rooms\/([^/]+)(\/messages)?$/.exec(p);
         if(m){

@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CrewBot · 例程管理</title><link rel="stylesheet" href="/style.css"><script src="/shared.js"></script><script type="module" src="/routines.js"></script></head>
+<body class="crew-work"><main class="work-wrap">
+<header class="work-head"><h1>例程管理</h1><a href="/">回会话</a><button id="routine-refresh" type="button">刷新</button></header>
+<p class="work-muted">按周期给岗位交办固定任务。新建默认暂停；开启即确认自动发任务与可能的模型费用。停机错过的周期不补发，上次未完成则本周期跳过，每次判定都留有记录。</p>
+<p id="routine-error" role="alert"></p>
+<p id="routine-status" class="work-muted" role="status"></p>
+<div id="routine-list" class="work-task-list"></div>
+<form id="routine-form" class="work-form">
+<label for="routine-bot">承办岗位</label><select id="routine-bot" required></select>
+<label for="routine-title">例程名称</label><input id="routine-title" maxlength="120" required>
+<label for="routine-goal">每次交付目标</label><textarea id="routine-goal" rows="3" maxlength="4000" required></textarea>
+<label for="routine-interval">间隔（分钟，15–10080）</label><input id="routine-interval" type="number" min="15" max="10080" step="1" required>
+<div class="work-actions"><button id="routine-create" class="primary" type="submit">新建例程（默认暂停）</button></div>
+</form>
+</main></body></html>

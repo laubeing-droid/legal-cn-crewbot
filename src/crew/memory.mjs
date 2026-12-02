@@ -18,7 +18,10 @@ function trim(v,limit,label){
  if(typeof v!=='string'||!v.trim()||v.length>limit)fail(400,label);
  return v.trim();
 }
-function aad(r){return Buffer.from(JSON.stringify([r.id,r.bot,r.kind,r.ts,r.model,r.source]),'utf8');}
+// scope 为空 = Bot 私有（沿用旧 AAD 绑定，既有密文照常可解）；群条目把 scope 一并绑入防窜改。
+const aad=r=>Buffer.from(JSON.stringify(r.scope
+ ?[r.id,r.bot,r.kind,r.ts,r.model,r.source,r.scope]
+ :[r.id,r.bot,r.kind,r.ts,r.model,r.source]),'utf8');
 export function openMemory({dbPath,keyText}){
  const key=openKey(keyText);
  const db=new DatabaseSync(dbPath,{timeout:5000});
@@ -27,7 +30,33 @@ export function openMemory({dbPath,keyText}){
  id TEXT PRIMARY KEY, bot TEXT NOT NULL, kind TEXT NOT NULL, ts TEXT NOT NULL, model INTEGER NOT NULL,
  source TEXT NOT NULL, nonce TEXT NOT NULL, tag TEXT NOT NULL, cipher TEXT NOT NULL
  );`);
+ // W3 群共享记忆：scope 维度（NULL=Bot 私有；'group:<roomId>'=群共享）。列按需补齐。
+ if(!db.prepare("SELECT 1 FROM pragma_table_info('crew_memory') WHERE name='scope'").get()){
+  db.exec('ALTER TABLE crew_memory ADD COLUMN scope TEXT');
+ }
  function assertKey(){if(!key)fail(503,'未配置记忆加密密钥；没有存储、读取或发送明文记忆。');}
+ // 写入须为群成员：房间必须存在且是群，且 botId 在成员名单里；非成员读写一律挡下。
+ function groupMember(roomId,botId){
+  if(typeof roomId!=='string'||!roomId||roomId.length>100)fail(400,'群编号无效');
+  const room=db.prepare('SELECT * FROM rooms WHERE id=?').get(roomId);
+  if(!room||room.kind!=='group')fail(404,'找不到群');
+  validateBot(botId);
+  if(!JSON.parse(room.members).includes(botId))fail(403,'只有群成员可以读写群共享记忆');
+ }
+ function seal(r,{text,source}){
+  const nonce=randomBytes(12),iv=createCipheriv('aes-256-gcm',key,nonce);
+  iv.setAAD(aad(r));
+  const packed=brotliCompressSync(Buffer.from(JSON.stringify({text,source}),'utf8'));
+  const cipher=Buffer.concat([iv.update(packed),iv.final()]).toString('base64url');
+  return {nonce:nonce.toString('base64url'),tag:iv.getAuthTag().toString('base64url'),cipher};
+ }
+ function unseal(r){
+  const iv=createDecipheriv('aes-256-gcm',key,Buffer.from(r.nonce,'base64url'));
+  iv.setAAD(aad(r));iv.setAuthTag(Buffer.from(r.tag,'base64url'));
+  const plain=brotliDecompressSync(Buffer.concat([iv.update(Buffer.from(r.cipher,'base64url')),iv.final()]),{maxOutputLength:MAX_TEXT*4+8000});
+  const {text,source}=JSON.parse(plain);
+  return {id:r.id,botId:r.bot,kind:r.kind,text,source,sendToModel:r.model===1,createdAt:r.ts,scope:r.scope??null};
+ }
  function add(botId,{kind,text,source,sendToModel=false}){
   validateBot(botId);assertKey();
   if(!KIND.has(kind)||typeof sendToModel!=='boolean')fail(400,'记忆类型或使用授权无效');
@@ -35,31 +64,24 @@ export function openMemory({dbPath,keyText}){
   // Evidence is sealed too; plaintext column is only an opaque binding marker and is not an origin description.
   source=trim(source,600,'需要注明来源或本人决定');
   const r={id:randomUUID(),bot:botId,kind,ts:new Date().toISOString(),model:+sendToModel,source:'sealed-owner-record'};
-  if(db.prepare('SELECT count(*) n FROM crew_memory WHERE bot=?').get(botId).n>=1000)fail(409,'此岗位的记忆容量已满');
-  const nonce=randomBytes(12),iv=createCipheriv('aes-256-gcm',key,nonce);
-  iv.setAAD(aad(r));
-  const packed=brotliCompressSync(Buffer.from(JSON.stringify({text,source}),'utf8'));
-  const ct=Buffer.concat([iv.update(packed),iv.final()]);
-  db.prepare('INSERT INTO crew_memory VALUES(?,?,?,?,?,?,?,?,?)').run(r.id,r.bot,r.kind,r.ts,r.model,r.source,nonce.toString('base64url'),iv.getAuthTag().toString('base64url'),ct.toString('base64url'));
+  if(db.prepare('SELECT count(*) n FROM crew_memory WHERE bot=? AND scope IS NULL').get(botId).n>=1000)fail(409,'此岗位的记忆容量已满');
+  const sealed=seal(r,{text,source});
+  db.prepare('INSERT INTO crew_memory(id,bot,kind,ts,model,source,nonce,tag,cipher,scope) VALUES(?,?,?,?,?,?,?,?,?,NULL)')
+   .run(r.id,r.bot,r.kind,r.ts,r.model,r.source,sealed.nonce,sealed.tag,sealed.cipher);
   return {id:r.id,botId,kind,text,source,sendToModel,createdAt:r.ts};
- }
- function unseal(r){
-  const iv=createDecipheriv('aes-256-gcm',key,Buffer.from(r.nonce,'base64url'));
-  iv.setAAD(aad(r));iv.setAuthTag(Buffer.from(r.tag,'base64url'));
-  const plain=brotliDecompressSync(Buffer.concat([iv.update(Buffer.from(r.cipher,'base64url')),iv.final()]),{maxOutputLength:MAX_TEXT*4+8000});
-  const {text,source}=JSON.parse(plain);
-  return {id:r.id,botId:r.bot,kind:r.kind,text,source,sendToModel:r.model===1,createdAt:r.ts};
  }
  function list(botId,{onlyApproved=false}={}){
   validateBot(botId);assertKey();
-  const sql='SELECT * FROM crew_memory WHERE bot=?'+(onlyApproved?' AND model=1':'')+' ORDER BY rowid DESC LIMIT ?';
+  // 只读私档：群共享条目走 groupList，绝不混入私档召回。
+  const sql='SELECT * FROM crew_memory WHERE bot=? AND scope IS NULL'+(onlyApproved?' AND model=1':'')+' ORDER BY rowid DESC LIMIT ?';
   try{return db.prepare(sql).all(botId,onlyApproved?10:50).map(unseal);}
   catch{fail(409,'记忆校验失败，可能不是原加密密钥；未发送或改写数据。');}
  }
  function byIds(botId,ids){
   validateBot(botId);assertKey();
   if(!Array.isArray(ids)||ids.length>10)fail(400,'记忆绑定数量无效');
-  const get=db.prepare('SELECT * FROM crew_memory WHERE id=? AND bot=? AND model=1');
+  // 召回绑定只认私档；群条目须经房间维度的闸门，不得借绑定旁路。
+  const get=db.prepare('SELECT * FROM crew_memory WHERE id=? AND bot=? AND model=1 AND scope IS NULL');
   try{
    return ids.map(id=>{
     const record=get.get(id,botId);
@@ -68,5 +90,25 @@ export function openMemory({dbPath,keyText}){
    });
   }catch{fail(409,'已封存的记忆绑定无法校验，未发送到模型。');}
  }
- return {enabled:!!key,add,list,byIds,close(){db.close();key?.fill(0);}};
+ // 群共享记忆：同 AES-256-GCM 封装、同显式 sendToModel 授权闸；加的人即批准人，
+ // 注入仍只认「成员自己批准（sendToModel=true）」的条目；拉群不自动共享私档。
+ function groupAdd(roomId,botId,{kind,text,source,sendToModel=false}={}){
+  groupMember(roomId,botId);assertKey();
+  if(!KIND.has(kind)||typeof sendToModel!=='boolean')fail(400,'记忆类型或使用授权无效');
+  text=trim(text,MAX_TEXT,'记忆内容无效');
+  source=trim(source,600,'需要注明来源或本人决定');
+  const r={id:randomUUID(),bot:botId,kind,ts:new Date().toISOString(),model:+sendToModel,source:'sealed-owner-record',scope:roomId};
+  if(db.prepare('SELECT count(*) n FROM crew_memory WHERE scope=?').get(roomId).n>=1000)fail(409,'此群的共享记忆容量已满');
+  const sealed=seal(r,{text,source});
+  db.prepare('INSERT INTO crew_memory(id,bot,kind,ts,model,source,nonce,tag,cipher,scope) VALUES(?,?,?,?,?,?,?,?,?,?)')
+   .run(r.id,r.bot,r.kind,r.ts,r.model,r.source,sealed.nonce,sealed.tag,sealed.cipher,roomId);
+  return {id:r.id,roomId,botId,kind,text,source,sendToModel,createdAt:r.ts};
+ }
+ function groupList(roomId,botId,{onlyApproved=false}={}){
+  groupMember(roomId,botId);assertKey();
+  const sql='SELECT * FROM crew_memory WHERE scope=?'+(onlyApproved?' AND model=1':'')+' ORDER BY rowid DESC LIMIT ?';
+  try{return db.prepare(sql).all(roomId,onlyApproved?10:50).map(unseal);}
+  catch{fail(409,'记忆校验失败，可能不是原加密密钥；未发送或改写数据。');}
+ }
+ return {enabled:!!key,add,list,byIds,groupAdd,groupList,close(){db.close();key?.fill(0);}};
 }

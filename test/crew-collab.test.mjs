@@ -49,13 +49,16 @@ test('协作 Router 原线程子任务顺序投递；重启后最终回执只保
  let final;
  for(let i=0;i<70&&!final;i++){await nap(40);final=(await f.req('/api/team/'+start.id))[1].final;}
  assert.ok(final);assert.equal(final.status,'completed');assert.equal(final.threadId,room.id);assert.equal(final.sender,'router');
- assert.deepEqual(calls.map(c=>c.id),['a7','x9']);
+ // A7：约定步骤全部完成后，承办岗位（最后一步的岗位）在同群自动追问一次（team.mjs followUp）。
+ for(let i=0;i<70&&calls.length<3;i++)await nap(40);
+ assert.deepEqual(calls.map(c=>c.id),['a7','x9','x9']);
  assert.match(calls[1].text,/fixture result a7/);
- const [,related]=await f.req('/api/work?room='+encodeURIComponent(room.id));assert.equal(related.tasks.length,2);
+ assert.match(calls[2].text,/讨论/u);
+ const [,related]=await f.req('/api/work?room='+encodeURIComponent(room.id));assert.equal(related.tasks.length,3);
  const [,privateRoom]=await f.req('/api/work?room=dm%3Aa7');assert.equal(privateRoom.tasks.length,0);
  await f.restart();
  assert.deepEqual((await f.req('/api/team',b))[1].final,final);
- assert.equal(calls.length,2);
+ assert.equal(calls.length,3);
 });
 test('记忆按 Bot 加密，只有明确允许供模型参考时才召回，不把记忆明文写进任务库',async t=>{
  const calls=[];
