@@ -15,7 +15,7 @@ class El {
  async fire(name,data={}){await this.handlers[name]({preventDefault(){},target:this,...data})}
 }
 function descendants(n){return n.childNodes.filter(x=>x instanceof El).flatMap(x=>[x,...descendants(x)])}
-const ids=[...fs.readFileSync('public/index.html','utf8').matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)];
+const ids=[...fs.readFileSync(new URL('../public/index.html',import.meta.url),'utf8').matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)];
 const elements=Object.fromEntries(ids.map(x=>[x[2],new El(x[1])]));
 Object.assign(elements['sign-out'],{hidden:true});
 const fixture={
@@ -53,7 +53,7 @@ const context={
  }
 };
 const $$=id=>elements[id];
-vm.runInNewContext(fs.readFileSync('public/app.js','utf8'),context);
+vm.runInNewContext(fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8'),context);
 const settle=()=>new Promise(r=>setImmediate(r));
 assert($$('auth-dialog').open);
 $$('auth-token').value='bad';await $$('auth-form').fire('submit');

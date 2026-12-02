@@ -12,3 +12,4 @@ data/
 logs/
 config/bots.local.json
 config/*.private.json
+.zcode/

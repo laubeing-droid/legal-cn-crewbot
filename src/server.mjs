@@ -14,10 +14,22 @@ import { createConcurrencyGate } from './crew/limits.mjs';
 import { useTool } from './crew/workspace.mjs';
 import { runLocalTool } from './crew/local-exec.mjs';
 import { openRoutines } from './crew/routines.mjs';
+import { openLedger } from './ledger.mjs';
+import { ACTIONS } from './crew/actions.mjs';
+import { webFetch, webSearch } from './crew/webtools.mjs';
+import { runCommand } from './crew/command.mjs';
+import { webhookPost } from './crew/outbound.mjs';
+import { mcpCall } from './crew/mcp.mjs';
+import { browserAction, closeBrowser } from './crew/browser.mjs';
 
 const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']]]);
 const privateKeys = ['baseUrl','keyEnv','protocol','store','stream','maxOutputTokens','chatTokenField'];
 const originsFor = () => (process.env.PANGDUN_ALLOWED_ORIGINS || '').split(',').map(s=>s.trim()).filter(Boolean);
+const TOOL_NAMES = Object.keys(ACTIONS);
+const cleanWebhook = u => {
+  try { const x = new URL(u); return (x.protocol === 'https:' || x.protocol === 'http:') && !x.username && !x.password && !x.hash && u.length <= 2048 && x.href === u; }
+  catch { return false; }
+};
 
 export function validateBots(bots, synthetic = false) {
   if (!Array.isArray(bots) || !bots.length || bots.length > 64) throw new Error('机器人配置须含 1–64 个岗位');
@@ -34,11 +46,19 @@ export function validateBots(bots, synthetic = false) {
     if(b.maxOutputTokens!==undefined&&(!Number.isSafeInteger(b.maxOutputTokens)||b.maxOutputTokens<64||b.maxOutputTokens>8192))throw Error('maxOutputTokens 需介于 64 和 8192');
     if(b.chatTokenField!==undefined&&!['max_tokens','max_completion_tokens'].includes(b.chatTokenField))throw Error('chatTokenField 配置无效');
     if(b.primary!==undefined&&typeof b.primary!=='boolean')throw Error('primary 只能是布尔值');
-    if(b.tools!==undefined&&(!Array.isArray(b.tools)||b.tools.length>2||b.tools.some(t=>!['read_file','create_file'].includes(t))||new Set(b.tools).size!==b.tools.length))throw Error('工具权限配置无效');
+    // 工具白名单改注册表枚举；默认仍零工具。
+    if(b.tools!==undefined&&(!Array.isArray(b.tools)||b.tools.length>TOOL_NAMES.length||b.tools.some(t=>!TOOL_NAMES.includes(t))||new Set(b.tools).size!==b.tools.length))throw Error('工具权限配置无效');
     if(b.protocol!==undefined&&!['responses','chat'].includes(b.protocol))throw new Error('工作流的 API 协议配置无效');
     if([b.store,b.stream].some(v=>v!==undefined&&typeof v!=='boolean'))throw new Error('store 和 stream 只能是布尔值');
     if (b.keyEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(b.keyEnv)) throw new Error('密钥引用无效');
-    return {id:b.id,name:b.name.trim(),role:b.role || '',backend,model:b.model || '',primary:b.primary===true,tools:b.tools??[],...Object.fromEntries(privateKeys.filter(k=>b[k]!==undefined).map(k=>[k,b[k]]))};
+    if(b.commands!==undefined&&(!Array.isArray(b.commands)||b.commands.length>20||b.commands.some(c=>typeof c!=='string'||!c.trim()||c.length>200)))throw Error('命令模板白名单配置无效');
+    if(b.webhooks!==undefined&&(!Array.isArray(b.webhooks)||b.webhooks.length>8||b.webhooks.some(u=>!cleanWebhook(u))))throw Error('webhook 白名单配置无效');
+    if(b.mcp!==undefined&&(!Array.isArray(b.mcp)||b.mcp.length>4||b.mcp.some(s=>!s||typeof s.name!=='string'||!/^[a-z][a-z0-9_-]{0,39}$/.test(s.name)||typeof s.command!=='string'||!s.command.trim()||s.command.length>200||(s.args!==undefined&&(!Array.isArray(s.args)||s.args.length>12||s.args.some(a=>typeof a!=='string'||a.length>200))))))throw Error('MCP 服务器配置无效');
+    if(b.browser!==undefined&&(!b.browser||typeof b.browser!=='object'||Array.isArray(b.browser)||typeof b.browser.executable!=='string'||!b.browser.executable.trim()||b.browser.executable.length>400))throw Error('浏览器配置无效');
+    return {id:b.id,name:b.name.trim(),role:b.role || '',backend,model:b.model || '',primary:b.primary===true,tools:b.tools??[],
+      ...(b.commands!==undefined?{commands:b.commands}:{}),...(b.webhooks!==undefined?{webhooks:b.webhooks}:{}),
+      ...(b.mcp!==undefined?{mcp:b.mcp}:{}),...(b.browser!==undefined?{browser:b.browser}:{}),
+      ...Object.fromEntries(privateKeys.filter(k=>b[k]!==undefined).map(k=>[k,b[k]]))};
   });
 }
 function hash(value) { return createHash('sha256').update(value).digest(); }
@@ -91,12 +111,13 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     if(!Number.isInteger(record.revision)||record.revision<1)throw Error('岗位配置版本无效');
     clean=validateBots(record.bots,synthetic||!!run);revision=record.revision;
   }catch(e){if(e.code!=='ENOENT')throw e;}
-  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,tools})=>({id,name,role,backend,model,primary,tools}));
+  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,tools,commands,webhooks,mcp,browser})=>({id,name,role,backend,model,primary,tools,
+    ...(commands!==undefined?{commands}:{}),...(webhooks!==undefined?{webhooks}:{}),...(mcp!==undefined?{mcp}:{}),...(browser!==undefined?{browser}:{})}));
   function editRoster(req){
     const operation=writer.then(async()=>{
       const {bot,revision:expected}=req;
       if(expected!==revision)throw err(409,'岗位配置有新版本，请重新读取再编辑');
-      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','name','role','backend','model','primary','tools',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
+      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','name','role','backend','model','primary','tools','commands','webhooks','mcp','browser',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
       const previous=clean.find(x=>x.id===bot.id);
       const patch={...previous,...bot};
       if(patch.backend==='api'&&patch.baseUrl){
@@ -132,32 +153,49 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     if(closed)return; closed=true;
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
     await writer;
-    try{routines?.close();team?.close();router?.close();await crew?.close();}finally{try{memory?.close();}finally{await core?.close();}}
+    try{await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();await crew?.close();}finally{try{memory?.close();}finally{await core?.close();}}
   };
   try {
-    core=createCore({dbPath:join(dataDir,'pangdun.sqlite'),bots:clean,run:input=>limit(()=>(run||dispatch)(input),input.signal)});
+    // A2 真单一库：先建/迁移 pangdun.sqlite，再让全部子系统各自打开同一文件。
+    const dbPath=await openLedger({dataDir});
+    core=createCore({dbPath,bots:clean,run:input=>limit(()=>(run||dispatch)(input),input.signal)});
     const workspaces=join(dataDir,'crewbot-workspaces');
     await mkdir(workspaces,{recursive:true,mode:0o700});
     const testModel=async ({items,bot})=> {
       if(items.at(-1)?.kind==='result')return {text:items.at(-1).output.created?'合成任务：已写入文件并取得工具回执。':'合成任务：工具没有写入成功，请核对回执。'};
       return {call:{id:'synthetic-create',name:'create_file',args:{path:'sample-result-'+randomUUID().slice(0,8)+'.txt',content:'这是一份合成验收交付。\n'}}};
     };
-    const workDb=join(dataDir,'crewbot-work.sqlite');
-    memory=openMemory({dbPath:workDb,keyText:memoryKey});
+    memory=openMemory({dbPath,keyText:memoryKey});
+    const dispatchTool=async params=>{
+      const {call}=params;
+      // run_command/webhook_post/mcp_call/browser_* 的白名单都来自 Bot 配置，
+      // 由服务器（而非模型参数）选定并传入。
+      const bot=clean.find(b=>b.id===params.botId);
+      switch(call.name){
+        case 'read_file': case 'create_file': case 'edit_file': case 'delete_file': return useTool(params);
+        case 'web_fetch': return webFetch(params);
+        case 'web_search': return webSearch(params);
+        case 'run_command': return runCommand({...params,bot});
+        case 'webhook_post': return webhookPost({...params,bot});
+        case 'mcp_call': return mcpCall({...params,bot});
+        case 'browser_open': case 'browser_read': case 'browser_click': case 'browser_fill': case 'browser_submit': return browserAction({...params,bot});
+        default: throw Error('此工具未开放');
+      }
+    };
     const safeTools=async params=>{
-      if(!isolatedReads||params.call.name!=='read_file')return useTool(params);
+      if(!isolatedReads||params.call.name!=='read_file')return dispatchTool(params);
       // The root and Bot ID are selected by the server, never by model args.
       const anchor=join(workspaces,params.botId);
       await mkdir(anchor,{recursive:true,mode:0o700});
       const {text,...meta}=await runLocalTool({root:anchor,action:'read_text',args:{path:params.call.args.path}});
       return {...meta,content:text};
     };
-    crew=openCrew({dbPath:workDb,root:workspaces,bots:clean,tool:safeTools,recall:memory.enabled?(botId,ids)=>ids?memory.byIds(botId,ids):memory.list(botId,{onlyApproved:true}):null,
+    crew=openCrew({dbPath,root:workspaces,bots:clean,tool:safeTools,recall:memory.enabled?(botId,ids)=>ids?memory.byIds(botId,ids):memory.list(botId,{onlyApproved:true}):null,
       model:input=>limit(()=>(crewModel||(synthetic?testModel:nextModel))(input),input.signal)});
-    routines=openRoutines({dbPath:workDb,crew,botFor:id=>clean.find(b=>b.id===id)});
-    team=openTeam({dbPath:workDb,crew,roomFor:id=>core.getRoom(id),botFor:id=>clean.find(b=>b.id===id)});
+    routines=openRoutines({dbPath,crew,botFor:id=>clean.find(b=>b.id===id)});
+    team=openTeam({dbPath,crew,roomFor:id=>core.getRoom(id),botFor:id=>clean.find(b=>b.id===id)});
     await mkdir(join(dataDir,'crewbot-artifacts'),{recursive:true,mode:0o700});
-    router=openRouter({dbPath:join(dataDir,'crewbot-tickets.sqlite'),artifactRoot:join(dataDir,'crewbot-artifacts'),sources:analysisSources});
+    router=openRouter({dbPath,artifactRoot:join(dataDir,'crewbot-artifacts'),sources:analysisSources});
     const proof=hash('Bearer '+token);
     server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
       res.setHeader('Cache-Control','no-store');
@@ -206,7 +244,11 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         if(ticket){
           const id=decodeURIComponent(ticket[1]);
           if(req.method==='GET'&&!ticket[2]){const item=router.get(id);return item?json(200,item):json(404,{error:'Ticket 不存在'});}
-          if(req.method==='POST'&&ticket[2]==='final'&&!ticket[3])return json(200,await router.checkedFinalize(id));
+          if(req.method==='POST'&&ticket[2]==='final'&&!ticket[3]){
+            // partial 回执仅由本人显式「按现状结案」产出，绝不自动产出。
+            const b=await body(req).catch(()=>({}));
+            return json(200,await router.checkedFinalize(id,{acceptPartial:b?.acceptPartial===true}));
+          }
           if(req.method==='GET'&&ticket[2]==='artifacts'&&ticket[3])return json(200,await router.artifact(id,decodeURIComponent(ticket[3])));
         }
         const inbox=/^\/api\/threads\/([^/]+)\/events$/.exec(p);
@@ -221,7 +263,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           if(b.roomId!==undefined&&(typeof b.roomId!=='string'||!core.getRoom(b.roomId)?.members.includes(b.botId)))throw err(400,'只能交办给当前会话成员');
           return json(202,crew.submit(b));
         }
-        const work=/^\/api\/work\/([^/]+)(?:\/(approval|events|stop|resume))?$/.exec(p);
+        const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|events|stop|resume))?$/.exec(p);
         if(work){
           const id=decodeURIComponent(work[1]);
           if(req.method==='POST'&&work[2]==='stop'&&crew.stop)return json(200,crew.stop(id));
@@ -231,6 +273,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
             return json(200,crew.resume(id,{confirm:true}));
           }
           if(req.method==='POST'&&work[2]==='approval')return json(200,crew.approve(id,await body(req)));
+          if(req.method==='POST'&&work[2]==='approval/revoke')return json(200,crew.revoke(id,await body(req)));
           if(req.method==='GET'&&work[2]==='events'){
             const rows=crew.events(id);
             res.writeHead(200,{'content-type':'application/x-ndjson; charset=utf-8'});

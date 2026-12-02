@@ -1,1 +1,11 @@
-{"name":"crewbot","version":"0.2.0-rc.1","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node src/cli.mjs","test":"node --test"}}
+{
+  "name": "crewbot",
+  "version": "0.2.0-rc.1",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "test": "node --test --test-timeout=60000 \"test/**/*.test.mjs\""
+  }
+}

@@ -5,7 +5,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
-const DATABASES = ['crewbot-tickets.sqlite', 'crewbot-work.sqlite', 'pangdun.sqlite'];
+// A2 单一库：全部账本表都在 pangdun.sqlite；旧库已改名为 *.imported 保留可查。
+const DATABASES = ['pangdun.sqlite'];
+const IMPORTED = '.imported';
 const SUBTREES = ['crewbot-artifacts', 'crewbot-workspaces'];
 const OPTIONAL = ['crewbot-bots.json'];
 const MANIFEST = 'CREWBOT-SNAPSHOT.json';
@@ -64,7 +66,8 @@ async function entries(root, expectedMarker) {
       if (!st.isFile()) throw new Error('Instance marker is not a plain file: ' + name);
       continue;
     }
-    if (!DATABASES.includes(name) && !SUBTREES.includes(name) && !OPTIONAL.includes(name)) {
+    const imported = name.endsWith(IMPORTED) || name.endsWith(IMPORTED + '-wal') || name.endsWith(IMPORTED + '-shm');
+    if (!DATABASES.includes(name) && !SUBTREES.includes(name) && !OPTIONAL.includes(name) && !imported) {
       throw new Error('Unexpected top-level data or SQLite sidecar; stop CrewBot cleanly: ' + name);
     }
     await walk([name]);
@@ -125,21 +128,25 @@ function checkDatabases(root) {
 
 function pauseUnfinished(root) {
   const changes={};
-  const specs=[
-    ['pangdun.sqlite','tasks',"UPDATE tasks SET status='interrupted',error='恢复自快照，须核实原执行后手动续办' WHERE status IN ('queued','running','stopping')"],
-    ['crewbot-work.sqlite','crew_jobs',"UPDATE crew_jobs SET state='interrupted',error='恢复自快照，须核实原执行后手动续办' WHERE state IN ('queued','running','stopping')"],
-    ['crewbot-work.sqlite','crew_routines',"UPDATE crew_routines SET enabled=0,receipt='恢复自快照，例程未自动启用' WHERE enabled=1"],
-    ['crewbot-work.sqlite','crew_team',"UPDATE crew_team SET state='blocked' WHERE state IN ('queued','working')"],
-    ['crewbot-tickets.sqlite','ticket_inputs',"UPDATE ticket_inputs SET state='interrupted',error='恢复自快照，旧任务未自动重发' WHERE state IN ('queued','running')"],
-  ];
-  for(const [dbName,table,sql] of specs){
-    const db=new DatabaseSync(join(root,dbName));
-    try{
-      if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table)){
-        changes[table]=db.prepare(sql).run().changes;
+  const db=new DatabaseSync(join(root,'pangdun.sqlite'));
+  try{
+    const specs=[
+      // 已开始的任务不自动重跑：在途项转为 blocked，由「核实后续办」的
+      // 人工路径接手；写入结果不明的标 mutation_uncertain；尚未开始的
+      // 排队项保持排队。chat 的 awaiting_approval 同样先暂停。
+      ['tickets','chat_tickets',"UPDATE tickets SET state='blocked',block_reason='restored_snapshot',error='恢复自快照，须核实原执行后手动续办' WHERE kind='chat' AND state IN ('queued','running','awaiting_approval')"],
+      ['tickets','crew_tickets',"UPDATE tickets SET state='blocked',block_reason='restored_snapshot',error='恢复自快照，须核实原执行后手动续办' WHERE kind IN ('work','routine','team') AND state IN ('queued','running','stopping','awaiting_approval') AND (pending IS NULL OR json_extract(pending,'$.attemptedAt') IS NULL)"],
+      ['tickets','crew_uncertain',"UPDATE tickets SET state='blocked',block_reason='mutation_uncertain',error='写入是否发生无法确认；请先人工检查目标文件' WHERE kind IN ('work','routine','team') AND state IN ('queued','running','stopping','awaiting_approval') AND json_extract(pending,'$.attemptedAt') IS NOT NULL"],
+      ['tickets','analysis_tickets',"UPDATE tickets SET state='blocked',block_reason='restored_snapshot',error='恢复自快照，旧任务未自动重发' WHERE kind='analysis' AND state IN ('running','queued')"],
+      ['crew_routines','crew_routines',"UPDATE crew_routines SET enabled=0,receipt='恢复自快照，例程未自动启用' WHERE enabled=1"],
+      ['crew_team','crew_team',"UPDATE crew_team SET state='blocked' WHERE state IN ('queued','working')"],
+    ];
+    for(const [tableName,key,sql] of specs){
+      if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(tableName)){
+        changes[key]=db.prepare(sql).run().changes;
       }
-    }finally{db.close();}
-  }
+    }
+  }finally{db.close();}
   return changes;
 }
 

@@ -49,7 +49,7 @@ test('Router: real separate watchdog, independent ticket, reload, direct thread 
  router.close();open();
  assert.deepEqual(router.finalize(task.id),final);
  assert.throws(()=>router.onThread(task.thread,{action:'inventory',path:'',requestId:'post-closure'}),/已结案/u);
- const artifact=join(root,'artifacts',task.id,next.checkpoint.artifact);
+ const artifact=join(root,'artifacts',next.checkpoint.artifact);
  await writeFile(artifact,await readFile(artifact,'utf8')+' ');
  await assert.rejects(router.artifact(task.id,next.id),/校验失败/u);
  await assert.rejects(runWatchdog({root:src,path:'../outside',action:'file'}));

@@ -102,7 +102,7 @@ test('HTTP：登录、手机网页、私聊隔离、群成员与定向回复', a
   const chiefId = dm('chief');
   const privateText = '仅数学私聊才能看到';
   const da = await f.submit(mathId, f.id(privateText));
-  await f.getTaskState(mathId, da.id, ['complete']);
+  await f.getTaskState(mathId, da.id, ['completed']);
   assert.match((await f.getRoom(mathId)).messages[0].text, /仅数学私聊/);
   assert.doesNotMatch(JSON.stringify(await f.getRoom(chiefId)), /仅数学私聊/);
   assert.equal(calls.length, 1);
@@ -117,9 +117,9 @@ test('HTTP：登录、手机网页、私聊隔离、群成员与定向回复', a
     { body: { ...f.id('非成员不得接单'), botId: 'math' } });
   assert.ok([400, 403, 404, 409, 422].includes(unauthorized.status), JSON.stringify(unauthorized));
   const a = await f.submit(group.id, f.id('由胖蹲接住'));
-  await f.getTaskState(group.id, a.id, ['complete']);
+  await f.getTaskState(group.id, a.id, ['completed']);
   const b = await f.submit(group.id, { ...f.id('只由文史回复'), botId: 'history' });
-  await f.getTaskState(group.id, b.id, ['complete']);
+  await f.getTaskState(group.id, b.id, ['completed']);
   assert.deepEqual(calls.map(x => x.botId), ['math', 'chief', 'history']);
   assert.doesNotMatch(JSON.stringify(calls[1].messages), /仅数学私聊/);
   assert.doesNotMatch(JSON.stringify(calls[2].messages), /仅数学私聊/);
@@ -148,11 +148,11 @@ test('HTTP：同一请求只进账一次；运行可停、续办与重启可读�
   assert.equal(calls.length, 1);
   const stopping = await f.request('/api/tasks/' + encodeURIComponent(a.id) + '/stop', { body: {} });
   ok(stopping);
-  await f.getTaskState(roomId, a.id, ['stopped']);
+  await f.getTaskState(roomId, a.id, ['failed']);
   assert.equal(calls.length, 1, '停止后不能自动重复执行');
   const resuming = await f.request('/api/tasks/' + encodeURIComponent(a.id) + '/resume', { body: {} });
   ok(resuming);
-  const terminal = await f.getTaskState(roomId, a.id, ['complete']);
+  const terminal = await f.getTaskState(roomId, a.id, ['completed']);
   assert.equal(terminal.result, '同一任务恢复结果');
   assert.equal(calls.length, 2);
   assert.ok(calls[0].operationId);
@@ -172,7 +172,7 @@ test('HTTP：同一请求只进账一次；运行可停、续办与重启可读�
   assert.equal(calls.length, 2);
 });
 
-test('HTTP：进程异常中断不盲重发，原任务可明确续办', async t => {
+test('HTTP：进程崩溃后自动续跑：零重做、结果只落一次（A1）', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'pangdun-crash-'));
   let server;
   const moduleUrl = new URL('../src/server.mjs', import.meta.url);
@@ -190,13 +190,20 @@ test('HTTP：进程异常中断不盲重发，原任务可明确续办', async t
     windowsHide: true,
   });
   const childExited = once(child, 'exit');
+  const childClosed = once(child, 'close');
   // If spawn itself fails, the readiness race reports it. Prevent an unrelated
   // unhandled rejection from the cleanup promise.
   childExited.catch(() => {});
+  childClosed.catch(() => {});
   let stderr = '';
   child.stderr.on('data', part => { stderr = (stderr + part).slice(-800); });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    // 'exit' leaves stdio pipes open; destroy them and await 'close' so the
+    // runner terminates on its own.
+    child.stdout.destroy();
+    child.stderr.destroy();
+    await childClosed.catch(() => {});
     await childExited.catch(() => {});
     if (server) await server.close();
     await rm(dataDir, { recursive: true, force: true });
@@ -225,20 +232,22 @@ test('HTTP：进程异常中断不盲重发，原任务可明确续办', async t
   const findTask = async base => taskIn(await request(base, roomPath(roomId)), a.id);
   await until(async () => stateOf(await findTask(firstUrl)) === 'running', '子进程任务已运行');
   child.kill('SIGKILL');
-  await childExited;
+  await childClosed;
+  // A1 反转：重启即自动续跑（queued 照旧），不人工续办；未完成的调用恰好补跑一次。
   let restartedCalls = 0;
   server = await startServer({
     dataDir, token: ownerToken, bots, host: '127.0.0.1', port: 0,
-    run: async () => { restartedCalls += 1; return '人工续办完成'; },
+    run: async () => { restartedCalls += 1; return '自动续办完成'; },
   });
-  assert.equal(stateOf(await findTask(server.url)), 'interrupted');
-  assert.equal(restartedCalls, 0);
-  await request(server.url, '/api/tasks/' + encodeURIComponent(a.id) + '/resume', {});
-  await until(async () => stateOf(await findTask(server.url)) === 'complete', '原任务明确续办完成');
+  await until(async () => stateOf(await findTask(server.url)) === 'completed', '原任务自动续跑完成');
   const final = await request(server.url, roomPath(roomId));
-  assert.equal(restartedCalls, 1);
-  assert.equal(final.tasks.length, 1);
-  assert.equal(final.messages.length, 2);
+  assert.equal(restartedCalls, 1, '已完成调用零重复执行：崩溃前未完成，续跑恰好一次');
+  assert.equal(final.tasks.length, 1, '同一张工单只留一份');
+  assert.equal(final.messages.length, 2, '结果只落一次：一条用户消息、一条最终回执');
+  await until(async () => {
+    const again = await request(server.url, roomPath(roomId));
+    return again.tasks.length === 1 && again.messages.length === 2 && restartedCalls === 1;
+  }, '重启读回后无重复执行、无重复回执');
 });
 
 test('HTTP：从真实应用入口路由到可配置兼容 API（仅本机合成端点）', async t => {
@@ -268,7 +277,7 @@ test('HTTP：从真实应用入口路由到可配置兼容 API（仅本机合成
   ok(state);
   const id = state.body.rooms.find(r => r.members[0] === 'math').id;
   const success = await f.submit(id, f.id('逐项验收'));
-  const finished = await f.getTaskState(id, success.id, ['complete']);
+  const finished = await f.getTaskState(id, success.id, ['completed']);
   assert.equal(finished.result, '合成 API 已返回');
   assert.equal(received.length, 1);
   assert.equal(received[0].path, '/v1/chat/completions');
@@ -329,12 +338,12 @@ test('HTTP：连续点名多位只写一条人类消息，每位独立；结果�
   assert.deepEqual(again.body.tasks.map(x=>x.id),ids);
   const changed=await f.request(roomPath(group.id)+'/messages',{body:{...body,text:'另一个意思'}});
   assert.equal(changed.status,409);
-  await Promise.all(ids.map(id=>f.getTaskState(group.id,id,['complete'])));
+  await Promise.all(ids.map(id=>f.getTaskState(group.id,id,['completed'])));
   assert.equal((await f.getRoom(group.id)).messages.filter(m=>m.role==='user').length,1);
   assert.equal(calls.length,2);
   assert.equal(calls[1].messages.length,0,'同批任务不把前一位的回答当自己的上下文');
   const handoff=await f.submit(group.id,{text:'汇总数学回执',botId:'chief',sourceTaskId:ids[0],requestId:randomUUID()});
-  const result=await f.getTaskState(group.id,handoff.id,['complete']);
+  const result=await f.getTaskState(group.id,handoff.id,['completed']);
   assert.equal(result.sourceTaskId,ids[0]);
   assert.equal(calls.length,3);
   assert.match(calls[2].messages.at(-1).text,/同群转交的上一步回执.*\n合成回执 math/u);

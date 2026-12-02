@@ -16,6 +16,18 @@ async function regular(path) {
   return st;
 }
 
+// Windows can hold a just-closed SQLite handle (or an antivirus scan) briefly,
+// so cleanup of our own scratch files retries a few times before failing.
+async function removeScratch(path) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await rm(path, { recursive: true, force: true }); }
+    catch (error) {
+      if ((error.code !== 'EBUSY' && error.code !== 'ENOTEMPTY') || attempt >= 4) throw error;
+      await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
+    }
+  }
+}
+
 async function absent(path) {
   try { await lstat(path); } catch (error) {
     if (error.code === 'ENOENT') return;
@@ -88,16 +100,23 @@ export async function createSnapshot(source, snapshotDirectory) {
     // Canonicalize to a standalone SQLite main file, even when the source uses WAL.
     const snapshot = new DatabaseSync(path);
     try {
+      // Fold any WAL into the main file before detaching the journal so the
+      // handle release leaves no sidecars behind.
+      snapshot.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       const mode = snapshot.prepare('PRAGMA journal_mode=DELETE').get().journal_mode;
       if (mode !== 'delete') throw new Error('Could not finalize snapshot journal mode');
-      // A portable copy must not impersonate the live process or run queued work after restore.
+      // A portable copy must not impersonate the live process or rerun started
+      // work after restore: in-flight tickets pause for human verification.
       if(snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_owner'").get()){
         snapshot.exec('BEGIN IMMEDIATE');
         try{
           snapshot.exec('DELETE FROM runtime_owner');
-          if(snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks'").get()){
-            snapshot.prepare("UPDATE tasks SET status='interrupted',error=?,updated_at=? WHERE status IN ('queued','running','stopping')")
-              .run('从备份恢复：请先核对原任务，再决定是否续办。',new Date().toISOString());
+          if(snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tickets'").get()){
+            const stamp = new Date().toISOString();
+            snapshot.prepare("UPDATE tickets SET state='blocked',block_reason='restored_snapshot',error=?,updated_at=? WHERE state IN ('queued','running','stopping','awaiting_approval') AND (pending IS NULL OR json_extract(pending,'$.attemptedAt') IS NULL)")
+              .run('从备份恢复：请先核对原任务，再决定是否续办。', stamp);
+            snapshot.prepare("UPDATE tickets SET state='blocked',block_reason='mutation_uncertain',error=?,updated_at=? WHERE state IN ('queued','running','stopping','awaiting_approval') AND json_extract(pending,'$.attemptedAt') IS NOT NULL")
+              .run('写入是否发生无法确认；请先人工检查目标文件。', stamp);
           }
           snapshot.exec('COMMIT');
         }catch(e){snapshot.exec('ROLLBACK');throw e;}
@@ -120,7 +139,7 @@ export async function createSnapshot(source, snapshotDirectory) {
     return manifest;
   } finally {
     // Our private, random scratch subdirectory only; never delete the requested output.
-    await rm(stage, { recursive: true, force: true });
+    await removeScratch(stage);  // Our private, random scratch subdirectory only.
   }
 }
 
@@ -143,7 +162,7 @@ export async function restoreSnapshot(snapshotDirectory, output) {
     await link(stagedPath, target);  // atomic no-clobber publish on local NTFS/POSIX
     return manifest;
   } finally {
-    await rm(stage, { recursive: true, force: true });
+    await removeScratch(stage);  // Our private, random scratch subdirectory only.
   }
 }
 

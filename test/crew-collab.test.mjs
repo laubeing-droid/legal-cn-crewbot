@@ -73,7 +73,7 @@ test('记忆按 Bot 加密，只有明确允许供模型参考时才召回，不
  assert.match(calls[0].text,/pinned-synthetic-char-641/);
  assert.doesNotMatch(calls[0].text,/local-only-char-642/);
  await f.close();
- const raw=(await readFile(join(f.data,'crewbot-work.sqlite'))).toString('utf8');
+ const raw=(await readFile(join(f.data,'pangdun.sqlite'))).toString('utf8');
  assert.doesNotMatch(raw,/pinned-synthetic-char-641|local-only-char-642|owner-synthetic-source/);
 });
 
@@ -94,7 +94,7 @@ test('启用 Linux 隔离后，经应用入口的文件读取有实物但日志�
  for(let i=0;i<90;i++){result=(await f.req('/api/work/'+task.id))[1];if(['completed','blocked','interrupted'].includes(result.state))break;await nap(17);}
  assert.equal(result.state,'completed');assert.equal(result.verification.state,'read_receipts');
  const {DatabaseSync}=await import('node:sqlite');
- const db=new DatabaseSync(join(f.data,'crewbot-work.sqlite'),{readOnly:true});
+ const db=new DatabaseSync(join(f.data,'pangdun.sqlite'),{readOnly:true});
  try{
   const log=db.prepare("SELECT event,payload FROM crew_events WHERE task_id=? ORDER BY seq").all(task.id);
   assert.ok(log.some(x=>x.event==='tool.result'));

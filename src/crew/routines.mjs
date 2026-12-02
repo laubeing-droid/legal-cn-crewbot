@@ -2,14 +2,19 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {sha256} from './workspace.mjs';
 const fail=(status,text)=>{throw Object.assign(Error(text),{status});};
-const working=new Set(['queued','running','stopping','awaiting_approval']);
+const working=new Set(['queued','running','awaiting_approval']);
 const terminalUncertain=new Set(['interrupted','blocked','denied','failed','stopped']);
 export function openRoutines({dbPath,crew,botFor,clock=Date.now,pollMs=5000}){
  const db=new DatabaseSync(dbPath,{timeout:5000});
+ db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
  db.exec(`CREATE TABLE IF NOT EXISTS crew_routines (
   id TEXT PRIMARY KEY, request TEXT UNIQUE NOT NULL, bot TEXT NOT NULL, profile TEXT NOT NULL,
   title TEXT NOT NULL, goal TEXT NOT NULL, period INTEGER NOT NULL, due INTEGER NOT NULL, enabled INTEGER NOT NULL,
   last_task TEXT, receipt TEXT
+ );
+ CREATE TABLE IF NOT EXISTS crew_routine_runs (
+  id TEXT PRIMARY KEY, routine_id TEXT NOT NULL REFERENCES crew_routines(id),
+  ticket_id TEXT, due INTEGER NOT NULL, created_at TEXT NOT NULL
  );`);
  const find=id=>db.prepare('SELECT * FROM crew_routines WHERE id=?').get(id);
  const view=r=>r?{id:r.id,botId:r.bot,title:r.title,goal:r.goal,intervalMinutes:r.period/60000,nextAt:new Date(r.due).toISOString(),
@@ -58,6 +63,8 @@ export function openRoutines({dbPath,crew,botFor,clock=Date.now,pollMs=5000}){
    }
    try{
     const job=crew.submit({botId:r.bot,goal:r.goal,requestId:'routine:'+r.id+':'+r.due});
+    db.prepare("INSERT INTO crew_routine_runs(id,routine_id,ticket_id,due,created_at) VALUES(?,?,?,?,?)")
+     .run(randomUUID(),r.id,job.id,r.due,new Date(now).toISOString());
     db.prepare("UPDATE crew_routines SET due=?,last_task=?,receipt='投递成功，查看任务回执' WHERE id=?").run(next,job.id,r.id);
    }catch{
     db.prepare("UPDATE crew_routines SET enabled=0,receipt='未取得投递回执，已暂停' WHERE id=?").run(r.id);
@@ -66,5 +73,6 @@ export function openRoutines({dbPath,crew,botFor,clock=Date.now,pollMs=5000}){
  }
  const timer=setInterval(tick,pollMs).unref();
  return {create,setEnabled,tick,recent:()=>db.prepare('SELECT * FROM crew_routines ORDER BY rowid DESC LIMIT 100').all().map(view),
+  runs:routineId=>db.prepare('SELECT * FROM crew_routine_runs WHERE routine_id=? ORDER BY rowid DESC LIMIT 50').all(routineId),
   close(){clearInterval(timer);db.close();}};
 }

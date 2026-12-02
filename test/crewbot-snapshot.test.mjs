@@ -12,7 +12,8 @@ async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'crewbot-full-snapshot-'));
   t.after(() => rm(root, {recursive:true,force:true}));
   const live = join(root,'live'), snap = join(root,'snapshot'), recovered = join(root,'restored');
-  const names = ['pangdun.sqlite','crewbot-work.sqlite','crewbot-tickets.sqlite'];
+  // A2 单一库：pangdun.sqlite 承载全部账本表；旧库已改名 *.imported 保留可查。
+  const names = ['pangdun.sqlite'];
   await mkdir(live);
   for (const name of names) {
     const db = new DatabaseSync(join(live,name));
@@ -33,7 +34,7 @@ async function fixture(t) {
 test('backup and restore all databases, outputs, empty directories and managed bot roster as one offline snapshot', async t => {
   const f = await fixture(t);
   const receipt = await backupInstance(f.live, f.snap, confirmed);
-  assert.equal(receipt.files.filter(x=>x.type==='file').length,6);
+  assert.equal(receipt.files.filter(x=>x.type==='file').length,4);
   assert.equal((await restoreInstance(f.snap, f.recovered, confirmed)).verifiedEntries,receipt.files.length);
   await readFile(join(f.recovered,'.crewbot-restore-complete.json'));
   for (const name of f.names) {
@@ -55,7 +56,7 @@ test('require closed-server attestation and reject stale/active owner or sidecar
   db.prepare('INSERT INTO runtime_owner VALUES (1,?,?)').run(process.pid,'test');
   db.close();
   await assert.rejects(backupInstance(f.live,f.snap,confirmed), /Runtime owner/);
-  const artificial = join(f.live,'crewbot-work.sqlite-wal');
+  const artificial = join(f.live,'pangdun.sqlite-wal');
   await writeFile(artificial,'not SQLite');
   await assert.rejects(backupInstance(f.live,f.snap,confirmed), /sidecar/);
 });

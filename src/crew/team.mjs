@@ -2,12 +2,13 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {sha256} from './workspace.mjs';
 
-const end=new Set(['denied','blocked','interrupted','failed','stopped']);
+const end=new Set(['failed','blocked']);
 const fail=(status,text)=>{throw Object.assign(Error(text),{status});};
 const stamp=()=>new Date().toISOString();
 const signatures=room=>room.members.join('\u001f');
 export function openTeam({dbPath,crew,roomFor,botFor}){
  const db=new DatabaseSync(dbPath,{timeout:5000});
+ db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
  db.exec(`CREATE TABLE IF NOT EXISTS crew_team(
  id TEXT PRIMARY KEY, request TEXT UNIQUE NOT NULL, room TEXT NOT NULL, membership TEXT NOT NULL,
  plan TEXT NOT NULL, state TEXT NOT NULL, step INTEGER NOT NULL, jobs TEXT NOT NULL, final TEXT, created TEXT NOT NULL

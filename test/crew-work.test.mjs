@@ -75,7 +75,7 @@ test('CrewBot: HTTP 交办、真实 Responses 协议、重启读回审批、落�
  for(const {hash,...row} of log){assert.equal(row.prev,chain);assert.equal(sha256(JSON.stringify(row)),hash);chain=hash;}
  const deny=await(await call('/api/work',{...request,requestId:randomUUID()})).json();
  const p=await onceReady(async()=>{const x=await(await call('/api/work/'+deny.id)).json();return x.approval&&x;});
- assert.equal((await(await call('/api/work/'+deny.id+'/approval',{allow:false,approvalId:p.approval.approvalId,argHash:p.approval.argHash})).json()).state,'denied');
+ assert.equal((await(await call('/api/work/'+deny.id+'/approval',{allow:false,approvalId:p.approval.approvalId,argHash:p.approval.argHash})).json()).state,'failed');
  assert.equal(received.length,3);
 });
 

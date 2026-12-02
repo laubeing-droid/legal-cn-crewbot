@@ -39,10 +39,10 @@ test('queued stop persists across reopen, resume is explicit; per-job chain surv
  let invoked=0;
  const {boot}=await fixture(t,{model:async()=>{invoked++;return {text:'文本回答'};}});
  let c=boot();const a=submit(c,'a'), b=submit(c,'b','assistant');
- assert.equal(c.stop(a.id).state,'stopped');
+ assert.equal(c.stop(a.id).state,'failed');
  await state(c,b.id,'completed');assert.equal(invoked,1);
  await c.close();c=boot();
- assert.equal(c.get(a.id).state,'stopped');
+ assert.equal(c.get(a.id).state,'failed');
  assert.throws(()=>c.resume(a.id),{status:400});
  assert.equal(c.resume(a.id,{confirm:true}).state,'queued');
  const done=await state(c,a.id,'completed');
@@ -59,8 +59,8 @@ test('active model stop discards late ignored-abort output and resumes at exact 
   return {text:'有效的第二回合'};
  }});
  const c=boot(),a=submit(c,'read-safe');
- await until(()=>firstStarted);assert.equal(c.stop(a.id).state,'stopping');
- await state(c,a.id,'stopped');
+ await until(()=>firstStarted);assert.equal(c.stop(a.id).state,'running');
+ await state(c,a.id,'failed');
  release({text:'过期结果'});
  c.resume(a.id,{confirm:true});
  assert.equal((await state(c,a.id,'completed')).result,'有效的第二回合');
@@ -81,9 +81,9 @@ test('approved write in flight: stop waits for artifact read-back; resume never 
  let c=boot();const a=submit(c,'write-brake');
  const awaiting=await state(c,a.id,'awaiting_approval');
  c.approve(a.id,decision(awaiting.approval));
- await until(()=>entered);assert.equal(c.stop(a.id).state,'stopping');
+ await until(()=>entered);assert.equal(c.stop(a.id).state,'running');
  assert.throws(()=>c.resume(a.id,{confirm:true}),{status:409});
- finish();await state(c,a.id,'stopped');await c.close();c=boot();
+ finish();await state(c,a.id,'failed');await c.close();c=boot();
  assert.equal(await readFile(join(root,'chief','report.txt'),'utf8'),'合成实物');
  assert.equal(c.get(a.id).verification.verifiedArtifacts[0].path,'report.txt');
  c.resume(a.id,{confirm:true});
@@ -97,7 +97,7 @@ test('write without verifiable receipt: interrupted and no repeat after reopenin
   tool:async opts=>{writes++;await useTool(opts);throw new Error('crashed after write');}});
  let c=boot();const a=submit(c,'uncertain');
  c.approve(a.id,decision((await state(c,a.id,'awaiting_approval')).approval));
- assert.equal((await state(c,a.id,'interrupted')).verification.state,'mutation_uncertain');
+ assert.equal((await state(c,a.id,'blocked')).verification.state,'mutation_uncertain');
  await c.close();c=boot();
  assert.throws(()=>c.resume(a.id,{confirm:true}),{status:409});
  await sleep(20);assert.equal(writes,1);
@@ -118,7 +118,7 @@ test('identical arguments for a second call do not inherit approval, even after 
  assert.equal(c.get(a.id).approval.approvalId,second.approvalId);
  assert.throws(()=>c.approve(a.id,decision(first)),{status:409});
  assert.throws(()=>c.approve(a.id,{argHash:second.argHash,allow:true}),{status:400});
- assert.equal(c.stop(a.id).state,'stopped');
+ assert.equal(c.stop(a.id).state,'failed');
  assert.throws(()=>c.resume(a.id,{confirm:true}),{status:409});
  assert.equal(writes,1);
 });

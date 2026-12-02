@@ -22,6 +22,7 @@ function aad(r){return Buffer.from(JSON.stringify([r.id,r.bot,r.kind,r.ts,r.mode
 export function openMemory({dbPath,keyText}){
  const key=openKey(keyText);
  const db=new DatabaseSync(dbPath,{timeout:5000});
+ db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
  db.exec(`CREATE TABLE IF NOT EXISTS crew_memory(
  id TEXT PRIMARY KEY, bot TEXT NOT NULL, kind TEXT NOT NULL, ts TEXT NOT NULL, model INTEGER NOT NULL,
  source TEXT NOT NULL, nonce TEXT NOT NULL, tag TEXT NOT NULL, cipher TEXT NOT NULL

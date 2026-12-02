@@ -11,11 +11,13 @@ import { createSnapshot, restoreSnapshot } from '../scripts/backup.mjs';
 
 async function setup(t) {
   const root = await mkdtemp(join(tmpdir(), 'pangdun-backup-test-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, 'live.sqlite');
   const db = new DatabaseSync(source);
   db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE tasks (content TEXT); INSERT INTO tasks VALUES ('synthetic backup row')");
+  // node:test runs after hooks in registration order: close the database
+  // before the directory removal runs, or Windows reports EBUSY on unlink.
   t.after(() => db.close());
+  t.after(() => rm(root, { recursive: true, force: true }));
   return { root, source, db, snapshot: join(root, 'snapshot'), target: join(root, 'recovered.sqlite') };
 }
 
@@ -110,8 +112,8 @@ test('live app snapshot loses process ownership and will not resume work automat
   await mkdir(join(root,'recover'));
   await restoreSnapshot(join(root,'snapshot'),join(root,'recover','pangdun.sqlite'));
   reopened=createCore({dbPath:join(root,'recover','pangdun.sqlite'),bots,run:async()=>{calls++;return 'not expected';}});
-  assert.equal(reopened.getTask(task.id).status,'interrupted');
-  assert.equal(reopened.getTask(second.id).status,'interrupted');
+  assert.equal(reopened.getTask(task.id).status,'blocked');
+  assert.equal(reopened.getTask(second.id).status,'blocked');
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(calls,0);
   assert.equal(live.getTask(task.id).status,'running');

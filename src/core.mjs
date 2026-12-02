@@ -1,52 +1,29 @@
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
+import { LEDGER_DDL } from './ledger.mjs'
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 const REQUEST_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 const LIMITS = Object.freeze({ text: 16_000, result: 64_000, historyRows: 40, historyChars: 32_000, checkpoint: 32_000, page: 100, groups: 200, queue: 100 })
-const UNKNOWN = '上次执行结果未知。请先核对是否已完成，再决定是否继续。'
 const TIMEOUT = '等待执行结果超时，已请求停止；远端结果未知。'
 const FAILED = '执行未能交付结果。检查连接或设置后，可手动继续。'
+const STOP_QUEUED = '已停手：任务尚未开始，不会执行。'
+const STOP_RUNNING = '已停止等待；提供方可能已经收到请求，继续前请先核对。'
 const fail = (status, message) => { throw Object.assign(new Error(message), { status, statusCode: status }) }
 const now = () => new Date().toISOString()
 const tidy = (value, max, label) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) fail(400, label)
   return value.trim()
 }
+const sha256 = value => createHash('sha256').update(value).digest('hex')
 
-const TASK_FIELDS = `id, request_id requestId, room_id roomId, bot_id botId, text, status, attempt, result, error,
-  created_at createdAt, updated_at updatedAt, (SELECT source_id FROM handoffs WHERE target_id=tasks.id) sourceTaskId`
+// API 兼容：聊天任务沿用 status/result 字段名；六态存于 tickets.state/final。
+const TASK_FIELDS = `id, request_id requestId, kind, room_id roomId, bot_id botId, goal text, state status, attempt,
+  final result, error, block_reason blockReason, created_at createdAt, updated_at updatedAt,
+  (SELECT l.to_id FROM ticket_links l WHERE l.from_id=tickets.id AND l.relation='handoff' LIMIT 1) sourceTaskId`
 const MSG_FIELDS = `id, bot_id botId, role, text, created_at createdAt, task_id taskId`
-const DDL = `
-  CREATE TABLE IF NOT EXISTS runtime_owner (
-    singleton INTEGER PRIMARY KEY CHECK(singleton=1), pid INTEGER NOT NULL, nonce TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS rooms (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('direct','group')),
-    members TEXT NOT NULL, updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS tasks (
-    id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, room_id TEXT NOT NULL REFERENCES rooms(id),
-    bot_id TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL
-      CHECK(status IN ('queued','running','stopping','stopped','failed','interrupted','complete')),
-    attempt INTEGER NOT NULL DEFAULT 0, history TEXT, checkpoint TEXT, result TEXT, error TEXT,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-  );
-  CREATE INDEX IF NOT EXISTS task_room ON tasks(room_id);
-  CREATE INDEX IF NOT EXISTS task_status ON tasks(status);
-  CREATE TABLE IF NOT EXISTS messages (
-    id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id), bot_id TEXT,
-    role TEXT NOT NULL CHECK(role IN ('user','assistant')), text TEXT NOT NULL,
-    created_at TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id),
-    UNIQUE(task_id, role)
-  );
-  CREATE INDEX IF NOT EXISTS message_room ON messages(room_id);
-  CREATE TABLE IF NOT EXISTS handoffs (target_id TEXT PRIMARY KEY REFERENCES tasks(id), source_id TEXT NOT NULL REFERENCES tasks(id));
-  CREATE TABLE IF NOT EXISTS dispatch_batches (
-    request_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, text TEXT NOT NULL,
-    targets TEXT NOT NULL, task_ids TEXT NOT NULL
-  );
-`
+const DDL = LEDGER_DDL
 
 /**
  * One server process must own the database. The adapter receives a stable operationId,
@@ -103,7 +80,8 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
         if (alive) fail(409, '此数据目录正在被另一个胖蹲服务使用')
       }
       db.prepare('REPLACE INTO runtime_owner VALUES(1,?,?)').run(process.pid, ownerNonce)
-      db.prepare(`UPDATE tasks SET status='interrupted', error=?, updated_at=? WHERE status IN ('running','stopping')`).run(UNKNOWN, now())
+      // A1 启动反转：聊天任务没有本地写入，运行中一律重新排队自动续跑。
+      db.prepare(`UPDATE tickets SET state='queued',error=NULL,block_reason=NULL,updated_at=? WHERE kind='chat' AND state IN ('running','stopping')`).run(now())
       const seed = db.prepare(`
         INSERT INTO rooms(id,name,kind,members,updated_at) VALUES(?,?,'direct',?,?)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name
@@ -131,7 +109,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
   const getTask = id => {
     assertOpen()
     if (typeof id !== 'string') return null
-    const row = db.prepare('SELECT ' + TASK_FIELDS + ' FROM tasks WHERE id=?').get(id)
+    const row = db.prepare('SELECT ' + TASK_FIELDS + " FROM tickets WHERE id=? AND kind='chat'").get(id)
     return row ? { ...row } : null
   }
   function listRooms() {
@@ -159,7 +137,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     if (!room) return null
     const messages = db.prepare('SELECT ' + MSG_FIELDS + ' FROM messages WHERE room_id=? ORDER BY rowid DESC LIMIT ?')
       .all(id, LIMITS.page).reverse().map(row => ({ ...row }))
-    const tasks = db.prepare('SELECT ' + TASK_FIELDS + ' FROM tasks WHERE room_id=? ORDER BY rowid DESC LIMIT ?')
+    const tasks = db.prepare('SELECT ' + TASK_FIELDS + " FROM tickets WHERE room_id=? AND kind='chat' ORDER BY rowid DESC LIMIT ?")
       .all(id, LIMITS.page).map(row => ({ ...row }))
     return { ...room, messages, tasks }
   }
@@ -183,24 +161,31 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     if (!botId || !room.members.includes(botId) || !roster.has(botId)) fail(400, '请指定会话内的机器人')
     if(sourceTaskId){
       const source=getTask(sourceTaskId)
-      if(!source||source.roomId!==roomId||room.kind!=='group'||source.status!=='complete'||source.botId===botId) fail(400,'只可把本群的已完成任务交给另一位群成员')
+      if(!source||source.roomId!==roomId||room.kind!=='group'||source.status!=='completed'||source.botId===botId) fail(400,'只可把本群的已完成任务交给另一位群成员')
     }
     const task = transaction(() => {
-      if(db.prepare('SELECT 1 FROM dispatch_batches WHERE request_id=?').get(requestId)) fail(409,'请求编号已经用于其他消息')
-      const prior = db.prepare('SELECT ' + TASK_FIELDS + ' FROM tasks WHERE request_id=?').get(requestId)
+      // 同参防重：四入口共用 request_id UNIQUE；群发成员以 batch: 前缀占位。
+      if(db.prepare(`SELECT 1 FROM tickets WHERE request_id LIKE 'batch:'||?||':%' AND kind='chat'`).get(requestId)) fail(409,'请求编号已经用于其他消息')
+      const prior = db.prepare('SELECT ' + TASK_FIELDS + " FROM tickets WHERE request_id=? AND kind='chat'").get(requestId)
       if (prior) {
         if (prior.roomId !== room.id || prior.botId !== botId || prior.text !== text || prior.sourceTaskId !== (sourceTaskId || null)) fail(409, '请求编号已经用于其他消息')
         return { ...prior }
       }
-      if (db.prepare(`SELECT count(*) n FROM tasks WHERE status IN ('queued','running','stopping')`).get().n >= LIMITS.queue) {
+      if (db.prepare(`SELECT count(*) n FROM tickets WHERE kind='chat' AND state IN ('queued','running','awaiting_approval')`).get().n >= LIMITS.queue) {
         fail(409, '待办过多，请先处理已有任务')
       }
       const id = randomUUID()
       const stamp = now()
       db.prepare(`
-        INSERT INTO tasks(id,request_id,room_id,bot_id,text,status,created_at,updated_at) VALUES(?,?,?,?,?,'queued',?,?)
-      `).run(id, requestId, room.id, botId, text, stamp, stamp)
-      if(sourceTaskId)db.prepare('INSERT INTO handoffs VALUES(?,?)').run(id,sourceTaskId)
+        INSERT INTO tickets(id,request_id,kind,bot_id,room_id,goal,state,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued',?,?)
+      `).run(id, requestId, 'chat', botId, room.id, text, stamp, stamp)
+      if(sourceTaskId){
+        db.prepare(`INSERT INTO ticket_links(from_id,to_id,relation,created_at) VALUES(?,?,'handoff',?)`).run(id,sourceTaskId,stamp)
+      }else{
+        // 聊天追问：同房最新已完成工单 → followup 链（上下文由 captureHistory 自动携带）。
+        const last = db.prepare(`SELECT id FROM tickets WHERE kind='chat' AND room_id=? AND state='completed' ORDER BY rowid DESC LIMIT 1`).get(room.id)
+        if(last) db.prepare(`INSERT INTO ticket_links(from_id,to_id,relation,created_at) VALUES(?,?,'followup',?)`).run(id,last.id,stamp)
+      }
       db.prepare(`INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)`).run(randomUUID(), room.id, text, stamp, id)
       db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp, room.id)
       return getTask(id)
@@ -209,40 +194,61 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     return task
   }
 
-  function submitMany({roomId,botIds,text,requestId}={}) {
+  function submitMany({roomId,botIds,text,requestId}={}){
     assertOpen()
     text=tidy(text,LIMITS.text,'消息不能为空或超过 16000 字符')
     if(typeof requestId!=='string'||!REQUEST_ID.test(requestId)) fail(400,'请求编号无效')
     const room=roomByID(roomId)
     if(!room||room.kind!=='group') fail(400,'只能在群里同时点名多个机器人')
     if(!Array.isArray(botIds)||botIds.length<2||botIds.length>6||new Set(botIds).size!==botIds.length||botIds.some(id=>!room.members.includes(id)||!roster.has(id))) fail(400,'请明确点名 2 至 6 位群成员')
-    const targets=JSON.stringify(botIds)
     const tasks=transaction(()=>{
-      const prior=db.prepare('SELECT * FROM dispatch_batches WHERE request_id=?').get(requestId)
-      if(prior){
-        if(prior.room_id!==roomId||prior.text!==text||prior.targets!==targets) fail(409,'请求编号已经用于其他消息')
-        return JSON.parse(prior.task_ids).map(getTask)
+      // 群发防重：锚点成员携带用户 request_id，其余成员挂 batch: 链接。
+      const anchor=db.prepare(`SELECT * FROM tickets WHERE request_id=? AND kind='chat'`).get(requestId)
+      if(anchor){
+        const members=db.prepare(`SELECT t.* FROM tickets t JOIN ticket_links l ON l.from_id=t.id AND l.relation='batch' WHERE l.to_id=? ORDER BY t.rowid`).all(anchor.id)
+        const same=anchor.room_id===roomId&&anchor.goal===text&&members.length===botIds.length-1&&
+          members.every((m,i)=>m.bot_id===botIds[i+1])
+        if(!same) fail(409,'请求编号已经用于其他消息')
+        return [anchor,...members].map(taskView)
       }
-      if(db.prepare('SELECT 1 FROM tasks WHERE request_id=?').get(requestId)) fail(409,'请求编号已经用于其他消息')
-      if(db.prepare("SELECT count(*) n FROM tasks WHERE status IN ('queued','running','stopping')").get().n+botIds.length>LIMITS.queue) fail(409,'待办过多，请先处理已有任务')
+      if(db.prepare(`SELECT count(*) n FROM tickets WHERE kind='chat' AND state IN ('queued','running','awaiting_approval')`).get().n+botIds.length>LIMITS.queue) fail(409,'待办过多，请先处理已有任务')
       const stamp=now()
-      const add=db.prepare("INSERT INTO tasks(id,request_id,room_id,bot_id,text,status,created_at,updated_at) VALUES(?,?,?,?,?,'queued',?,?)")
-      const ids=botIds.map(botId=>{const id=randomUUID();add.run(id,'batch:'+id,roomId,botId,text,stamp,stamp);return id})
-      db.prepare("INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)").run(randomUUID(),roomId,text,stamp,ids[0])
-      db.prepare('INSERT INTO dispatch_batches VALUES(?,?,?,?,?)').run(requestId,roomId,text,targets,JSON.stringify(ids))
+      const add=db.prepare(`INSERT INTO tickets(id,request_id,kind,bot_id,room_id,goal,state,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued',?,?)`)
+      const link=db.prepare(`INSERT INTO ticket_links(from_id,to_id,relation,created_at) VALUES(?,?,'batch',?)`)
+      const anchorId=randomUUID()
+      add.run(anchorId,requestId,'chat',botIds[0],roomId,text,stamp,stamp)
+      const rows=[getTask(anchorId)]
+      botIds.slice(1).forEach((botId,index)=>{
+        const id=randomUUID()
+        add.run(id,'batch:'+requestId+':'+botId,'chat',botId,roomId,text,stamp,stamp)
+        link.run(id,anchorId,stamp)
+        rows.push(getTask(id))
+      })
+      db.prepare(`INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)`).run(randomUUID(),roomId,text,stamp,anchorId)
       db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp,roomId)
-      return ids.map(getTask)
+      return rows
     })
     schedule()
     return tasks
   }
 
+  const taskView = row => ({ ...taskFields(row) })
+  function taskFields(row) {
+    return { id: row.id, requestId: row.request_id, roomId: row.room_id, botId: row.bot_id, text: row.goal,
+      status: row.state, state: row.state, attempt: row.attempt, result: row.final, error: row.error,
+      blockReason: row.block_reason, createdAt: row.created_at, updatedAt: row.updated_at,
+      sourceTaskId: db.prepare(`SELECT to_id FROM ticket_links WHERE from_id=? AND relation='handoff'`).get(row.id)?.to_id ?? null }
+  }
+
   function stop(id) {
     const task = getTask(id)
     if (!task) fail(404, '找不到任务')
-    if (task.status === 'queued' || task.status === 'running') {
-      const status = task.status === 'queued' ? 'stopped' : 'stopping'
-      db.prepare('UPDATE tasks SET status=?,updated_at=? WHERE id=? AND status=?').run(status, now(), id, task.status)
+    if (task.status === 'queued') {
+      // 排队未执行：从未发出，直接落 failed。
+      db.prepare('UPDATE tickets SET state=?,error=?,block_reason=NULL,updated_at=? WHERE id=? AND state=?').run('failed', STOP_QUEUED, now(), id, task.status)
+    } else if (task.status === 'running') {
+      // 在途任务不先改账：若提供方已返回成功则保留实物（不虚报停止），
+      // 中断落地后才落 failed。
       active.get(id)?.abort()
     }
     return getTask(id)
@@ -252,34 +258,35 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     const task = getTask(id)
     if (!task) fail(404, '找不到任务')
     if (active.has(id)) fail(409, '原执行尚未退出，暂时不能继续')
-    if (task.status === 'complete') fail(409, '任务已完成，不能重复执行')
-    if (!['stopped', 'interrupted', 'failed'].includes(task.status)) {
+    if (task.status === 'completed') fail(409, '任务已完成，不能重复执行')
+    if (!['failed', 'blocked'].includes(task.status)) {
       if (task.status === 'queued' || task.status === 'running') return task
       fail(409, '当前任务还不能继续')
     }
     if (!roster.has(task.botId)) fail(409, '负责机器人当前不在配置内')
-    if (db.prepare(`SELECT count(*) n FROM tasks WHERE status IN ('queued','running','stopping')`).get().n >= LIMITS.queue) {
+    if (db.prepare(`SELECT count(*) n FROM tickets WHERE kind='chat' AND state IN ('queued','running','awaiting_approval')`).get().n >= LIMITS.queue) {
       fail(409, '待办过多，请先处理已有任务')
     }
-    db.prepare(`UPDATE tasks SET status='queued',error=NULL,updated_at=? WHERE id=? AND status=?`).run(now(), id, task.status)
+    db.prepare(`UPDATE tickets SET state='queued',error=NULL,block_reason=NULL,updated_at=? WHERE id=? AND state=?`).run(now(), id, task.status)
     schedule()
     return getTask(id)
   }
 
   function captureHistory(row) {
-    if (row.history !== null) return JSON.parse(row.history)
-    const from=db.prepare('SELECT source_id FROM handoffs WHERE target_id=?').get(row.id)?.source_id
+    if (row.items !== null) return JSON.parse(row.items)
+    const from=db.prepare(`SELECT to_id FROM ticket_links WHERE from_id=? AND relation='handoff'`).get(row.id)?.to_id
     const source=from ? getTask(from) : null
+    // 同批（群发）成员互不带上下文：排除整个 batch 家族（锚点+成员）的消息。
+    const root = db.prepare(`SELECT to_id FROM ticket_links WHERE from_id=? AND relation='batch'`).get(row.id)?.to_id ?? row.id
+    const family = JSON.stringify([root, ...db.prepare(`SELECT from_id FROM ticket_links WHERE to_id=? AND relation='batch'`).all(root).map(x => x.from_id)])
     const prior = db.prepare(`
       SELECT m.id, m.bot_id botId, m.role, m.text, m.created_at createdAt, m.task_id taskId
-      FROM messages m JOIN tasks t ON t.id=m.task_id
-      WHERE m.room_id=? AND t.rowid<? AND t.status='complete'
+      FROM messages m JOIN tickets t ON t.id=m.task_id
+      WHERE m.room_id=? AND t.rowid<? AND t.state='completed' AND t.kind='chat'
       AND m.task_id<>?
-      AND NOT EXISTS (SELECT 1 FROM dispatch_batches b
-        WHERE EXISTS(SELECT 1 FROM json_each(b.task_ids) WHERE value=?)
-          AND EXISTS(SELECT 1 FROM json_each(b.task_ids) WHERE value=m.task_id))
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value=m.task_id)
       ORDER BY t.rowid DESC, m.rowid DESC LIMIT ?
-    `).all(row.room_id, row.ordinal, from || '', row.id, LIMITS.historyRows)
+    `).all(row.room_id, row.ordinal, from || '', family, LIMITS.historyRows)
     let remaining = LIMITS.historyChars
     const messages = []
     for (const message of prior) {
@@ -297,7 +304,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
   }
 
   function updateRun(id, attempt, status, error) {
-    return db.prepare(`UPDATE tasks SET status=?,error=?,updated_at=? WHERE id=? AND attempt=? AND status IN ('running','stopping')`)
+    return db.prepare(`UPDATE tickets SET state=?,error=?,updated_at=? WHERE id=? AND attempt=? AND state IN ('running','stopping')`)
       .run(status, error, now(), id, attempt).changes
   }
 
@@ -308,13 +315,13 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     activeRooms.add(row.room_id)
     const timeout = setTimeout(() => {
       if (closed) return
-      updateRun(id, attempt, 'interrupted', TIMEOUT)
+      updateRun(id, attempt, 'failed', TIMEOUT)
       controller.abort()
     }, stepTimeoutMs)
     timeout.unref()
     try {
       const result = await run({
-        taskId: id, roomId: row.room_id, bot, botId: row.bot_id, text: row.text,
+        taskId: id, roomId: row.room_id, bot, botId: row.bot_id, text: row.goal,
         messages, signal: controller.signal, operationId: id, attempt,
         checkpoint: row.checkpoint === null ? null : JSON.parse(row.checkpoint),
         saveCheckpoint(value) {
@@ -322,7 +329,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
           const json = JSON.stringify(value)
           if (json === undefined || json.length > LIMITS.checkpoint) fail(400, '检查点格式无效或过大')
           return db.prepare(`
-            UPDATE tasks SET checkpoint=?,updated_at=? WHERE id=? AND attempt=? AND status IN ('running','stopping')
+            UPDATE tickets SET checkpoint=?,updated_at=? WHERE id=? AND attempt=? AND state IN ('running','stopping')
           `).run(json, now(), id, attempt).changes === 1
         },
       })
@@ -334,19 +341,23 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
       transaction(() => {
         const stamp = now()
         const changed = db.prepare(`
-          UPDATE tasks SET status='complete',result=?,error=NULL,updated_at=?
-          WHERE id=? AND attempt=? AND status IN ('running','stopping')
+          UPDATE tickets SET state='completed',final=?,error=NULL,block_reason=NULL,updated_at=?
+          WHERE id=? AND attempt=? AND state IN ('running','stopping')
         `).run(output, stamp, id, attempt).changes
         if (changed) {
           db.prepare(`INSERT INTO messages VALUES(?,?,?,'assistant',?,?,?)`).run(randomUUID(), row.room_id, row.bot_id, output, stamp, id)
+          // message_outbox：发出的账单独记，送达与否是另一本账。
+          db.prepare(`INSERT INTO message_outbox(id,room_id,from_bot,body_hash,nonce,task_id,state,created_at,updated_at)
+            VALUES(?,?,?,?,?,?, 'queued',?,?)`)
+            .run(randomUUID(), row.room_id, row.bot_id, sha256(output), randomUUID(), id, stamp, stamp)
           db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp, row.room_id)
         }
       })
     } catch {
       if (!closed) {
         const task = getTask(id)
-        if (task.status === 'stopping' && controller.signal.aborted) {
-          updateRun(id, attempt, 'stopped', '已停止等待；提供方可能已经收到请求，继续前请先核对。')
+        if (task.status === 'running' && controller.signal.aborted) {
+          updateRun(id, attempt, 'failed', STOP_RUNNING)
         } else {
           updateRun(id, attempt, 'failed', FAILED)
         }
@@ -361,20 +372,20 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
 
   function pump() {
     // Small concurrency cap avoids sending a large queued group to providers at once.
-    const pending = db.prepare("SELECT rowid ordinal,* FROM tasks WHERE status='queued' ORDER BY rowid LIMIT ?").all(LIMITS.queue)
+    const pending = db.prepare("SELECT rowid ordinal,* FROM tickets WHERE kind='chat' AND state='queued' ORDER BY rowid LIMIT ?").all(LIMITS.queue)
     for (const row of pending) {
       if (active.size >= 4) break
       if (activeRooms.has(row.room_id)) continue
       const bot = roster.get(row.bot_id)
       if (!bot) {
-        db.prepare(`UPDATE tasks SET status='failed',error=?,updated_at=? WHERE id=? AND status='queued'`)
+        db.prepare(`UPDATE tickets SET state='failed',error=?,block_reason=NULL,updated_at=? WHERE id=? AND state='queued'`)
           .run('该任务的机器人已不在配置内。', now(), row.id)
         continue
       }
       const messages = captureHistory(row)
       const changed = db.prepare(`
-        UPDATE tasks SET status='running',attempt=attempt+1,history=?,error=NULL,updated_at=?
-        WHERE id=? AND status='queued' AND attempt=?
+        UPDATE tickets SET state='running',attempt=attempt+1,items=?,error=NULL,updated_at=?
+        WHERE id=? AND state='queued' AND kind='chat' AND attempt=?
       `).run(JSON.stringify(messages), now(), row.id, row.attempt).changes
       if (changed) void execute(row, bot, messages)
     }
@@ -386,7 +397,8 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     if (scheduled !== null) clearImmediate(scheduled)
     try {
       transaction(() => {
-        db.prepare(`UPDATE tasks SET status='interrupted',error=?,updated_at=? WHERE status IN ('running','stopping')`).run(UNKNOWN, now())
+        // A1：停机时聊天任务重新排队，下次启动自动续跑。
+        db.prepare(`UPDATE tickets SET state='queued',error=NULL,block_reason=NULL,updated_at=? WHERE kind='chat' AND state IN ('running','stopping')`).run(now())
         db.prepare('DELETE FROM runtime_owner WHERE singleton=1 AND nonce=?').run(ownerNonce)
       })
     } finally {

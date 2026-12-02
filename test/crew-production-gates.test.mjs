@@ -19,10 +19,14 @@ const bots = [
 const work = '/api/work';
 const ctl = (id, suffix = '') => work + '/' + encodeURIComponent(id) + suffix;
 const requestId = () => randomUUID();
+// node:test runs after hooks in registration order. Every test registers its
+// server/child close hooks after calling tmp(), so the directory removal must
+// be registered last (via keepFolder) to run after those handles are closed.
 async function tmp(t) {
-  const folder = await mkdtemp(join(tmpdir(), 'crew-production-qa-'));
+  return mkdtemp(join(tmpdir(), 'crew-production-qa-'));
+}
+function keepFolder(t, folder) {
   t.after(() => rm(folder, { recursive: true, force: true }));
-  return folder;
 }
 function client(url) {
   return async (path, body, useToken = true) => {
@@ -65,6 +69,7 @@ test('生产门禁：审批前无写入；另一岗位的同名路径读不到�
       : { call: { id: 'qa-read', name: 'read_file', args: { path: 'same-name.txt' } } };
   } });
   t.after(() => app.close());
+  keepFolder(t, dataDir);
   const call = client(app.url);
   const [, job] = await call(work, { botId: 'chief', goal: '在自己的工作区写合成交付', requestId: requestId() });
   const pending = await waitState(call, job.id, 'awaiting_approval');
@@ -91,6 +96,7 @@ test('生产门禁：同一份路径及字节再次提审时不能重放上一�
     return { call: { id: 'create-QA-' + (n + 1), name: 'create_file', args: { path: 'receipt.txt', content: '合成相同内容' } } };
   } });
   t.after(() => app.close());
+  keepFolder(t, dataDir);
   const call = client(app.url);
   const [, job] = await call(work, { botId: 'chief', goal: '模拟两次同参数动作', requestId: requestId() });
   const p = (await waitState(call, job.id, 'awaiting_approval')).approval;
@@ -105,7 +111,7 @@ test('生产门禁：同一份路径及字节再次提审时不能重放上一�
   assert.equal((await call(ctl(job.id)))[1].state, 'awaiting_approval');
 });
 
-test('生产门禁：进程异常退出后仅记工作任务中断，不重发模型', async t => {
+test('生产门禁：进程异常退出后工作任务自动续跑一次，零重做（A1 反转）', async t => {
   const dataDir = await tmp(t);
   const moduleUrl = new URL('../src/server.mjs', import.meta.url).href;
   const script = `
@@ -116,9 +122,16 @@ test('生产门禁：进程异常退出后仅记工作任务中断，不重发�
   const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore','pipe','pipe'], windowsHide: true });
   const exited = once(child, 'exit');
   exited.catch(() => {});
+  const closed = once(child, 'close');
+  closed.catch(() => {});
   child.stderr.resume();
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    // 'exit' alone leaves stdio pipes open and the runner hanging; destroy the
+    // streams and wait for 'close' so node --test terminates on its own.
+    child.stdout.destroy();
+    child.stderr.destroy();
+    await closed.catch(() => {});
     await exited.catch(() => {});
   });
   const lines = createInterface({ input: child.stdout });
@@ -132,20 +145,26 @@ test('生产门禁：进程异常退出后仅记工作任务中断，不重发�
   const [, running] = await first(work, input);
   await waitState(first, running.id, 'running');
   child.kill('SIGKILL');
-  await exited;
+  await closed;
   let executions = 0;
-  const reopened = await startServer({ dataDir, token, bots, crewModel: async () => { executions++; return { text: '不该重发' }; } });
+  const reopened = await startServer({ dataDir, token, bots, crewModel: async () => { executions++; return { text: '崩溃后续跑完成' }; } });
   t.after(() => reopened.close());
+  keepFolder(t, dataDir);
   const now = client(reopened.url);
-  await waitState(now, running.id, 'interrupted');
-  assert.equal((await now(work, input))[1].id, running.id);
+  // A1 反转：崩溃的运行中任务自动重新排队并恰好补跑一次（该次调用崩溃前未完成）。
+  await waitState(now, running.id, 'completed');
+  assert.equal((await now(work, input))[1].id, running.id, '同 request_id 重放仍返回原任务');
   const [, log] = await now(ctl(running.id, '/events'));
-  assert.equal(log.trim().split('\n').map(JSON.parse).at(-1).payload.automaticRetry, false);
-  assert.equal(executions, 0);
+  const events = log.trim().split('\n').map(JSON.parse).map(x => x.event);
+  assert.ok(events.includes('task.requeued'), '重启事件账记录自动续跑');
+  const requeued = log.trim().split('\n').map(JSON.parse).find(x => x.event === 'task.requeued');
+  assert.equal(requeued.payload.automatic, true);
+  assert.equal(executions, 1, '已完成调用零重复执行：崩溃前未完成的只补跑一次');
 });
 
 test('生产门禁：库存触顶必须明确报抽样，不能因为忽略目录说查全', async t => {
   const folder = await tmp(t);
+  keepFolder(t, folder);
   for (let n = 0; n < 181; n++) {
     const sub = join(folder, 'dir-' + String(n).padStart(3, '0'));
     await mkdir(sub);
@@ -167,6 +186,7 @@ test('生产门禁：Ticket 的来源不由请求改写，产物仅挂在原工�
   await writeFile(join(source, '.env'), 'SYNTHETIC_EXCLUDE_MARKER=not-user-data');
   const app = await startServer({ dataDir: join(folder, 'state'), token, bots, analysisSources: { fixture: source } });
   t.after(() => app.close());
+  keepFolder(t, folder);
   const call = client(app.url);
   assert.equal((await call('/api/tickets', undefined, false))[0], 401);
   assert.deepEqual((await call('/api/tickets'))[1].sources, ['fixture']);
@@ -200,7 +220,7 @@ test('生产门禁：Ticket 的来源不由请求改写，产物仅挂在原工�
   assert.equal(done.checkpoint.previous, initial.id);
   const finalPath = path + '/final';
   assert.equal((await call(finalPath, {}, false))[0], 401);
-  const receiptPath = join(folder, 'state', 'crewbot-artifacts', ticket.id, initial.checkpoint.artifact);
+  const receiptPath = join(folder, 'state', 'crewbot-artifacts', initial.checkpoint.artifact);
   const savedBytes = await readFile(receiptPath);
   await writeFile(receiptPath, Buffer.concat([savedBytes, Buffer.from(' ')]));
   try {
@@ -220,6 +240,7 @@ test('生产门禁：Ticket 的来源不由请求改写，产物仅挂在原工�
 test('生产门禁：真实 Linux 本地隔离仅在内核自检通过后读取合成目录', async t => {
   const { checkLocalIsolation, runLocalTool } = await import('../src/crew/local-exec.mjs');
   const top = await tmp(t);
+  keepFolder(t, top);
   const workspace = join(top, 'allowed');
   await mkdir(workspace);
   await writeFile(join(workspace, 'synthetic.md'), '合成\n');
