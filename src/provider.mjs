@@ -4,6 +4,7 @@ const MAX_OUTPUT_CHARS = 32_000;
 const MAX_HISTORY_CHARS = 32_000;
 const MAX_HISTORY_MESSAGES = 24;
 const MAX_PROMPT_CHARS = 8_000;
+const DELTA_SEGMENT_CHARS = 2_000; // 上限分段：增量合并到约 2000 字再发，段数有限，不冒充 token 级。
 
 class ProviderError extends Error {
   constructor(code, message) {
@@ -100,6 +101,57 @@ async function readPayload(response) {
   }
 }
 
+// 流式上游：逐段解析 SSE 增量，经 onDelta 发出合并后的有限分段；
+// 字节与总字符各有硬上限，超限视为回复无效。
+async function readStreamPayload(response, onDelta) {
+  if (!response.body) throw new ProviderError('reply_size', '模型回复为空或超出接收上限。');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let seen = 0, buffer = '', content = '', pending = '', complete = false;
+  const flush = () => { if (pending) { onDelta?.(pending); pending = ''; } };
+  const takeLine = line => {
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    let chunk;
+    try { chunk = JSON.parse(data); }
+    catch { throw new ProviderError('reply_format', '模型流事件不是有效 JSON。'); }
+    const choice = chunk?.choices?.[0];
+    if (choice?.finish_reason === 'tool_calls' || choice?.delta?.tool_calls?.length) {
+      throw new ProviderError('unsupported_tool', '模型请求调用工具，但此 API 接入只支持文本回复。');
+    }
+    const piece = choice?.delta?.content;
+    if (typeof piece === 'string' && piece) {
+      content += piece;
+      if (content.length > MAX_OUTPUT_CHARS) throw new ProviderError('reply_size', '模型文本超出接收上限。');
+      pending += piece;
+      if (pending.length >= DELTA_SEGMENT_CHARS) flush();
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) { complete = true; break; }
+      seen += value.byteLength;
+      if (seen > MAX_REPLY_BYTES) throw new ProviderError('reply_size', '模型回复超出接收上限。');
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        takeLine(buffer.slice(0, index).replace(/\r$/, ''));
+        buffer = buffer.slice(index + 1);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer) takeLine(buffer.replace(/\r$/, ''));
+    if (!content.trim()) throw new ProviderError('reply_format', '模型服务没有返回可读的文本回复。');
+    flush();
+    return content;
+  } finally {
+    if (!complete) void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 function upstreamFailure(status) {
   if (status === 401 || status === 403) return new ProviderError('authorization', '模型服务拒绝了认证或模型访问。');
   if (status === 429) return new ProviderError('rate_limit', '模型服务限流或额度不足，本次没有自动重试。');
@@ -108,16 +160,19 @@ function upstreamFailure(status) {
   return new ProviderError('upstream', '模型服务未成功处理请求，未自动重试。');
 }
 
-/** Execute one plain-text model response. No tools, redirects, or retries. */
-export async function runApi({ bot, text, messages, signal, env = process.env, fetchImpl = fetch, timeoutMs = 60_000 }) {
+/** Execute one plain-text model response. No tools, redirects, or retries.
+ *  bot.stream=true 时向上游请求 SSE 增量并经 onDelta 逐段发出（上限分段）；
+ *  上游不支持流式（仍回 JSON）时只发 phase（生成中→完成），不冒充 token 级。 */
+export async function runApi({ bot, text, messages, signal, env = process.env, fetchImpl = fetch, timeoutMs = 60_000, onDelta, onPhase }) {
   if (!bot || typeof bot.model !== 'string' || !bot.model.trim() || bot.model.length > 256) {
     throw new ProviderError('configuration', '模型名称未配置或格式不正确。');
   }
   const url = endpoint(bot.baseUrl);
   const key = credentials(bot.keyEnv, env);
-  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  const stream = bot.stream === true;
+  const headers = { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' };
   if (key) headers.Authorization = 'Bearer ' + key;
-  const body = JSON.stringify({ model: bot.model.trim(), messages: payloadMessages(bot, text, messages), stream: false });
+  const body = JSON.stringify({ model: bot.model.trim(), messages: payloadMessages(bot, text, messages), stream });
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) {
     throw new ProviderError('configuration', '模型请求超时配置不正确。');
   }
@@ -125,10 +180,18 @@ export async function runApi({ bot, text, messages, signal, env = process.env, f
   const combined = signal ? AbortSignal.any([signal, timer]) : timer;
   try {
     combined.throwIfAborted();
+    onPhase?.('generating');
     const response = await fetchImpl(url, { method: 'POST', headers, body, signal: combined, redirect: 'manual' });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
       throw upstreamFailure(response.status);
+    }
+    const streamed = stream && (response.headers?.get('content-type') ?? '').includes('text/event-stream');
+    if (streamed) {
+      const content = await readStreamPayload(response, onDelta);
+      combined.throwIfAborted();
+      onPhase?.('completed');
+      return content;
     }
     const obj = await readPayload(response);
     combined.throwIfAborted();
@@ -144,6 +207,7 @@ export async function runApi({ bot, text, messages, signal, env = process.env, f
     if (message.content.length > MAX_OUTPUT_CHARS) {
       throw new ProviderError('reply_size', '模型文本超出接收上限。');
     }
+    onPhase?.('completed');
     return message.content;
   } catch (error) {
     if (signal?.aborted) throw new ProviderError('cancelled', '已停止等待模型回复，服务侧执行或计费状态未知。');

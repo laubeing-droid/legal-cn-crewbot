@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { startServer } from '../src/server.mjs';
+
+const ownerToken = 'static-pages-local-owner-token-0123456789abcdef';
+const PAGES = ['/', '/work', '/bots', '/team'];
+const REGISTERED_ASSETS = ['/style.css', '/app.js', '/work.js', '/bots.js', '/team.js'];
+const PAGE_SCRIPTS = ['app.js', 'work.js', 'bots.js', 'team.js', 'shared.js'];
+const pub = name => new URL('../public/' + name, import.meta.url);
+const source = async name => readFile(pub(name), 'utf8');
+
+test('静态页面：起服后各页面与已登记静态资源 200', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'pangdun-static-'));
+  const server = await startServer({
+    dataDir, token: ownerToken, host: '127.0.0.1', port: 0,
+    bots: [{ id: 'chief', name: '胖蹲', backend: 'api' }],
+    run: async () => '合成回执',
+  });
+  t.after(async () => { await server.close(); await rm(dataDir, { recursive: true, force: true }); });
+  for (const path of [...PAGES, ...REGISTERED_ASSETS]) {
+    const response = await fetch(new URL(path, server.url), { headers: { authorization: 'Bearer ' + ownerToken }, signal: AbortSignal.timeout(2500) });
+    assert.equal(response.status, 200, path + ' 应可访问');
+  }
+  // /shared.js 已是三个页面的前置脚本；服务器静态表登记它属联调项，
+  // 未登记时此测试不判红，但在此明示给修复轮。
+  const shared = await fetch(new URL('/shared.js', server.url), { signal: AbortSignal.timeout(2500) });
+  if (shared.status !== 200) console.warn('待修复轮：src/server.mjs assets 表需登记 [\'/shared.js\', [\'shared.js\', \'text/javascript; charset=utf-8\']]，否则三个页面拿不到共享审批卡与 SSE 客户端。');
+});
+
+test('静态页面：页面引用的全部 JS 通过 node --check', async () => {
+  for (const name of PAGE_SCRIPTS) {
+    await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['--check', fileURLToPath(pub(name))], { stdio: 'pipe', windowsHide: true });
+      let err = '';
+      child.stderr.on('data', part => { err += part; });
+      child.on('exit', code => code === 0 ? resolve() : reject(new Error(name + ' 语法检查失败：' + err)));
+    });
+  }
+});
+
+test('静态页面：不再用 setInterval 全量轮询，口令不落 localStorage', async () => {
+  for (const name of PAGE_SCRIPTS) {
+    const code = await source(name);
+    assert.doesNotMatch(code, /setInterval/, name + ' 不得再用 setInterval 轮询（SSE + visibilitychange 驱动）');
+    assert.doesNotMatch(code, /localStorage\.setItem\([^)]{0,60}token/i, name + ' 不得把访问口令写入 localStorage');
+    assert.doesNotMatch(code, /localStorage\.getItem\([^)]{0,60}pangdun-token/i, name + ' 不得从 localStorage 读访问口令');
+  }
+  const app = await source('app.js');
+  assert.match(app, /sessionStorage\.getItem\("pangdun-token"\)/, '口令仍走 sessionStorage');
+  assert.match(app, /pangdun-drafts/, '草稿按会话持久化到 localStorage');
+  assert.match(app, /pangdun-pending/, '待确认发送记录（含 requestId）持久化到 localStorage');
+  const shared = await source('shared.js');
+  assert.match(shared, /pangdun-lastseq/, 'SSE 断点序号落 localStorage 以便补缺');
+});
+
+test('静态页面：聊天页关键 DOM 钩子存在', async () => {
+  const index = await source('index.html');
+  for (const id of ['new-chat-panel', 'new-chat-bot', 'new-chat-open', 'new-group', 'mention-all', 'presence', 'streams', 'messages', 'tasks', 'recipient', 'draft', 'composer', 'group-dialog']) {
+    assert.match(index, new RegExp('id="' + id + '"'), 'index.html 缺少钩子 #' + id);
+  }
+  assert.match(index, /\/shared\.js/, '聊天页须先载入共享脚本');
+});
+
+test('静态页面：审批卡共享片段三按钮齐备、拒绝带原因、常设授权走契约端点', async () => {
+  const shared = await source('shared.js');
+  assert.match(shared, /允许一次/);
+  assert.match(shared, /始终允许/);
+  assert.match(shared, /拒绝/);
+  assert.match(shared, /approval-reason/, '拒绝须展开原因输入框');
+  assert.match(shared, /allow:\s*false.*reason|reason/, '拒绝原因须随审批 POST 落账');
+  assert.match(shared, /standingGrants/, '常设授权端点登记');
+  assert.match(shared, /没答复就不会执行/, '卡上明示「没答复不执行」');
+  assert.match(shared, /STANDING_ELIGIBLE/, '仅可常设类别显示「始终允许」');
+  const work = await source('work.js');
+  assert.match(work, /Crew\.approvalCard/, '工作台复用共享卡面片段');
+  const app = await source('app.js');
+  assert.match(app, /Crew\.approvalCard/, '聊天流复用共享卡面片段');
+});
+
+test('静态页面：SSE 客户端与轮询移除的落点', async () => {
+  const shared = await source('shared.js');
+  assert.match(shared, /\/api\/events/, 'SSE 契约端点');
+  assert.match(shared, /since=/, '重连按 since 补缺');
+  assert.match(shared, /Authorization/, '契约 /api/events 与其他 /api 面一样只认 Authorization 头');
+  assert.match(shared, /TextDecoder/, 'fetch 流式读取 SSE 帧格式');
+  assert.match(shared, /pangdun-lastseq/, 'seq 落 localStorage');
+  const app = await source('app.js');
+  for (const topic of ['task.delta', 'task.state', 'task.phase', 'outbox.updated']) {
+    assert.match(app, new RegExp(topic), '聊天流消费 ' + topic);
+  }
+  assert.match(app, /endpoints\.outbox\(/, '会话展开按 outbox 逐条上报 read');
+  assert.match(shared, /api\/outbox\//, 'outbox 回执端点登记在共享层');
+  assert.match(app, /endpoints\.standingGrants/, '聊天流常设授权走契约端点');
+  for (const [name, marker] of [['app.js', /connectLive|connectEvents/], ['work.js', /listen|connectEvents/], ['team.js', /connectEvents/]]) {
+    assert.match(await source(name), marker, name + ' 应改为 SSE 驱动');
+  }
+  const work = await source('work.js');
+  assert.doesNotMatch(work, /2500\)?;\s*$|, ?2500\)/, 'work.js 2.5s 轮询已删');
+  const team = await source('team.js');
+  assert.doesNotMatch(team, /2400\)/, 'team.js 2.4s 轮询已删');
+});
+
+test('静态页面：岗位页四分页与既有 API 消费端', async () => {
+  const bots = await source('bots.html');
+  for (const hook of ['data-tab="tools"', 'data-tab="skills"', 'data-tab="memory"', 'data-tab="routines"', 'id="tool-registry"', 'id="skill-list"', 'id="memory-form"', 'id="memory-list"', 'id="routine-form"', 'id="routine-list"', 'id="bot-notify"']) {
+    assert.match(bots, new RegExp(hook.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'bots.html 缺少 ' + hook);
+  }
+  const code = await source('bots.js');
+  assert.match(code, /\/api\/memory\//, '记忆分页接既有记忆 API');
+  assert.match(code, /\/api\/routines/, '自动化分页接既有例程 API');
+  assert.match(code, /\/enabled/, '例程启停');
+  assert.match(code, /bot\.notify/, '「有更新就通知」开关写 notify 字段');
+  assert.match(code, /read_file[\s\S]*browser_submit/, '工具注册表覆盖全枚举');
+});

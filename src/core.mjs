@@ -29,7 +29,7 @@ const DDL = LEDGER_DDL
  * One server process must own the database. The adapter receives a stable operationId,
  * the same saved conversation snapshot on retry, and explicit checkpoint support.
  */
-export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
+export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs = 120_000 }) {
   if (!Array.isArray(bots) || !bots.length || bots.length > 100 || typeof run !== 'function') {
     throw new TypeError('bots 与 run 必填，bots 上限为 100')
   }
@@ -163,6 +163,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
       const source=getTask(sourceTaskId)
       if(!source||source.roomId!==roomId||room.kind!=='group'||source.status!=='completed'||source.botId===botId) fail(400,'只可把本群的已完成任务交给另一位群成员')
     }
+    let fresh = false
     const task = transaction(() => {
       // 同参防重：四入口共用 request_id UNIQUE；群发成员以 batch: 前缀占位。
       if(db.prepare(`SELECT 1 FROM tickets WHERE request_id LIKE 'batch:'||?||':%' AND kind='chat'`).get(requestId)) fail(409,'请求编号已经用于其他消息')
@@ -188,9 +189,15 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
       }
       db.prepare(`INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)`).run(randomUUID(), room.id, text, stamp, id)
       db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp, room.id)
+      fresh = true
       return getTask(id)
     })
     schedule()
+    if (fresh) {
+      // 事件在落账事务提交之后发出（events 用独立连接，事务内发会被写锁卡死）。
+      emit('task.state', { taskId: task.id, roomId: room.id, botId: task.botId, state: 'queued' })
+      emit('message.created', { roomId: room.id, taskId: task.id, botId: null, role: 'user', text })
+    }
     return task
   }
 
@@ -201,6 +208,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     const room=roomByID(roomId)
     if(!room||room.kind!=='group') fail(400,'只能在群里同时点名多个机器人')
     if(!Array.isArray(botIds)||botIds.length<2||botIds.length>6||new Set(botIds).size!==botIds.length||botIds.some(id=>!room.members.includes(id)||!roster.has(id))) fail(400,'请明确点名 2 至 6 位群成员')
+    let fresh = false, anchorId = null
     const tasks=transaction(()=>{
       // 群发防重：锚点成员携带用户 request_id，其余成员挂 batch: 链接。
       const anchor=db.prepare(`SELECT * FROM tickets WHERE request_id=? AND kind='chat'`).get(requestId)
@@ -215,7 +223,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
       const stamp=now()
       const add=db.prepare(`INSERT INTO tickets(id,request_id,kind,bot_id,room_id,goal,state,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued',?,?)`)
       const link=db.prepare(`INSERT INTO ticket_links(from_id,to_id,relation,created_at) VALUES(?,?,'batch',?)`)
-      const anchorId=randomUUID()
+      anchorId=randomUUID()
       add.run(anchorId,requestId,'chat',botIds[0],roomId,text,stamp,stamp)
       const rows=[getTask(anchorId)]
       botIds.slice(1).forEach((botId,index)=>{
@@ -226,9 +234,14 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
       })
       db.prepare(`INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)`).run(randomUUID(),roomId,text,stamp,anchorId)
       db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp,roomId)
+      fresh=true
       return rows
     })
     schedule()
+    if (fresh) {
+      for (const task of tasks) emit('task.state', { taskId: task.id, roomId, botId: task.botId, state: 'queued' })
+      emit('message.created', { roomId, taskId: anchorId, botId: null, role: 'user', text })
+    }
     return tasks
   }
 
@@ -245,7 +258,8 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     if (!task) fail(404, '找不到任务')
     if (task.status === 'queued') {
       // 排队未执行：从未发出，直接落 failed。
-      db.prepare('UPDATE tickets SET state=?,error=?,block_reason=NULL,updated_at=? WHERE id=? AND state=?').run('failed', STOP_QUEUED, now(), id, task.status)
+      const changed = db.prepare('UPDATE tickets SET state=?,error=?,block_reason=NULL,updated_at=? WHERE id=? AND state=?').run('failed', STOP_QUEUED, now(), id, task.status).changes
+      if (changed) emit('task.state', { taskId: id, roomId: task.roomId, botId: task.botId, state: 'failed', error: STOP_QUEUED })
     } else if (task.status === 'running') {
       // 在途任务不先改账：若提供方已返回成功则保留实物（不虚报停止），
       // 中断落地后才落 failed。
@@ -267,7 +281,8 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     if (db.prepare(`SELECT count(*) n FROM tickets WHERE kind='chat' AND state IN ('queued','running','awaiting_approval')`).get().n >= LIMITS.queue) {
       fail(409, '待办过多，请先处理已有任务')
     }
-    db.prepare(`UPDATE tickets SET state='queued',error=NULL,block_reason=NULL,updated_at=? WHERE id=? AND state=?`).run(now(), id, task.status)
+    const changed = db.prepare(`UPDATE tickets SET state='queued',error=NULL,block_reason=NULL,updated_at=? WHERE id=? AND state=?`).run(now(), id, task.status).changes
+    if (changed) emit('task.state', { taskId: id, roomId: task.roomId, botId: task.botId, state: 'queued' })
     schedule()
     return getTask(id)
   }
@@ -313,6 +328,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
     const controller = new AbortController()
     active.set(id, controller)
     activeRooms.add(row.room_id)
+    emit('task.phase', { taskId: id, roomId: row.room_id, botId: row.bot_id, phase: 'generating' })
     const timeout = setTimeout(() => {
       if (closed) return
       updateRun(id, attempt, 'failed', TIMEOUT)
@@ -338,6 +354,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
       if (typeof output !== 'string' || !output.trim() || output.length > LIMITS.result) {
         throw new Error('无有效输出或输出超过上限')
       }
+      let landed = false, outboxId = null
       transaction(() => {
         const stamp = now()
         const changed = db.prepare(`
@@ -347,20 +364,28 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
         if (changed) {
           db.prepare(`INSERT INTO messages VALUES(?,?,?,'assistant',?,?,?)`).run(randomUUID(), row.room_id, row.bot_id, output, stamp, id)
           // message_outbox：发出的账单独记，送达与否是另一本账。
+          outboxId = randomUUID()
           db.prepare(`INSERT INTO message_outbox(id,room_id,from_bot,body_hash,nonce,task_id,state,created_at,updated_at)
             VALUES(?,?,?,?,?,?, 'queued',?,?)`)
-            .run(randomUUID(), row.room_id, row.bot_id, sha256(output), randomUUID(), id, stamp, stamp)
+            .run(outboxId, row.room_id, row.bot_id, sha256(output), randomUUID(), id, stamp, stamp)
           db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp, row.room_id)
+          landed = true
         }
       })
+      if (landed) {
+        emit('task.state', { taskId: id, roomId: row.room_id, botId: row.bot_id, state: 'completed' })
+        emit('message.created', { roomId: row.room_id, taskId: id, botId: row.bot_id, role: 'assistant', text: output })
+        emit('outbox.updated', { id: outboxId, roomId: row.room_id, fromBot: row.bot_id, taskId: id, state: 'queued' })
+        emit('task.phase', { taskId: id, roomId: row.room_id, botId: row.bot_id, phase: 'idle' })
+      }
     } catch {
       if (!closed) {
         const task = getTask(id)
-        if (task.status === 'running' && controller.signal.aborted) {
-          updateRun(id, attempt, 'failed', STOP_RUNNING)
-        } else {
-          updateRun(id, attempt, 'failed', FAILED)
-        }
+        let note = FAILED
+        if (task.status === 'running' && controller.signal.aborted) note = STOP_RUNNING
+        updateRun(id, attempt, 'failed', note)
+        emit('task.state', { taskId: id, roomId: row.room_id, botId: row.bot_id, state: 'failed', error: note })
+        emit('task.phase', { taskId: id, roomId: row.room_id, botId: row.bot_id, phase: 'idle' })
       }
     } finally {
       clearTimeout(timeout)
@@ -380,6 +405,7 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
       if (!bot) {
         db.prepare(`UPDATE tickets SET state='failed',error=?,block_reason=NULL,updated_at=? WHERE id=? AND state='queued'`)
           .run('该任务的机器人已不在配置内。', now(), row.id)
+        emit('task.state', { taskId: row.id, roomId: row.room_id, botId: row.bot_id, state: 'failed', error: '该任务的机器人已不在配置内。' })
         continue
       }
       const messages = captureHistory(row)
@@ -387,8 +413,25 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
         UPDATE tickets SET state='running',attempt=attempt+1,items=?,error=NULL,updated_at=?
         WHERE id=? AND state='queued' AND kind='chat' AND attempt=?
       `).run(JSON.stringify(messages), now(), row.id, row.attempt).changes
-      if (changed) void execute(row, bot, messages)
+      if (changed) {
+        emit('task.state', { taskId: row.id, roomId: row.room_id, botId: row.bot_id, state: 'running' })
+        void execute(row, bot, messages)
+      }
     }
+  }
+
+  // outbox 回执：发出的账单独记；{acked:true}/{read:true} 各记一步，read 蕴含 acked 不降级。
+  function outboxMark(id, patch = {}) {
+    const target = patch.read === true ? 'read' : patch.acked === true ? 'acked' : null
+    if (!target) fail(400, '回执须明确 {acked:true} 或 {read:true}')
+    const row = db.prepare('SELECT * FROM message_outbox WHERE id=?').get(id)
+    if (!row) fail(404, 'outbox 记录不存在')
+    const state = row.state === 'read' && target === 'acked' ? 'read' : target
+    if (row.state !== state) {
+      db.prepare('UPDATE message_outbox SET state=?,updated_at=? WHERE id=?').run(state, now(), id)
+      emit('outbox.updated', { id, roomId: row.room_id, fromBot: row.from_bot, taskId: row.task_id, state })
+    }
+    return { id, state }
   }
 
   async function close() {
@@ -408,5 +451,5 @@ export function createCore({ dbPath, bots, run, stepTimeoutMs = 120_000 }) {
   }
 
   schedule()
-  return { replaceRoster, listRooms, createGroup, getRoom, submit, submitMany, stop, resume, getTask, close }
+  return { replaceRoster, listRooms, createGroup, getRoom, submit, submitMany, stop, resume, getTask, outbox: outboxMark, close }
 }

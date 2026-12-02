@@ -2,9 +2,11 @@ import { createServer } from 'node:http';
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
 import { readFile, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { hostname } from 'node:os';
 import { createCore } from './core.mjs';
 import { runApi } from './provider.mjs';
 import { resolveLeadingMentions } from './routing.mjs';
+import { openEvents } from './events.mjs';
 import { openCrew } from './crew/runtime.mjs';
 import { openRouter } from './crew/router.mjs';
 import { openMemory } from './crew/memory.mjs';
@@ -22,7 +24,7 @@ import { webhookPost } from './crew/outbound.mjs';
 import { mcpCall } from './crew/mcp.mjs';
 import { browserAction, closeBrowser } from './crew/browser.mjs';
 
-const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']]]);
+const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/shared.js',['shared.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']]]);
 const privateKeys = ['baseUrl','keyEnv','protocol','store','stream','maxOutputTokens','chatTokenField'];
 const originsFor = () => (process.env.PANGDUN_ALLOWED_ORIGINS || '').split(',').map(s=>s.trim()).filter(Boolean);
 const TOOL_NAMES = Object.keys(ACTIONS);
@@ -46,6 +48,7 @@ export function validateBots(bots, synthetic = false) {
     if(b.maxOutputTokens!==undefined&&(!Number.isSafeInteger(b.maxOutputTokens)||b.maxOutputTokens<64||b.maxOutputTokens>8192))throw Error('maxOutputTokens 需介于 64 和 8192');
     if(b.chatTokenField!==undefined&&!['max_tokens','max_completion_tokens'].includes(b.chatTokenField))throw Error('chatTokenField 配置无效');
     if(b.primary!==undefined&&typeof b.primary!=='boolean')throw Error('primary 只能是布尔值');
+    if(b.notify!==undefined&&typeof b.notify!=='boolean')throw Error('notify 只能是布尔值');
     // 工具白名单改注册表枚举；默认仍零工具。
     if(b.tools!==undefined&&(!Array.isArray(b.tools)||b.tools.length>TOOL_NAMES.length||b.tools.some(t=>!TOOL_NAMES.includes(t))||new Set(b.tools).size!==b.tools.length))throw Error('工具权限配置无效');
     if(b.protocol!==undefined&&!['responses','chat'].includes(b.protocol))throw new Error('工作流的 API 协议配置无效');
@@ -55,7 +58,7 @@ export function validateBots(bots, synthetic = false) {
     if(b.webhooks!==undefined&&(!Array.isArray(b.webhooks)||b.webhooks.length>8||b.webhooks.some(u=>!cleanWebhook(u))))throw Error('webhook 白名单配置无效');
     if(b.mcp!==undefined&&(!Array.isArray(b.mcp)||b.mcp.length>4||b.mcp.some(s=>!s||typeof s.name!=='string'||!/^[a-z][a-z0-9_-]{0,39}$/.test(s.name)||typeof s.command!=='string'||!s.command.trim()||s.command.length>200||(s.args!==undefined&&(!Array.isArray(s.args)||s.args.length>12||s.args.some(a=>typeof a!=='string'||a.length>200))))))throw Error('MCP 服务器配置无效');
     if(b.browser!==undefined&&(!b.browser||typeof b.browser!=='object'||Array.isArray(b.browser)||typeof b.browser.executable!=='string'||!b.browser.executable.trim()||b.browser.executable.length>400))throw Error('浏览器配置无效');
-    return {id:b.id,name:b.name.trim(),role:b.role || '',backend,model:b.model || '',primary:b.primary===true,tools:b.tools??[],
+    return {id:b.id,name:b.name.trim(),role:b.role || '',backend,model:b.model || '',primary:b.primary===true,notify:b.notify===true,tools:b.tools??[],
       ...(b.commands!==undefined?{commands:b.commands}:{}),...(b.webhooks!==undefined?{webhooks:b.webhooks}:{}),
       ...(b.mcp!==undefined?{mcp:b.mcp}:{}),...(b.browser!==undefined?{browser:b.browser}:{}),
       ...Object.fromEntries(privateKeys.filter(k=>b[k]!==undefined).map(k=>[k,b[k]]))};
@@ -79,8 +82,11 @@ const wait = (ms,signal)=>new Promise((resolve,reject)=>{
   const timer=setTimeout(done,ms);
   if(signal?.aborted)stop(); else signal?.addEventListener('abort',stop,{once:true});
 });
-async function dispatch(input) {
-  if (input.bot.backend==='api') return runApi(input);
+async function dispatch(input, push = () => {}) {
+  if (input.bot.backend==='api') return runApi({...input,
+    // 聊天流式：provider 逐段发 delta（上限分段）；不支持的走 phase（生成中→完成）。
+    onPhase:phase=>push('task.phase',{taskId:input.taskId,roomId:input.roomId,botId:input.botId,phase}),
+    onDelta:delta=>push('task.delta',{taskId:input.taskId,roomId:input.roomId,botId:input.botId,delta})});
   if (input.bot.backend==='dsh') {
     const {runDsh}=await import('./dsh.mjs');
     return runDsh(input);
@@ -111,13 +117,13 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     if(!Number.isInteger(record.revision)||record.revision<1)throw Error('岗位配置版本无效');
     clean=validateBots(record.bots,synthetic||!!run);revision=record.revision;
   }catch(e){if(e.code!=='ENOENT')throw e;}
-  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,tools,commands,webhooks,mcp,browser})=>({id,name,role,backend,model,primary,tools,
+  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,notify,tools,commands,webhooks,mcp,browser})=>({id,name,role,backend,model,primary,notify,tools,
     ...(commands!==undefined?{commands}:{}),...(webhooks!==undefined?{webhooks}:{}),...(mcp!==undefined?{mcp}:{}),...(browser!==undefined?{browser}:{})}));
   function editRoster(req){
     const operation=writer.then(async()=>{
       const {bot,revision:expected}=req;
       if(expected!==revision)throw err(409,'岗位配置有新版本，请重新读取再编辑');
-      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','name','role','backend','model','primary','tools','commands','webhooks','mcp','browser',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
+      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','name','role','backend','model','primary','notify','tools','commands','webhooks','mcp','browser',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
       const previous=clean.find(x=>x.id===bot.id);
       const patch={...previous,...bot};
       if(patch.backend==='api'&&patch.baseUrl){
@@ -147,18 +153,20 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
   }
   await mkdir(dataDir,{recursive:true,mode:0o700});
   const limit=createConcurrencyGate(modelConcurrency);
-  let core, server, crew, router, memory, team, routines;
+  let core, server, crew, router, memory, team, routines, bus;
   let closed=false;
   const close=async()=>{
     if(closed)return; closed=true;
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
     await writer;
-    try{await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();await crew?.close();}finally{try{memory?.close();}finally{await core?.close();}}
+    try{await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
   };
   try {
     // A2 真单一库：先建/迁移 pangdun.sqlite，再让全部子系统各自打开同一文件。
     const dbPath=await openLedger({dataDir});
-    core=createCore({dbPath,bots:clean,run:input=>limit(()=>(run||dispatch)(input),input.signal)});
+    bus=openEvents({dbPath});
+    const runDispatch=run||(input=>dispatch(input,(topic,payload)=>bus.emit(topic,payload)));
+    core=createCore({dbPath,bots:clean,emit:bus.emit,run:input=>limit(()=>runDispatch(input),input.signal)});
     const workspaces=join(dataDir,'crewbot-workspaces');
     await mkdir(workspaces,{recursive:true,mode:0o700});
     const testModel=async ({items,bot})=> {
@@ -190,7 +198,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       const {text,...meta}=await runLocalTool({root:anchor,action:'read_text',args:{path:params.call.args.path}});
       return {...meta,content:text};
     };
-    crew=openCrew({dbPath,root:workspaces,bots:clean,tool:safeTools,recall:memory.enabled?(botId,ids)=>ids?memory.byIds(botId,ids):memory.list(botId,{onlyApproved:true}):null,
+    crew=openCrew({dbPath,root:workspaces,bots:clean,tool:safeTools,emit:bus.emit,recall:memory.enabled?(botId,ids)=>ids?memory.byIds(botId,ids):memory.list(botId,{onlyApproved:true}):null,
       model:input=>limit(()=>(crewModel||(synthetic?testModel:nextModel))(input),input.signal)});
     routines=openRoutines({dbPath,crew,botFor:id=>clean.find(b=>b.id===id)});
     team=openTeam({dbPath,crew,roomFor:id=>core.getRoom(id),botFor:id=>clean.find(b=>b.id===id)});
@@ -263,6 +271,26 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           if(b.roomId!==undefined&&(typeof b.roomId!=='string'||!core.getRoom(b.roomId)?.members.includes(b.botId)))throw err(400,'只能交办给当前会话成员');
           return json(202,crew.submit(b));
         }
+        // 工作产物下载：路径校验复用 workspace 的 rooted+readBounded（限本任务岗位工作区内、
+        // 64KiB 内非链接普通文件）；分析单产物沿用下方 router.artifact，两条路由互不重叠。
+        const workArtifact=/^\/api\/work\/([^/]+)\/artifacts\/(.+)$/.exec(p);
+        if(workArtifact&&req.method==='GET'){
+          const id=decodeURIComponent(workArtifact[1]);
+          const job=crew.get(id);
+          if(!job)throw err(404,'找不到任务');
+          const wanted=decodeURIComponent(workArtifact[2]);
+          let file;
+          try{
+            file=await useTool({root:workspaces,botId:job.botId,call:{id:'artifact-'+randomUUID().slice(0,8),name:'read_file',args:{path:wanted}}});
+          }catch(e){
+            if(e?.code==='ENOENT')throw err(404,'该岗位工作区内没有这个文件');
+            throw err(400,'只能下载该岗位工作区内 64KiB 内的普通文本文件：'+(e?.message??'路径无效'));
+          }
+          const name=wanted.split('/').at(-1);
+          res.writeHead(200,{'content-type':'application/octet-stream',
+            'content-disposition':"attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_').replace(/["\\]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name)});
+          return res.end(file.content);
+        }
         const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|events|stop|resume))?$/.exec(p);
         if(work){
           const id=decodeURIComponent(work[1]);
@@ -281,7 +309,13 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           }
           if(req.method==='GET'&&!work[2]){const item=crew.get(id);return item?json(200,item):json(404,{error:'找不到任务'});}
         }
-        if(req.method==='GET'&&p==='/api/state')return json(200,{bots:viewBots(),rooms:core.listRooms().map(viewRoom)});
+        if(req.method==='POST'&&p==='/api/standing-grants')return json(201,crew.grantStanding(await body(req)));
+        const grant=/^\/api\/standing-grants\/([^/]+)$/.exec(p);
+        if(grant&&req.method==='DELETE')return json(200,crew.revokeStanding(decodeURIComponent(grant[1])));
+        // outbox 回执：{acked:true} 或 {read:true}（read 蕴含 acked，不降级）。
+        const outbox=/^\/api\/outbox\/([^/]+)$/.exec(p);
+        if(outbox&&req.method==='POST')return json(200,core.outbox(decodeURIComponent(outbox[1]),await body(req)));
+        if(req.method==='GET'&&p==='/api/state')return json(200,{hostname:hostname(),bots:viewBots(),rooms:core.listRooms().map(viewRoom)});
         if(req.method==='POST'&&p==='/api/groups')return json(201,viewRoom(core.createGroup(await body(req))));
         let m=/^\/api\/rooms\/([^/]+)(\/messages)?$/.exec(p);
         if(m){
@@ -309,6 +343,28 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           const id=decodeURIComponent(m[1]);
           if(req.method==='GET'&&!m[2]){const t=core.getTask(id);return t?json(200,viewTask(t)):json(404,{error:'未找到任务'});}
           if(req.method==='POST'&&m[2])return json(200,viewTask(core[m[2]](id)));
+        }
+        // SSE 推送：Bearer 鉴权同其他 /api 面；帧格式 id:<seq>\nevent:<topic>\ndata:<json>\n\n；
+        // 连接即以注释行推最新 seq（`: seq N`），此后每 15s 一行心跳注释（`: ping`）；
+        // ?since=<seq> 补发缺口，再续实时流，seq 全程单调递增。
+        if(req.method==='GET'&&p==='/api/events'){
+          const raw=u.searchParams.get('since');
+          if(raw!==null&&!/^\d{1,15}$/.test(raw))throw err(400,'since 须为非负整数序号');
+          let last=raw===null?0:Number(raw);
+          res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8'});
+          const push=ev=>{last=ev.seq;res.write('id:'+ev.seq+'\nevent:'+ev.topic+'\ndata:'+JSON.stringify(ev.payload)+'\n\n');};
+          const unsubscribe=bus.subscribe(ev=>{if(ev.seq>last)push(ev);});
+          const beat=setInterval(()=>{if(!res.destroyed)res.write(': ping\n\n');},15000);
+          beat.unref();
+          res.on('close',()=>{clearInterval(beat);unsubscribe();});
+          for(let cursor=last;;){
+            const rows=bus.since(cursor,500);
+            if(!rows.length)break;
+            for(const ev of rows)push(ev);
+            cursor=rows.at(-1).seq;
+          }
+          res.write(': seq '+bus.latest()+'\n\n');
+          return;
         }
         throw err(404,'未找到');
       }catch(e){const code=e instanceof URIError?400:Number(e.status);json(code>=400&&code<500?code:500,{error:code>=400&&code<500?e.message:'本地服务出错；请核对版本和状态'});}

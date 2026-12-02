@@ -6,6 +6,7 @@ const make = (tag, value, cls) => {
   return el;
 };
 const params = new URLSearchParams(location.search);
+const Crew = globalThis.CrewUI; // /shared.js：共享审批卡、SSE 客户端与契约端点
 let token = "";
 try { token = sessionStorage.getItem("pangdun-token") || ""; } catch {}
 const bots = new Map(), cards = new Map(), active = new Set(), needsReadback = new Set();
@@ -22,7 +23,7 @@ const eventNames = {
   "task.resumed":"收到续办","task.blocked":"任务受阻","task.failed":"任务失败"
 };
 const timeFormat = new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
-let lastPoll = 0, submitting = false, draft, known = [], authFailed = false, roomId = null, invalidRoom = false;
+let lastPoll = 0, submitting = false, draft, known = [], authFailed = false, roomId = null, invalidRoom = false, hostname = "", sseDown = false;
 function stamp(value) {
   const date = new Date(value);
   return value && Number.isFinite(date.getTime()) ? timeFormat.format(date) : "";
@@ -59,33 +60,29 @@ function kv(label,value,cls) {
   row.append(make("dt",label),make("dd",value,cls)); return row;
 }
 
-function isHash(hash) { return typeof hash==="string" && /^[0-9a-f]{64}$/i.test(hash); }
-
+// C3：卡面结构抽为共享片段（public/shared.js），工作台与聊天流共用。
 function approvalCard(task) {
   const data = task.approval;
-  const box = make("section",undefined,"approval-card");
-  const heading = make("h4","待审批：仅这次写入");
-  const reason = make("p",data?.reason || "需要你批准此工具调用。","work-muted");
-  const call=data?.call, hash=data?.argHash, args=call?.args;
-  const approvalId=data?.approvalId;
-  const valid = typeof approvalId==="string" && approvalId.length>0 && isHash(hash) && call?.name==="create_file" && typeof args?.path==="string" && args.path.length>0 && typeof args?.content==="string";
-  const fields=make("dl",undefined,"work-fields");
-  fields.append(kv("工具",call?.name || "未识别"),kv("目标文件",args?.path || "未提供","work-code"),kv("审批哈希",typeof hash==="string"?hash:"未提供","work-code"),kv("调用编号",approvalId || "未提供","work-code"));
-  box.append(heading,reason,fields);
-  if(typeof args?.content==="string"){
-    const label=make("div", "精确写入正文 · "+new TextEncoder().encode(args.content).length+" 字节","work-meta");
-    const preview=make("pre",args.content,"work-preview"); preview.tabIndex=0;
-    preview.setAttribute("aria-label","完整写入内容");
-    const raw=make("details",undefined,"work-evidence");
-    raw.append(make("summary","查看精确输入（含空格和换行）"),make("pre",JSON.stringify({path:args.path,content:args.content},null,2),"work-preview"));
-    box.append(label,preview,raw);
-  }
-  if(!valid)box.append(make("p","没有足够信息核对具体写入，不能批准。","work-warning"));
-  const actions=make("div",undefined,"work-actions");
-  if(valid)actions.append(button("批准这次写入",()=>void change(task,"approval",{argHash:hash,allow:true,approvalId}),"primary"));
-  if(isHash(hash) && typeof approvalId==="string")actions.append(button("拒绝",()=>void change(task,"approval",{argHash:hash,allow:false,approvalId})));
-  box.append(actions);
-  return box;
+  const hash = data?.argHash, approvalId = data?.approvalId;
+  return Crew.approvalCard({...task, botName: botName(task.botId)}, {
+    hostname,
+    allow: () => change(task, "approval", {argHash: hash, allow: true, approvalId}),
+    standing: () => standing(task, {approvalId, argHash: hash}),
+    deny: (reason) => change(task, "approval", {argHash: hash, allow: false, approvalId, reason}),
+  });
+}
+
+// C3：「始终允许」= 常设授权（管后续同类，撤销即时生效由后端每查保证）+ 放行本单。
+async function standing(task, {approvalId, argHash}) {
+  if (active.has(task.id) || needsReadback.has(task.id)) return;
+  active.add(task.id); draw(known); show();
+  try {
+    await api(Crew.endpoints.standingGrants, {botId: task.botId, actionClass: task.approval?.call?.name});
+    await change(task, "approval", {argHash, allow: true, approvalId});
+  } catch (e) {
+    show(e.message + (e.uncertain ? " 不要重复点；先核对任务状态和回执。" : ""));
+    if (e.status === 401) bearerExpired();
+  } finally { active.delete(task.id); draw(known); }
 }
 
 function taskContent(task) {
@@ -116,6 +113,12 @@ function taskContent(task) {
     for(const item of verification.verifiedArtifacts || []){
       const info=make("dl",undefined,"work-fields");
       info.append(kv("文件",item.path,"work-code"),kv("字节",String(item.bytes ?? "未知")),kv("SHA-256",item.sha256,"work-code"));check.append(info);
+      // C5：产物「打开/下载」走契约下载端点。
+      const links=make("p",undefined,"work-meta");
+      const href=Crew.downloadUrl(task.id,item.path);
+      const open=make("a","打开产物","work-link"); open.href=href; open.target="_blank"; open.rel="noreferrer";
+      const save=make("a","下载产物","work-link"); save.href=href; save.setAttribute("download",String(item.path).split("/").at(-1) || item.path);
+      links.append("产物：",open," · ",save);check.append(links);
     }
     block.append(check);
   }
@@ -287,9 +290,27 @@ async function launch(){
       $("work-context").textContent="当前没有可执行工作任务的机器人。先配置 API 工作后端；DSH 接入的对话仍在会话页。";
     }
     $("work-submit").disabled=!$("worker").value;
+    hostname=state.hostname || "";
     await poll();
-    setInterval(()=>{if(!document.hidden)void poll();},2500);
+    listen();
+    document.addEventListener?.("visibilitychange",()=>{if(!document.hidden)void poll();});
   }catch(e){status("尚未连接");show(e.message);}
+}
+
+// D1：全量 2.5s 轮询已删；刷新由 SSE 事件、手动刷新与 visibilitychange 驱动，
+// SSE error 时一次性全量恢复。
+function listen() {
+  if (!Crew) return;
+  Crew.connectEvents({
+    onStatus(s) {
+      if (s === "live") { sseDown = false; status("服务在线 · 实时推送"); }
+      else if (s === "down" && !sseDown) { sseDown = true; status("实时通道中断，全量恢复一次…"); void poll(); void pollTickets(); }
+    },
+    onEvent(event) {
+      const type = event.type || event.topic || event.event || "";
+      if (/^(task\.|approval\.|bot\.)/.test(type)) void poll();
+    },
+  });
 }
 
 const ticketCards=new Map(), pendingTickets=new Set(), followDrafts=new Map();

@@ -29,7 +29,6 @@ const context={
  document:{getElementById:id=>elements[id],createElement:t=>new El(t),createDocumentFragment:()=>new El('frag'),createTextNode:t=>t,addEventListener(){}},
  sessionStorage:{dict:{},getItem(k){return this.dict[k]},setItem(k,v){this.dict[k]=v},removeItem(k){delete this.dict[k]}},
  crypto,Intl,Date,window:{confirm:()=>true},FormData:class{getAll(){return ['chief','math']}},
- setInterval(fn){this?.noop;context.tick=fn},
  fetch:async(url,init)=>{
   if(init.headers.Authorization!=='Bearer good') return response({error:'bad token'},401);
   const match=url.split('/');
@@ -64,8 +63,6 @@ assert.equal($$('contacts').childNodes.length,2);
 await $$('contacts').childNodes[0].fire('click');await settle();
 assert.equal($$('room-name').textContent,'胖蹲');
 $$('draft').value='保留私聊草稿';await $$('draft').fire('input');
-context.tick();await settle();
-assert.equal($$('draft').value,'保留私聊草稿');
 await $$('back').fire('click');
 await $$('new-group').fire('click');
 assert.equal($$('member-picker').childNodes.length,2);
@@ -73,9 +70,9 @@ $$('group-name').value='合成群';await $$('group-form').fire('submit');await s
 assert.equal($$('room-name').textContent,'合成群');
 $$('draft').value='@数学员 <img src=x onerror=1>';
 simulatedNetworkFailure=true;
-await $$('composer').fire('submit');
+await $$('composer').fire('submit');await settle();
 assert.match($$('compose-error').textContent,/同一请求编号/);
-await $$('composer').fire('submit');
+await $$('composer').fire('submit');await settle();
 assert.equal(msgs[0].requestId,msgs[1].requestId);
 assert.equal(msgs[1].botId,undefined);assert.match(msgs[1].text,/@数学员/u);
 assert.equal(descendants($$('messages')).find(x=>x.className==='bubble').textContent,'@数学员 <img src=x onerror=1>');

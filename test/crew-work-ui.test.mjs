@@ -54,7 +54,7 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
   document:{getElementById:get,createElement:t=>new Element(t),hidden:false},
   location:{search:'?bot=research&room=room1'},
   sessionStorage:{getItem:key=>key==='pangdun-token'?'synthetic-secret':''},window:{confirm:()=>true},
-  URLSearchParams,Intl,Date,TextEncoder,crypto,setInterval(fn){context.refreshUi=fn;},
+  URLSearchParams,Intl,Date,TextEncoder,crypto,
   async fetch(path,init){
    assert.equal(init.headers.Authorization,'Bearer synthetic-secret');
    const body=init.body?JSON.parse(init.body):undefined;
@@ -90,6 +90,7 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
    }
   }
  });
+ vm.runInContext(readFileSync(new URL('../public/shared.js',import.meta.url),'utf8'),context);
  vm.runInContext(readFileSync(new URL('../public/work.js',import.meta.url),'utf8'),context);
  await tick();await tick();
  assert.equal(get('worker').value,'research');
@@ -110,7 +111,7 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
  assert.equal(bodies.length,2);assert.equal(bodies[0].requestId,bodies[1].requestId);
  assert.equal(bodies[1].botId,'research');
  assert.equal(bodies[1].roomId,'room1');
- find(get('work-tasks'),'button','批准这次写入').fire('click');await tick();await tick();
+ find(get('work-tasks'),'button','允许一次').fire('click');await tick();await tick();
  assert.equal(evidence,find(get('work-tasks'),'summary','查看证据和审批记录').parent);
  assert.ok(evidence.open);
  find(get('work-tasks'),'button','停手').fire('click');await tick();await tick();

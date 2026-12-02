@@ -54,6 +54,14 @@ form.addEventListener('submit',async e=>{
   bots=state.bots.filter(b=>room.members.includes(b.id)&&['api','synthetic'].includes(b.backend));
   if(bots.length<2){warning('群里至少要有两位可执行任务的同事。');return;}
   add();add();$('team-submit').disabled=false;
-  await refresh();setInterval(()=>{if(!document.hidden)void refresh();},2400);
+  await refresh();
+  // D1：轮询已删；进度由 SSE 推送驱动，断线时一次性全量恢复。
+  const Crew=globalThis.CrewUI;
+  let down=false;
+  if(Crew)Crew.connectEvents({
+   onStatus(s){if(s==='live')down=false;else if(s==='down'&&!down){down=true;void refresh();}},
+   onEvent(e){const type=e.type||e.topic||e.event||'';if(/^(task\.|team\.|message)/.test(type))void refresh();}
+  });
  }catch(e){warning(e.message);}
 })();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&token&&roomId)void refresh();});

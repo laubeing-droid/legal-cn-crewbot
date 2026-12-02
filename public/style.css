@@ -134,3 +134,45 @@ dialog::backdrop{background:#090c0ce0}
 .ticket-entry label{display:block;color:var(--muted);font-size:.8rem;margin-bottom:.25rem}
 .ticket-entry select,.ticket-entry input{width:100%;margin-bottom:.5rem}
 @media(max-width:480px){.work-key-value{grid-template-columns:4.8rem minmax(0,1fr)}.work-head a{white-space:nowrap}.work-wrap{padding-bottom:max(1rem,env(safe-area-inset-bottom))}}
+
+/* W2：新聊天面板 */
+.new-chat-panel{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 4px 14px;display:grid;gap:8px;background:var(--raised)}
+.new-chat-panel h2{margin:0;font-size:12px;font-weight:650;letter-spacing:.12em;color:var(--muted)}
+.new-chat-row{display:flex;align-items:center;gap:8px}
+.new-chat-row select{flex:1;min-width:0;font-size:13px;padding:6px 8px}
+.new-chat-row .work-link{white-space:nowrap}
+
+/* W2：侧栏六态状态点（queued 灰/running 蓝/待审 黄/blocked 红/done 绿/交付 双勾） */
+.status-dot{width:9px;height:9px;border-radius:50%;background:#5a6a68;flex:none;align-self:center;display:inline-grid;place-items:center;font-size:9px;line-height:1;color:transparent}
+.dot-queued{background:#7d8c8a}
+.dot-running{background:#6db3f2}
+.dot-review{background:#e8c458}
+.dot-blocked{background:#ff7a66}
+.dot-done{background:#8fd48a;color:#15290f}
+.dot-delivered{background:var(--accent);color:#273218;font-weight:700}
+.unread-badge{background:var(--accent);color:#273218;border-radius:9px;font-size:11px;padding:1px 7px;flex:none;font-weight:700}
+.presence{color:var(--muted);font-size:12px;margin:3px 0 0;min-height:1em}
+.presence:empty{display:none}
+
+/* W2：聊天流内等待聚合卡、流式气泡、带着草稿去找、产物链接 */
+.waiting-card{border-color:#4a5a46}
+.waiting-row{margin:.2rem 0;font-size:13px}
+.msg.streaming .bubble{border-style:dashed;color:var(--muted)}
+.handoff-go{margin-top:.3rem;max-width:100%;font-size:12px;padding:4px 6px}
+.artifact-links{margin:.3rem 0 0;font-size:12px}
+.approval-note{color:var(--accent);font-size:.85rem;margin:.2rem 0}
+.approval-deny{margin-top:.5rem;display:grid;gap:.35rem}
+.approval-deny textarea{width:100%}
+.approval-hint:empty{display:none}
+.approval-hint{font-size:.8rem;color:var(--danger);margin:0}
+
+/* W2：岗位页四分页 */
+.bot-tabs{display:flex;gap:.4rem;margin:1.2rem 0 .6rem;flex-wrap:wrap}
+.bot-tabs .tab[aria-selected="true"]{background:var(--raised);border-color:var(--line)}
+.tab-panel{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:clamp(.8rem,3vw,1.2rem);margin-bottom:1.2rem}
+.tab-panel h2{margin:.1rem 0}
+.tab-panel .work-form{margin:.85rem 0 0}
+.tool-registry{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.3rem;margin-top:.6rem}
+.tool-registry label{display:flex;align-items:center;gap:.5rem;min-height:34px;overflow-wrap:anywhere}
+.skill-row,.memory-row,.routine-row{border-top:1px solid var(--line);padding:.6rem 0;display:grid;gap:.3rem}
+.skill-row p,.memory-row p,.routine-row p{margin:.15rem 0;line-height:1.55;overflow-wrap:anywhere}
