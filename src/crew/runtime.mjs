@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {nextModel} from './model.mjs';
 import {describeCall,sha256,useTool} from './workspace.mjs';
-import {classify,isWriteAction,STANDING_ELIGIBLE,standingBinding} from './actions.mjs';
+import {classify,isWriteAction} from './actions.mjs';
 import {LEDGER_DDL} from '../ledger.mjs';
 
 const STAGES=8, CONCURRENCY=3, MAX_CONTEXT=256*1024;
@@ -92,16 +92,6 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   db.prepare(`UPDATE approvals SET ${Object.keys(patch).map(k=>k+'=?').join(',')} WHERE approval_id=?`)
    .run(...Object.values(patch),approvalId);
  }
- // 常设授权作用域：文件类=该岗位工作区；命令类=绑定具体命令原文（换命令即重新批）。
- const standingScope=(botId,callName,args)=>
-  standingBinding(callName)==='command'
-   ?sha256(botId+':'+root+':command:'+(args?.command??'\u0000none'))
-   :sha256(botId+':'+root);
- function standingActive(botId,callName,args){
-  if(!STANDING_ELIGIBLE.has(callName))return false;
-  return !!db.prepare('SELECT 1 FROM standing_grants WHERE bot_id=? AND action=? AND scope_hash=? AND revoked_at IS NULL')
-   .get(botId,callName,standingScope(botId,callName,args));
- }
  // 步进账（A1）：plan=[{kind,deps,state}]，默认线性 deps=[prev]。
  // step 只计模型轮数（STAGES 上限语义不变）。调用方已持有事务，不再自行开事务。
  const addStep=(id,kind,state)=>{
@@ -173,7 +163,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   }
   return out;
  }
- function approve(id,{approvalId,argHash,allow,standing,reason}={}){
+ function approve(id,{approvalId,argHash,allow,reason}={}){
   const r=row(id);
   if(!r)fail(404,'找不到任务');
   if(typeof allow!=='boolean'||typeof argHash!=='string'||typeof approvalId!=='string'||!r.pending)fail(400,'审批必须明确同意或拒绝，并绑定审批编号和输入哈希');
@@ -190,51 +180,22 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    if(p.approval&&p.approval.allow===allow)return statusRow(r);
    fail(409,'该审批已经结案');
   }
-  if(standing===true&&allow&&!STANDING_ELIGIBLE.has(p.call.name))fail(400,'此类动作不允许常设授权，只能逐次审批');
-  let by=null;
+  const by='local_owner';
   const out=tx(()=>{
    const stamp=time();
    markApproval(approvalId,{decision:allow?'granted':'denied'});
-   by=standing===true?'standing_grant':'local_owner';
    // 拒绝落账文案带原因：任务 error 与事件 payload 都保留本人的原话。
    const note=allow?(why?'本人批准这份且仅这份输入。说明：'+why:'本人批准这份且仅这份输入')
     :(why?deniedNote+'原因：'+why:deniedNote);
-   p.approval={allow,by,time:stamp,standing:standing===true||undefined};
+   p.approval={allow,by,time:stamp};
    db.prepare('UPDATE tickets SET state=?,pending=?,error=?,block_reason=NULL,updated_at=? WHERE id=?')
     .run(allow?'queued':'failed',enc(p),allow?null:note,stamp,id);
-   if(standing===true&&allow){
-    db.prepare('INSERT INTO standing_grants(id,bot_id,action,scope_hash,created_at) VALUES(?,?,?,?,?)')
-     .run(randomUUID(),r.bot_id,p.call.name,standingScope(r.bot_id,p.call.name,p.call.args),stamp);
-   }
-   append(id,allow?'approval.granted':'approval.denied',{approvalId,argHash,by,standing:standing===true||undefined,reason:note});
+   append(id,allow?'approval.granted':'approval.denied',{approvalId,argHash,by,reason:note});
    return statusRow(row(id));
   });
-  emit('approval.decided',{taskId:id,botId:out.botId,roomId:out.roomId,approvalId,argHash,allow,by,standing:standing===true||undefined});
+  emit('approval.decided',{taskId:id,botId:out.botId,roomId:out.roomId,approvalId,argHash,allow,by});
   emit('task.state',{taskId:id,botId:out.botId,roomId:out.roomId,state:out.state});
   schedule();return out;
- }
- // 常设授权增撤 API：显式打开、随时撤销；执行闸每查 standingActive，撤销即时生效。
- // 当前版本每岗位只有一个工作区作用域（standingScope(botId)）；scope 仅作兼容占位。
- // 动作类别字段按 W2 契约叫 actionClass（兼容 action 别名），落库列名是 action。
- function grantStanding({botId,action,actionClass,scope}={}){
-  const name=typeof action==='string'?action:actionClass;
-  if(!roster.has(botId))fail(400,'岗位不存在或没有可用的工作流后端');
-  if(typeof name!=='string'||!STANDING_ELIGIBLE.has(name))fail(400,'此类动作不允许常设授权，只能逐次审批');
-  if(standingBinding(name)==='command'&&(typeof scope!=='string'||!scope.trim()))
-   fail(400,'run_command 的常设授权须绑定具体命令：请在审批卡上点「始终允许」，或把 scope 设为命令原文');
-  if(scope!==undefined&&(typeof scope!=='string'||scope.length>200))fail(400,'作用域参数无效');
-  const id=randomUUID(),stamp=time();
-  tx(()=>db.prepare('INSERT INTO standing_grants(id,bot_id,action,scope_hash,created_at) VALUES(?,?,?,?,?)')
-   .run(id,botId,name,standingScope(botId,name,standingBinding(name)==='command'?{command:scope}:undefined),stamp));
-  return {id,botId,action:name,createdAt:stamp};
- }
- function revokeStanding(id){
-  return tx(()=>{
-   const grant=db.prepare('SELECT * FROM standing_grants WHERE id=?').get(id);
-   if(!grant)fail(404,'找不到常设授权');
-   if(!grant.revoked_at)db.prepare('UPDATE standing_grants SET revoked_at=? WHERE id=?').run(time(),id);
-   return {id,botId:grant.bot_id,action:grant.action,revoked:true};
-  });
  }
  function revoke(id,{approvalId}={}){
   const out=tx(()=>{
@@ -392,16 +353,14 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   if(!stillConfigured(id,bot))return false;
   const policy=policyOf(p.call.name);
   const isMutation=policy.effect!=='read';
-  if(isMutation){
-   if(p.standing){
-    // 常设授权：执行闸每查，撤销即时生效。
-    if(!standingActive(bot.id,p.call.name,p.call.args)){settle(id,'blocked','approval_revoked','常设授权已被撤销；未执行。');return false;}
-   }else{
-    if(!p.approval?.allow){settle(id,'blocked','approval_missing','未见批准记录；未执行写入。');return false;}
-    if(p.attemptedAt){settle(id,'blocked','mutation_uncertain',uncertainNote);return false;}
-    const gate=approvalGate(p);
-    if(gate){settle(id,'blocked',gate,'批准已失效（'+gate+'）；未执行。');return false;}
-   }
+  // 岗位级总开关 bot.auto_run：ON＝登记动作免逐次审批直接执行（白名单与 describeCall
+  // 校验已在更早处生效）；结果不明的冻结在下方 catch 路径，不随开关放行。
+  const autoRun=isMutation&&bot.auto_run===true;
+  if(isMutation&&!autoRun){
+   if(!p.approval?.allow){settle(id,'blocked','approval_missing','未见批准记录；未执行写入。');return false;}
+   if(p.attemptedAt){settle(id,'blocked','mutation_uncertain',uncertainNote);return false;}
+   const gate=approvalGate(p);
+   if(gate){settle(id,'blocked',gate,'批准已失效（'+gate+'）；未执行。');return false;}
   }
   if(Buffer.byteLength(row(id).items)>MAX_CONTEXT-4096){
    settle(id,'blocked','context_full','任务上下文未给工具回执留够空间，未调用工具。');return false;
@@ -410,7 +369,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   tx(()=>{
    addStep(id,call.name,'running');
    db.prepare('UPDATE tickets SET pending=?,updated_at=? WHERE id=?').run(enc({...p,attemptedAt:time()}),time(),id);
-   append(id,'tool.call',{name:call.name,callId:call.id,path:call.args.path,inputHash:p.argHash,approvedBy:p.approval?.by??null,standing:p.standing??null});
+   append(id,'tool.call',{name:call.name,callId:call.id,path:call.args.path,inputHash:p.argHash,approvedBy:p.approval?.by??null,...(autoRun?{autoRun:true}:{})});
   });
   // 活动事件：工具执行中（支撑「对方在干活」）；name 供前端按动作映射文案，其他 phase 点不带 name。
   emit('task.phase',{taskId:id,botId:bot.id,roomId:row(id).room_id??null,phase:'tool',name:call.name});
@@ -418,7 +377,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   try{
    // Don't abandon an approved write on user stop: the filesystem operation
    // may already be committed. Bound the wait, then leave the intent unresolved.
-   output=await deadline(()=>tool({root,botId:bot.id,call,approvedHash:p.standing?p.argHash:p.approval?.allow?p.argHash:null}),toolTimeoutMs,isMutation?undefined:signal);
+   output=await deadline(()=>tool({root,botId:bot.id,call,approvedHash:autoRun||p.approval?.allow?p.argHash:null}),toolTimeoutMs,isMutation?undefined:signal);
    const verified=await verifyOutput(id,bot,call,policy,output,signal);
    if(verified.evidence===false)throw new Error('写入回执无法核对');
    output=verified.output; evidence=verified.evidence;
@@ -428,7 +387,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
     tx(()=>{
      finishStep(id,'blocked');
      append(id,'tool.uncertain',{name:call.name,callId:call.id,path:call.args.path,inputHash:p.argHash});
-     if(!p.standing&&p.approvalId&&!approvalRow(p.approvalId)?.used_at){
+     if(p.approvalId&&!approvalRow(p.approvalId)?.used_at){
       // 一次性动作发起但结果不明：先冻结那份批准，不得拿它再发一次。
       markApproval(p.approvalId,{used_at:time()});
       append(id,'approval.frozen',{approvalId:p.approvalId,reason:'动作已发起但结果不明；批准随之冻结'});
@@ -453,7 +412,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    finishStep(id,'done');
    db.prepare('UPDATE tickets SET items=?,pending=NULL,updated_at=? WHERE id=?').run(enc(items),time(),id);
    // 一次性动作成功交付即用掉该批准。
-   if(!p.standing&&p.approvalId&&!approvalRow(p.approvalId)?.used_at)markApproval(p.approvalId,{used_at:time()});
+   if(p.approvalId&&!approvalRow(p.approvalId)?.used_at)markApproval(p.approvalId,{used_at:time()});
    const {content,...logged}=output;
    append(id,'tool.result',{name:call.name,callId:call.id,output:logged,verification:evidence??null,outputHash:sha256(enc(output)),elapsedMs:Date.now()-ms});
   });
@@ -534,7 +493,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   }
   if(row(id).pending){
    const pending=readPending(row(id));
-   if(isWriteAction(pending.call?.name)&&!pending.approval?.allow&&!pending.standing){settle(id,'blocked','approval_missing','未见批准记录；未执行写入。');return;}
+   if(isWriteAction(pending.call?.name)&&!pending.approval?.allow&&!pending.autoRun){settle(id,'blocked','approval_missing','未见批准记录；未执行写入。');return;}
    if(!await execute(id,bot,pending,signal))return;
   }
   while(!closed){
@@ -586,9 +545,11 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    const validated={id:call.id,name:call.name,args:{...call.args}};
    items.push({kind:'call',call:validated});
    if(Buffer.byteLength(enc(items))>MAX_CONTEXT){tx(()=>finishStep(id,'done'));settle(id,'blocked','context_full','拟执行输入会超出任务上下文上限，未调用工具。');return;}
-   const standing=standingActive(bot.id,validated.name,validated.args);
-   const needsApproval=policy.decision==='require_approval'&&!standing;
-   const pending={...policy,call:validated,standing:standing||undefined,...(needsApproval?{approvalId:randomUUID()}: {})};
+   // 执行闸：auto_run=岗位级总开关，ON 时登记动作免审批直接进执行；
+   // 白名单（上一行 try 块）与 describeCall 校验先于此生效，边界不变。
+   const autoRun=bot.auto_run===true;
+   const needsApproval=policy.decision==='require_approval'&&!autoRun;
+   const pending={...policy,call:validated,...(policy.decision==='require_approval'&&autoRun?{autoRun:true}:{}),...(needsApproval?{approvalId:randomUUID()}: {})};
    tx(()=>{
     saveResponse();
     if(needsApproval){
@@ -597,7 +558,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
     }
     db.prepare('UPDATE tickets SET state=?,items=?,pending=?,updated_at=? WHERE id=?')
       .run(needsApproval?'awaiting_approval':'running',enc(items),enc(pending),time(),id);
-    append(id,needsApproval?'approval.required':standing?'policy.standing':'policy.allowed',{name:call.name,path:call.args.path,argHash:policy.argHash,approvalId:pending.approvalId??null,reason:policy.reason,standing:standing||undefined});
+    append(id,needsApproval?'approval.required':'policy.allowed',{name:call.name,path:call.args.path,argHash:policy.argHash,approvalId:pending.approvalId??null,reason:policy.reason});
    });
    if(needsApproval){
     emit('approval.required',{taskId:id,botId:bot.id,roomId:r.room_id??null,approvalId:pending.approvalId,argHash:policy.argHash,name:call.name,path:call.args.path??null,reason:policy.reason});
@@ -630,5 +591,5 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   db.close();
  }
  schedule();
- return {submit,approve,revoke,grantStanding,revokeStanding,stop,resume,events,recent,get:id=>statusRow(row(id)),replaceRoster,close};
+ return {submit,approve,revoke,stop,resume,events,recent,get:id=>statusRow(row(id)),replaceRoster,close};
 }

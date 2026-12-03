@@ -135,37 +135,53 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
  assert.ok(follow.hidden);
 });
 
-test('审批卡通用化：run_command/webhook_post 可批可看输入，终态徽标驻留不可交互',async()=>{
+test('审批卡通用化：写动作都有「始终允许（自动运行）」且先确认再放行，终态徽标驻留不可交互',async()=>{
  // 独立薄壳：只装 shared.js，直接驱动 CrewUI.approvalCard（存储桩与上方同一口径）。
+ const confirmBox={asked:0,answer:false,msgs:[]};
  const context=vm.createContext({
   document:{createElement:t=>new Element(t)},
   localStorage:{getItem:()=>'',setItem(){},removeItem(){}},
   TextEncoder,
+  window:{confirm:(msg)=>{confirmBox.asked++;confirmBox.msgs.push(String(msg));return confirmBox.answer;}},
  });
  vm.runInContext(readFileSync(new URL('../public/shared.js',import.meta.url),'utf8'),context);
  const Crew=vm.runInContext('globalThis.CrewUI',context);
  const base={id:'task-cmd',goal:'跑一条命令',botId:'research',botName:'研究员',state:'awaiting_approval'};
  let allowed=0,standing=0,denied=0;
  const handlers={hostname:'本机',allow:()=>{allowed++;},standing:()=>{standing++;},deny:()=>{denied++;}};
- // run_command：卡面显示命令原文（多行 pre 保留换行）、有「查看命令」入口、允许一次/始终允许都在。
+ // run_command：卡面显示命令原文（多行 pre 保留换行）、有「查看命令」入口、允许一次/始终允许（自动运行）都在。
  const cmdTask={...base,approval:{approvalId:'approval-cmd',argHash:hash,call:{id:'call-cmd',name:'run_command',args:{command:'node scripts/build.mjs\necho done'}}}};
  const cmdCard=Crew.approvalCard(cmdTask,handlers);
  assert.match(allText(cmdCard),/node scripts\/build\.mjs/);
  assert.match(allText(cmdCard),/echo done/);
  assert.ok(find(cmdCard,'summary','查看命令'),'run_command 卡须有查看命令入口');
  assert.ok(find(cmdCard,'button','允许一次'));
- assert.ok(find(cmdCard,'button','始终允许'),'run_command 属可常设类别');
+ assert.ok(find(cmdCard,'button','始终允许（自动运行）'),'写动作都有自动运行入口');
  find(cmdCard,'button','允许一次').fire('click');await tick();
  assert.equal(allowed,1);
- // webhook_post：外发动作同样能批（允许一次），但不给「始终允许」。
+ assert.equal(confirmBox.asked,0,'允许一次不弹自动运行确认');
+ // 「始终允许（自动运行）」：先弹确认（含外发/删除与岗位页关闭口径），确认后走 handlers.standing。
+ find(cmdCard,'button','始终允许（自动运行）').fire('click');await tick();
+ assert.equal(confirmBox.asked,1);
+ assert.equal(standing,0,'用户取消则不放行');
+ assert.match(confirmBox.msgs[0],/打开自动运行/);
+ assert.match(confirmBox.msgs[0],/含外发与删除/);
+ assert.match(confirmBox.msgs[0],/可随时在岗位页关闭/);
+ confirmBox.answer=true;
+ find(cmdCard,'button','始终允许（自动运行）').fire('click');await tick();
+ assert.equal(standing,1,'确认后交页面处理器打开自动运行并放行本单');
+ // webhook_post：外发动作同样能批（允许一次），同样给「始终允许（自动运行）」——岗位级开关管所有登记动作。
  const hookTask={...base,approval:{approvalId:'approval-hook',argHash:hash,call:{id:'call-hook',name:'webhook_post',args:{url:'https://example.com/hook',body:'{"ok":true}'}}}};
  const hookCard=Crew.approvalCard(hookTask,handlers);
  assert.match(allText(hookCard),/https:\/\/example\.com\/hook/);
  assert.ok(find(hookCard,'button','允许一次'));
- assert.ok(!find(hookCard,'button','始终允许'),'外发动作永不常设');
+ assert.ok(find(hookCard,'button','始终允许（自动运行）'),'外发动作也在自动运行覆盖内');
  find(hookCard,'button','允许一次').fire('click');await tick();
  assert.equal(allowed,2);
  assert.ok(find(hookCard,'summary','查看完整输入'));
+ // 纯读动作不给自动运行入口（effect=read 不在审批开关语义内）。
+ const readCard=Crew.approvalCard({...base,approval:{approvalId:'approval-read',argHash:hash,call:{id:'call-read',name:'read_file',args:{path:'a.txt'}}}},handlers);
+ assert.ok(!find(readCard,'button','始终允许（自动运行）'),'读动作不显示自动运行按钮');
  // 终态徽标：decision 传入后按钮区消失，徽标按四态落字。
  const granted=Crew.approvalCard({...cmdTask,approval:{...cmdTask.approval,decision:{decision:'granted'}}},handlers);
  assert.match(allText(granted),/已批准/);

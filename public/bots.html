@@ -18,10 +18,11 @@
 <button type="button" class="tab quiet" data-tab="skills">技能</button>
 <button type="button" class="tab quiet" data-tab="memory">记忆</button>
 <button type="button" class="tab quiet" data-tab="routines">自动化</button>
+<button type="button" class="tab quiet" data-tab="analyze">分析</button>
 </nav>
 <section id="tab-tools" class="tab-panel" role="tabpanel" aria-label="工具权限">
 <h2>工具权限（注册表）</h2>
-<p class="work-muted">勾选即登记该类工具；写入与外发动作每次仍须批准，可常设授权的只有新建文件。</p>
+<p class="work-muted">勾选即登记该类工具（能力边界）；「自动运行」开关开启后该岗位全部登记动作自动执行，关闭时写入与外发逐次批准。</p>
 <div id="tool-registry" class="tool-registry"></div>
 </section>
 <section id="tab-skills" class="tab-panel" role="tabpanel" aria-label="技能预设" hidden>
@@ -56,5 +57,10 @@
 <label for="routine-interval">间隔（分钟，15–10080）</label><input id="routine-interval" type="number" min="15" max="10080" step="1" required>
 <div class="work-actions"><button id="routine-create" class="primary" type="submit">新建例程（默认暂停）</button></div>
 </form>
+</section>
+<section id="tab-analyze" class="tab-panel" role="tabpanel" aria-label="分析" hidden>
+<h2>分析工单</h2>
+<p class="work-muted">本岗位的分析解码工单；结论按「看到／推出／不知道」三档分列，完整证据在<a class="work-link" href="/work">工单台</a>。</p>
+<div id="analyze-list"></div>
 </section>
 </main></body></html>

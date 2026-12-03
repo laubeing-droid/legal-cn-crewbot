@@ -11,13 +11,19 @@
   const token = () => { try { return localStorage.getItem("pangdun-token") || ""; } catch { return ""; } };
   const endpoints = {
     events: "/api/events",
-    standingGrants: "/api/standing-grants",
     outbox: (id) => "/api/outbox/" + encodeURIComponent(id),
   };
   // 契约下载端点：产物与工作区文件按任务取，服务端做越界拒绝并带 Content-Disposition。
   const downloadUrl = (taskId, path) => "/api/work/" + encodeURIComponent(taskId) + "/artifacts/" + String(path).split("/").map(encodeURIComponent).join("/");
-  // 与 src/crew/actions.mjs 的 STANDING_ELIGIBLE 对齐：文件写入按工作区常设，run_command 绑定具体命令。
-  const STANDING_ELIGIBLE = new Set(["create_file", "edit_file", "run_command"]);
+  // 与 src/crew/actions.mjs 的 ACTIONS 注册表对齐（前端只读镜像，服务端仍是最终裁决）：
+  // 「始终允许（自动运行）」对所有 effect≠read 的登记动作显示——常设授权已改为岗位级
+  // 自动运行总开关（bot.auto_run），旧的按动作常设资格（STANDING_ELIGIBLE）机制已移除。
+  const EFFECT = {
+    read_file: "read", web_fetch: "read", web_search: "read", browser_open: "read", browser_read: "read",
+    create_file: "local_write", edit_file: "local_write", delete_file: "destructive",
+    run_command: "command", mcp_call: "outbound", webhook_post: "outbound",
+    browser_click: "command", browser_fill: "command", browser_submit: "command",
+  };
   // 与 src/crew/actions.mjs 的 ACTIONS 注册表对齐（前端只读镜像，服务端仍是最终裁决）：
   // required=必填参数（与 workspace.mjs describeCall 的参数校验同口径，齐了才允许批准）；
   // target=[卡面目标标签, 取值函数]，取不到就显示「（无目标信息）」。
@@ -106,8 +112,8 @@
   const make = (tag, cls, content) => { const node = document.createElement(tag); if (cls) node.className = cls; if (content != null) node.textContent = content; return node; };
   const kv = (label, value, cls) => { const row = make("div", "work-key-value"); row.append(make("dt", "", label), make("dd", cls, value)); return row; };
   // 审批卡：聊天流与工作台共用同一卡面（自 work.js 原 approvalCard 抽出）。
-  // 契约：没答复不执行由后端保证（卡上明示）；「始终允许」仅对可常设类别显示
-  // （create_file/edit_file 按工作区、run_command 绑定具体命令原文），走 /api/standing-grants；
+  // 契约：没答复不执行由后端保证（卡上明示）；「始终允许（自动运行）」对所有 effect≠read
+  // 的登记动作显示，点击先弹确认文案，确认后由页面处理器打开岗位级自动运行并放行本单；
   // 「拒绝」须带原因，POST approval 附 reason。
   // 终态驻留（Grok 已证口径）：已批准／已拒绝／始终允许／已过期 四态留在消息流，
   // 终态卡不再可交互——decision 由聊天侧传入（{decision:'granted'|'denied', standing?, reason?}），
@@ -179,7 +185,10 @@
     if (!valid) box.append(make("p", "work-warning", "没有足够信息核对这次调用，不能批准。"));
     const actions = make("div", "work-actions");
     if (valid) actions.append(button("允许一次", "primary", () => handlers.allow?.()));
-    if (valid && STANDING_ELIGIBLE.has(call.name)) actions.append(button("始终允许", "quiet", () => handlers.standing?.()));
+    if (valid && EFFECT[call.name] !== "read") actions.append(button("始终允许（自动运行）", "quiet", () => {
+      if (!window.confirm("打开自动运行：该岗位所有动作将自动执行（含外发与删除），结果不明时仍会停下等你查实。可随时在岗位页关闭。")) return;
+      return handlers.standing?.();
+    }));
     const denyBox = make("div", "approval-deny");
     denyBox.hidden = true;
     actions.append(button("拒绝", "quiet", () => { denyBox.hidden = false; reason.focus(); }));
@@ -206,5 +215,5 @@
     box.append(actions, denyBox);
     return box;
   }
-  globalThis.CrewUI = { store, token, endpoints, downloadUrl, STANDING_ELIGIBLE, lastSeq, saveSeq, connectEvents, approvalCard };
+  globalThis.CrewUI = { store, token, endpoints, downloadUrl, EFFECT, lastSeq, saveSeq, connectEvents, approvalCard };
 })();

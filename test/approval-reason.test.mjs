@@ -67,12 +67,12 @@ test('拒绝原因落账：任务 error 与 approval.denied 事件都带本人�
   assert.equal(blank.error, '本人拒绝这份输入。');
 });
 
-test('常设授权 API：增即生效、撤即回到逐次审批；HTTP 审批带 reason 落账', async t => {
-  const dataDir = await mkdtemp(join(tmpdir(), 'standing-api-'));
+test('自动运行开关 API：开即免审批、关即回逐次；HTTP 审批带 reason 落账', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'auto-run-api-'));
   let seq = 0;
   const crewModel = async ({ items }) => items.some(i => i.kind === 'result')
     ? { text: '写入完成' }
-    : { call: call('w' + (++seq), 'create_file', { path: 'g' + seq + '.txt', content: '常设授权交付' }) };
+    : { call: call('w' + (++seq), 'create_file', { path: 'g' + seq + '.txt', content: '自动运行交付' }) };
   const server = await startServer({
     dataDir, token: ownerToken, host: '127.0.0.1', port: 0, synthetic: true, crewModel,
     bots: [{ id: 'chief', primary: true, name: '审批岗', role: '总调度', backend: 'synthetic', tools: ['create_file'] }],
@@ -94,32 +94,32 @@ test('常设授权 API：增即生效、撤即回到逐次审批；HTTP 审批�
     return { status: response.status, body: type.includes('application/json') ? JSON.parse(raw) : raw };
   };
   const getTask = async id => (await request('/api/work/' + encodeURIComponent(id))).body;
-  // 增：显式打开常设授权。
-  const made = await request('/api/standing-grants', { body: { botId: 'chief', actionClass: 'create_file' } });
-  assert.equal(made.status, 201, JSON.stringify(made.body));
-  const grantId = made.body.id;
-  // 增即生效：新单免审批直接完成。
-  const first = await request('/api/work', { body: { botId: 'chief', goal: '常设首单', requestId: randomUUID() } });
+  const setAutoRun = async value => {
+    const current = await request('/api/bots');
+    assert.equal(current.status, 200, JSON.stringify(current.body));
+    const saved = await request('/api/bots', { body: { revision: current.body.revision, bot: { id: 'chief', auto_run: value }, requestId: randomUUID() } });
+    assert.ok(saved.status >= 200 && saved.status < 300, JSON.stringify(saved.body));
+  };
+  // 开：显式打开自动运行，新单免审批直接完成。
+  await setAutoRun(true);
+  const first = await request('/api/work', { body: { botId: 'chief', goal: '自动运行首单', requestId: randomUUID() } });
   assert.equal(first.status, 202);
   const done = await until(async () => {
     const task = await getTask(first.body.id);
     return task?.state === 'completed' && task;
-  }, '常设首单免审批完成');
+  }, '自动运行首单免审批完成');
   assert.equal(done.approval, null, '未进入待审');
   assert.equal(done.verification.state, 'artifact_verified');
-  // 撤：即时回到逐次审批。
-  const removed = await request('/api/standing-grants/' + grantId, { method: 'DELETE' });
-  assert.equal(removed.status, 200);
-  const second = await request('/api/work', { body: { botId: 'chief', goal: '撤销后一单', requestId: randomUUID() } });
+  // 关：即时回到逐次审批。
+  await setAutoRun(false);
+  const second = await request('/api/work', { body: { botId: 'chief', goal: '关掉后一单', requestId: randomUUID() } });
   const secondId = second.body.id;
   const awaiting = await until(async () => {
     const task = await getTask(secondId);
     return task?.state === 'awaiting_approval' && task;
-  }, '撤销后回到逐次审批');
-  // 入口校验：非常设类动作拒绝；未知岗位拒绝；撤销不存在的授权 404。
-  assert.equal((await request('/api/standing-grants', { body: { botId: 'chief', actionClass: 'run_command' } })).status, 400);
-  assert.equal((await request('/api/standing-grants', { body: { botId: 'ghost', actionClass: 'create_file' } })).status, 400);
-  assert.equal((await request('/api/standing-grants/' + randomUUID(), { method: 'DELETE' })).status, 404);
+  }, '关掉后回到逐次审批');
+  // 未知岗位仍拒绝交办。
+  assert.equal((await request('/api/work', { body: { botId: 'ghost', goal: 'x', requestId: randomUUID() } })).status, 400);
   // HTTP 审批带 reason：拒绝后落账文案带原因。
   const denied = await request('/api/work/' + encodeURIComponent(secondId) + '/approval',
     { body: { approvalId: awaiting.approval.approvalId, argHash: awaiting.approval.argHash, allow: false, reason: '网页审批：不同意这次写入' } });

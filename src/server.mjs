@@ -21,6 +21,7 @@ import { openRoutines } from './crew/routines.mjs';
 import { openLedger } from './ledger.mjs';
 import { ACTIONS } from './crew/actions.mjs';
 import { webFetch, webSearch } from './crew/webtools.mjs';
+import { registerTicketRoutes } from './tickets-routes.mjs';
 import { runCommand } from './crew/command.mjs';
 import { webhookPost } from './crew/outbound.mjs';
 import { mcpCall } from './crew/mcp.mjs';
@@ -51,6 +52,11 @@ export function validateBots(bots, synthetic = false) {
     if(b.chatTokenField!==undefined&&!['max_tokens','max_completion_tokens'].includes(b.chatTokenField))throw Error('chatTokenField 配置无效');
     if(b.primary!==undefined&&typeof b.primary!=='boolean')throw Error('primary 只能是布尔值');
     if(b.notify!==undefined&&typeof b.notify!=='boolean')throw Error('notify 只能是布尔值');
+    if(b.auto_run!==undefined&&typeof b.auto_run!=='boolean')throw Error('auto_run 只能是布尔值');
+    if(b.webSearch!==undefined&&typeof b.webSearch!=='boolean')throw Error('webSearch 只能是布尔值');
+    if(b.title!==undefined&&(typeof b.title!=='string'||b.title.length>120))throw Error('机器人配置字段无效：title');
+    if(b.avatar!==undefined&&(typeof b.avatar!=='string'||b.avatar.length>64))throw Error('机器人配置字段无效：avatar');
+    if(b.visibility!==undefined&&!['visible','hidden'].includes(b.visibility))throw Error('可见性只能是 visible 或 hidden');
     // 工具白名单改注册表枚举；默认仍零工具。
     if(b.tools!==undefined&&(!Array.isArray(b.tools)||b.tools.length>TOOL_NAMES.length||b.tools.some(t=>!TOOL_NAMES.includes(t))||new Set(b.tools).size!==b.tools.length))throw Error('工具权限配置无效');
     if(b.protocol!==undefined&&!['responses','chat'].includes(b.protocol))throw new Error('工作流的 API 协议配置无效');
@@ -61,6 +67,11 @@ export function validateBots(bots, synthetic = false) {
     if(b.mcp!==undefined&&(!Array.isArray(b.mcp)||b.mcp.length>4||b.mcp.some(s=>!s||typeof s.name!=='string'||!/^[a-z][a-z0-9_-]{0,39}$/.test(s.name)||typeof s.command!=='string'||!s.command.trim()||s.command.length>200||(s.args!==undefined&&(!Array.isArray(s.args)||s.args.length>12||s.args.some(a=>typeof a!=='string'||a.length>200))))))throw Error('MCP 服务器配置无效');
     if(b.browser!==undefined&&(!b.browser||typeof b.browser!=='object'||Array.isArray(b.browser)||typeof b.browser.executable!=='string'||!b.browser.executable.trim()||b.browser.executable.length>400))throw Error('浏览器配置无效');
     return {id:b.id,name:b.name.trim(),role:b.role || '',backend,model:b.model || '',primary:b.primary===true,notify:b.notify===true,tools:b.tools??[],
+      ...(b.auto_run!==undefined?{auto_run:b.auto_run===true}:{}),
+      ...(b.webSearch!==undefined?{webSearch:b.webSearch===true}:{}),
+      ...(b.title!==undefined?{title:b.title}:{}),
+      ...(b.avatar!==undefined?{avatar:b.avatar}:{}),
+      ...(b.visibility!==undefined?{visibility:b.visibility}:{}),
       ...(b.commands!==undefined?{commands:b.commands}:{}),...(b.webhooks!==undefined?{webhooks:b.webhooks}:{}),
       ...(b.mcp!==undefined?{mcp:b.mcp}:{}),...(b.browser!==undefined?{browser:b.browser}:{}),
       ...Object.fromEntries(privateKeys.filter(k=>b[k]!==undefined).map(k=>[k,b[k]]))};
@@ -71,6 +82,15 @@ function safeEqual(a,b) { return typeof a === 'string' && a.length < 400 && timi
 const viewRoom = r => ({...r,kind:r.kind === 'direct' ? 'dm' : r.kind,...(r.messages?{messages:r.messages.map(m=>({...m,author:m.role==='user'?'user':m.botId}))}:{}),...(r.tasks?{tasks:r.tasks.map(viewTask)}:{})});
 const viewTask = t => ({...t,state:t.status});
 function err(status,message) { return Object.assign(new Error(message),{status}); }
+// 附件暂存等路由需要原始字节体（20MiB 级），不走 body() 的 JSON 解析。
+async function rawBody(req, maxBytes) {
+  return await new Promise((ok, bad) => {
+    const chunks = []; let total = 0;
+    req.on('data', c => { total += c.length; if (total > maxBytes) { bad(Object.assign(new Error('请求太大'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => ok(Buffer.concat(chunks)));
+    req.on('error', bad);
+  });
+}
 // 产物流式下载上限：超 64KiB 或非文本的产物可直出，64MiB 以上仍拒绝。
 const WORK_ARTIFACT_MAX = 64 * 1024 * 1024;
 // 工作区产物流式下载：workspace.mjs 未导出 rooted/readBounded（本任务不改它），
@@ -231,7 +251,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         }
       }
       if(expected!==revision)throw err(409,'岗位配置有新版本，请重新读取再编辑');
-      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','deleted','name','role','backend','model','primary','notify','tools','commands','webhooks','mcp','browser',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
+      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','deleted','name','role','backend','model','primary','notify','auto_run','webSearch','title','avatar','visibility','tools','commands','webhooks','mcp','browser',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
       const previous=clean.find(x=>x.id===bot.id);
       let next;
       if(bot.deleted===true){
@@ -285,11 +305,12 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
   const limit=createConcurrencyGate(modelConcurrency);
   let core, server, crew, router, memory, team, routines, bus, dbPath, relay;
   let closed=false;
+  let ticketsDb=null;
   const close=async()=>{
     if(closed)return; closed=true;
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
     await writer;
-    try{relay?.close();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
+    try{relay?.close();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();try{ticketsDb?.close();}catch{}await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
   };
   // A10 观测：只读聚合（独立只读连接、纯 SELECT），不写任何账。
   // 口径：token 用量与 elapsedMs 取自 crew_events 的 model.responded/tool.result 明细；
@@ -392,6 +413,9 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     team=openTeam({dbPath,crew,roomFor:id=>core.getRoom(id),botFor:id=>clean.find(b=>b.id===id)});
     await mkdir(join(dataDir,'crewbot-artifacts'),{recursive:true,mode:0o700});
     router=openRouter({dbPath,artifactRoot:join(dataDir,'crewbot-artifacts'),sources:analysisSources});
+    // 工单管理路由（置顶/标签/归档/排序 + 附件）：独立可写连接，与账本 WAL 并存；关服时随 close 关闭。
+    ticketsDb=new DatabaseSync(dbPath,{timeout:5000});
+    const ticketRoutes=registerTicketRoutes({db:ticketsDb,dataDir,router,err,emit:(topic,payload)=>bus.emit(topic,payload)});
     const proof=hash('Bearer '+token);
     server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
       res.setHeader('Cache-Control','no-store');
@@ -451,6 +475,17 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         if(req.method==='POST'&&p==='/api/team')return json(202,team.submit(await body(req)));
         const teamRoute=/^\/api\/team\/([a-zA-Z0-9_-]{1,64})$/.exec(p);
         if(req.method==='GET'&&teamRoute){const x=team.get(teamRoute[1]);return x?json(200,x):json(404,{error:'协作不存在'});}
+        // 工单管理路由（src/tickets-routes.mjs）：置顶/标签/归档/排序 + 附件暂存与下载。
+        // 须登记在既有 GET /api/tickets（分析工单列表）之前；不带参数时该组放行既有路由。
+        for(const tr of ticketRoutes){
+          if(req.method!==tr.method)continue;
+          const tm=tr.path.exec(p);
+          if(!tm)continue;
+          const out=await tr.handler(req,{url:u,match:tm,res,json,readBody:max=>rawBody(req,max)});
+          if(out===false)break;
+          if(out===undefined)return;
+          return json(out.status,out.value);
+        }
         if(req.method==='GET'&&p==='/api/tickets')return json(200,{sources:router.sources(),tickets:router.recent()});
         if(req.method==='POST'&&p==='/api/tickets')return json(202,router.initial(await body(req)));
         const ticket=/^\/api\/tickets\/([^/]+)(?:\/(final|artifacts)(?:\/([^/]+))?)?$/.exec(p);
@@ -518,9 +553,6 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           }
           if(req.method==='GET'&&!work[2]){const item=crew.get(id);return item?json(200,item):json(404,{error:'找不到任务'});}
         }
-        if(req.method==='POST'&&p==='/api/standing-grants')return json(201,crew.grantStanding(await body(req)));
-        const grant=/^\/api\/standing-grants\/([^/]+)$/.exec(p);
-        if(grant&&req.method==='DELETE')return json(200,crew.revokeStanding(decodeURIComponent(grant[1])));
         // outbox 回执：{acked:true} 或 {read:true}（read 蕴含 acked，不降级）。
         const outbox=/^\/api\/outbox\/([^/]+)$/.exec(p);
         if(outbox&&req.method==='POST')return json(200,core.outbox(decodeURIComponent(outbox[1]),await body(req)));

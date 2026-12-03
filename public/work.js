@@ -38,6 +38,17 @@ function show(message = "") { $("work-error").textContent = message; }
 function status(message) { $("work-connection").textContent = message; }
 function url(id, suffix = "") { return "/api/work/"+encodeURIComponent(id)+(suffix?"/"+suffix:""); }
 function botName(id) { return bots.get(id)?.name || id || "未知机器人"; }
+// Grok §1.2⑥77：工单因 stopping/stopped/interrupted 中断且中断时有 pending 写入
+// （blockReason==='mutation_uncertain' 或步进账尾部还有 running 步骤）→ turn_lost 标记。
+// 数据源只用现有 state/status 与 block_reason/plan，不新增后端字段。
+const TURN_LOST_TEXT = "turn_lost · 本轮中断，结果待查";
+function turnLost(task) {
+  const s = task.state || task.status;
+  if (!["stopping","stopped","interrupted"].includes(s)) return false;
+  if (task.blockReason === "mutation_uncertain") return true;
+  const steps = Array.isArray(task.plan) ? task.plan : Array.isArray(task.items) ? task.items : [];
+  return steps.length > 0 && steps.at(-1)?.state === "running";
+}
 
 async function api(path, body, format = "json") {
   let response;
@@ -72,12 +83,14 @@ function approvalCard(task) {
   });
 }
 
-// C3：「始终允许」= 常设授权（管后续同类，撤销即时生效由后端每查保证）+ 放行本单。
+// C3：「始终允许（自动运行）」= 打开岗位级总开关（撤销随时在岗位页）+ 放行本单。
 async function standing(task, {approvalId, argHash}) {
   if (active.has(task.id) || needsReadback.has(task.id)) return;
   active.add(task.id); draw(known); show();
   try {
-    await api(Crew.endpoints.standingGrants, {botId: task.botId, actionClass: task.approval?.call?.name, scope: task.approval?.call?.args?.command});
+    if (!window.confirm("打开「" + botName(task.botId) + "」自动运行：该岗位所有动作将自动执行（含外发与删除），结果不明时仍会停下等你查实。可随时在岗位页关闭。")) return;
+    const roster = await api("/api/bots");
+    await api("/api/bots", { revision: roster.revision, bot: { id: task.botId, auto_run: true }, requestId: "auto-" + Date.now() + "-" + Math.floor(Math.random() * 1e9) });
     await change(task, "approval", {argHash, allow: true, approvalId});
   } catch (e) {
     show(e.message + (e.uncertain ? " 不要重复点；先核对任务状态和回执。" : ""));
@@ -89,6 +102,7 @@ function taskContent(task) {
   const block=make("div",undefined,"work-card-body");
   const head=make("div",undefined,"work-card-head");
   head.append(make("div",botName(task.botId),"work-bot"),make("span",stateNames[task.state] || task.state || "状态未知","work-badge"));
+  if(turnLost(task))head.append(make("span","turn-lost",TURN_LOST_TEXT));
   block.append(head,make("h3",task.goal,"work-goal"));
   const meta=[stamp(task.createdAt),Number.isInteger(task.step)?task.step+" 轮模型调用":"",task.id?"任务 "+task.id:""].filter(Boolean);
   block.append(make("p",meta.join(" · "),"work-meta"));
@@ -332,6 +346,41 @@ function listen() {
 const ticketCards=new Map(), pendingTickets=new Set(), followDrafts=new Map();
 let ticketPollActive=false,ticketSources="", initialTicketDraft, initialTicketBusy=false;
 const ticketStatus=(message="")=>{$("ticket-status").textContent=message;};
+// —— 工单管理（Grok §1.2③48）：置顶/标签/归档/排序。字段缺失（服务端未接线）时按未置顶/
+// 无标签/未归档兼容渲染，不报错。——
+let ticketSort="recent", lastTicketData={sources:[],tickets:[]};
+const ticketStateOrder=["queued","running","awaiting_approval","blocked","completed","failed"];
+function normalizeTicket(ticket){
+  ticket.pinned=ticket.pinned===true||ticket.pinned===1;
+  ticket.tags=Array.isArray(ticket.tags)?ticket.tags:[];
+  ticket.archived=ticket.archived===true||ticket.archived===1;
+  return ticket;
+}
+function sortTickets(tickets){
+  const rows=[...tickets];
+  if(ticketSort==="pinned")rows.sort((a,b)=>(b.pinned?1:0)-(a.pinned?1:0));
+  else if(ticketSort==="state")rows.sort((a,b)=>ticketStateOrder.indexOf(a.state)-ticketStateOrder.indexOf(b.state));
+  return rows;
+}
+const sortPick=make("select");
+sortPick.setAttribute("aria-label","工单排序");
+for(const [value,label] of [["recent","最近"],["pinned","已置顶"],["state","状态"]]){
+  const opt=make("option",label);opt.value=value;sortPick.append(opt);
+}
+sortPick.addEventListener("change",()=>{ticketSort=sortPick.value;paintTickets(lastTicketData);});
+const sortHost=$("ticket-panel")?.querySelector?.(".work-section-head");
+if(sortHost)sortHost.append(sortPick);
+async function ticketSet(ticket,action,body){
+  await ticketChange(ticket,async()=>{
+    const next=await api("/api/tickets/"+encodeURIComponent(ticket.id)+"/"+action,body);
+    if(next && typeof next==="object"){
+      if("pinned" in next)ticket.pinned=!!next.pinned;
+      if("tags" in next && Array.isArray(next.tags))ticket.tags=next.tags;
+      if("archived" in next)ticket.archived=!!next.archived;
+    }
+  });
+  paintTickets(lastTicketData);
+}
 function operationOptions(){
   return [["inventory","盘点目录"],["file","读取一个文件"]].map(([value,label])=>{
     const option=make("option",label);option.value=value;return option;
@@ -425,14 +474,41 @@ function displayArtifact(event, ticket){
   return details;
 }
 function renderTicket(ticket,rec){
+  normalizeTicket(ticket);
   const content=rec.data;
   const head=make("div",undefined,"work-card-head");
   const running=ticket.events.some(e=>["queued","running"].includes(e.state));
   const status=ticket.final?.status ?? (running?"处理中":"未结案");
   const statusText={completed:"已结案",partial:"部分完成",blocked:"受阻","处理中":"处理中","未结案":"未结案"};
   head.append(make("h3",ticket.title),make("span",statusText[status]||"状态未知","work-badge"));
+  if(ticket.pinned)head.append(make("span","work-badge ticket-pinned","置顶"));
+  if(ticket.archived)head.append(make("span","work-badge ticket-archived-badge","已归档"));
   const meta=make("div",undefined,"work-meta");
   meta.append(make("p","来源："+ticket.source),make("p","工单 "+ticket.id+" · 线程 "+ticket.thread+" · 工作员 "+ticket.worker));
+  // 置顶/归档控件 + 标签 chips（点 chip 移除，输入框加新标签；上限与校验在服务端）。
+  const controls=make("div",undefined,"work-actions ticket-controls");
+  controls.append(button(ticket.pinned?"取消置顶":"置顶",()=>void ticketSet(ticket,"pin",{})));
+  controls.append(button(ticket.archived?"取消归档":"归档",()=>{
+    if(ticket.archived){void ticketSet(ticket,"archive",{archived:false});return;}
+    if(window.confirm("归档后工单默认不再出现在列表里。要归档这条工单吗？"))void ticketSet(ticket,"archive",{});
+  }));
+  const tagInput=make("input");
+  tagInput.maxLength=24;tagInput.placeholder="加标签（≤24 字）";tagInput.setAttribute("aria-label","新标签");
+  const tagBtn=button("加标签",()=>{
+    const tag=tagInput.value.trim();
+    if(!tag)return;
+    if(ticket.tags.length>=8){ticketStatus("标签最多 8 个。");return;}
+    tagInput.value="";
+    if(!ticket.tags.includes(tag))void ticketSet(ticket,"tags",{tags:[...ticket.tags,tag]});
+  });
+  controls.append(tagInput,tagBtn);
+  const chips=make("div",undefined,"tag-chips");
+  ticket.tags.forEach((tag,index)=>{
+    const chip=make("button","tag-chip",tag);
+    chip.type="button";chip.title="点按移除标签";
+    chip.addEventListener("click",()=>void ticketSet(ticket,"tags",{tags:ticket.tags.filter((_,i)=>i!==index)}));
+    chips.append(chip);
+  });
   const items=make("ol",undefined,"work-events");
   for(const ev of ticket.events){
     const row=make("li",undefined,"ticket-event");
@@ -455,11 +531,15 @@ function renderTicket(ticket,rec){
     }
     items.append(row);
   }
-  const children=[head,meta,items];
+  const children=[head,meta,controls];
+  if(ticket.tags.length)children.push(chips);
+  children.push(items);
   if(ticket.final){
     children.push(make("p","结案回执 "+ticket.final.messageId+" · "+ticket.final.evidence.length+" 个阶段，状态以逐项证据为准。","work-meta"));
   }
   content.replaceChildren(...children);
+  // 已归档灰化：宿主环境有 style 才置透明度（静态桩无 style 时只保留「已归档」徽标）。
+  if(rec.element.style)rec.element.style.opacity=ticket.archived?"0.6":"";
   rec.form.hidden=!!ticket.final;
   rec.finish.hidden=!!ticket.final || running || !ticket.events.length;
   rec.finish.disabled=pendingTickets.has(ticket.id);
@@ -504,7 +584,8 @@ function createTicketCard(ticket){
   return rec;
 }
 function paintTickets(data){
-  const sources=data.sources || [], tickets=data.tickets || [];
+  lastTicketData={sources:data.sources || [],tickets:(data.tickets || []).map(normalizeTicket)};
+  const sources=lastTicketData.sources, tickets=sortTickets(lastTicketData.tickets);
   $("ticket-panel").hidden=!sources.length && !tickets.length;
   $("ticket-form").hidden=!sources.length;
   const key=JSON.stringify(sources);

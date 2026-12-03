@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS tickets(
  items TEXT, pending TEXT, final TEXT, checkpoint TEXT, error TEXT,
  attempt INTEGER NOT NULL DEFAULT 0, recall TEXT, previous_response_id TEXT,
  worker TEXT, source TEXT, scope_hash TEXT, title TEXT, thread TEXT, artifact TEXT,
+ pinned INTEGER, tags TEXT, archived INTEGER,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ticket_room ON tickets(room_id);
@@ -51,6 +52,7 @@ CREATE TABLE IF NOT EXISTS messages(
  id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id), bot_id TEXT,
  role TEXT NOT NULL CHECK(role IN ('user','assistant')), text TEXT NOT NULL,
  created_at TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tickets(id),
+ reply_to_id TEXT, is_fork INTEGER, attachments TEXT,
  UNIQUE(task_id, role)
 );
 CREATE INDEX IF NOT EXISTS message_room ON messages(room_id);
@@ -277,6 +279,17 @@ export async function openLedger({ dataDir }) {
   const now = new Date().toISOString();
   try {
     await migrateLegacy(db, dataDir, now);
+    // 工单管理面（W4）守卫式补列：ALTER 前查 pragma_table_info（W3 chat_summaries 先例）。
+    // 新库由上方 DDL 直接建齐；这里只为老库补：tickets 置顶/标签/归档，messages 回复引用/分叉/附件。
+    const ensureColumns = (table, columns) => {
+      for (const [name, decl] of columns) {
+        if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name=?').get(table, name)) {
+          db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + name + ' ' + decl);
+        }
+      }
+    };
+    ensureColumns('tickets', [['pinned', 'INTEGER'], ['tags', 'TEXT'], ['archived', 'INTEGER']]);
+    ensureColumns('messages', [['reply_to_id', 'TEXT'], ['is_fork', 'INTEGER'], ['attachments', 'TEXT']]);
   } finally {
     db.close();
   }

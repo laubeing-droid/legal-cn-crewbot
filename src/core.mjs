@@ -26,14 +26,15 @@ const sha256 = value => createHash('sha256').update(value).digest('hex')
 const TASK_FIELDS = `id, request_id requestId, kind, room_id roomId, bot_id botId, goal text, state status, attempt,
   final result, error, block_reason blockReason, created_at createdAt, updated_at updatedAt,
   (SELECT l.to_id FROM ticket_links l WHERE l.from_id=tickets.id AND l.relation='handoff' LIMIT 1) sourceTaskId`
-const MSG_FIELDS = `id, bot_id botId, role, text, created_at createdAt, task_id taskId`
+const MSG_FIELDS = `id, bot_id botId, role, text, created_at createdAt, task_id taskId, reply_to_id replyToId, is_fork isFork, attachments`
+const parseMaybeJson = value => { try { return JSON.parse(value) } catch { return null } }
 const DDL = LEDGER_DDL
 
 /**
  * One server process must own the database. The adapter receives a stable operationId,
  * the same saved conversation snapshot on retry, and explicit checkpoint support.
  */
-export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs = 120_000 }) {
+export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs = 120_000, commitAttachments = null }) {
   if (!Array.isArray(bots) || !bots.length || bots.length > 100 || typeof run !== 'function') {
     throw new TypeError('bots 与 run 必填，bots 上限为 100')
   }
@@ -129,7 +130,8 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
   }
   function createGroup({ name, members } = {}) {
     assertOpen()
-    name = tidy(name, 100, '群名不能为空或过长')
+    // Grok §1.2②33：建群允许名称留空——缺省「未命名群聊」，首条消息落账时起名（见 submit）。
+    name = name === undefined || name === null || name === '' ? '未命名群聊' : tidy(name, 100, '群名不能为空或过长')
     if (!Array.isArray(members) || !members.length || members.length > 20 || members.some(id => !roster.has(id))) {
       fail(400, '请选择 1 至 20 位现有机器人')
     }
@@ -146,7 +148,7 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
     const room = roomByID(id)
     if (!room) return null
     const messages = db.prepare('SELECT ' + MSG_FIELDS + ' FROM messages WHERE room_id=? ORDER BY rowid DESC LIMIT ?')
-      .all(id, LIMITS.page).reverse().map(row => ({ ...row }))
+      .all(id, LIMITS.page).reverse().map(row => ({ ...row, ...(row.attachments ? { attachments: parseMaybeJson(row.attachments) } : {}) }))
     const tasks = db.prepare('SELECT ' + TASK_FIELDS + " FROM tickets WHERE room_id=? AND kind='chat' ORDER BY rowid DESC LIMIT ?")
       .all(id, LIMITS.page).map(row => ({ ...row }))
     return { ...room, messages, tasks }
@@ -159,7 +161,7 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
     })
   }
 
-  function submit({ roomId, botId, text, requestId, sourceTaskId } = {}) {
+  function submit({ roomId, botId, text, requestId, sourceTaskId, replyToId, isFork, attachments } = {}) {
     assertOpen()
     text = tidy(text, LIMITS.text, '消息不能为空或超过 16000 字符')
     if (typeof requestId !== 'string' || !REQUEST_ID.test(requestId)) fail(400, '请求编号无效')
@@ -173,7 +175,28 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
       const source=getTask(sourceTaskId)
       if(!source||source.roomId!==roomId||room.kind!=='group'||source.status!=='completed'||source.botId===botId) fail(400,'只可把本群的已完成任务交给另一位群成员')
     }
-    let fresh = false
+    // Grok §1.2③42：回复元数据——replyToId 指向本会话内的一条消息；isFork:true 以被引消息
+    // 所在工单为根开新线程，否则挂原线程（followup 链指向被引工单，链机制不变）。
+    let quoted = null
+    if (replyToId !== undefined && replyToId !== null) {
+      if (typeof replyToId !== 'string' || replyToId.length > 64) fail(400, '被引消息编号无效')
+      quoted = db.prepare('SELECT id, room_id, task_id FROM messages WHERE id=?').get(replyToId)
+      if (!quoted || quoted.room_id !== room.id) fail(400, '被引消息不在本会话')
+    }
+    const fork = isFork === true
+    if (fork && !quoted) fail(400, '分叉须引用一条消息')
+    // Grok §1.2③42：附件先暂存后提交——提交体带 attachments:[stagedId,...]，
+    // 落账事务里 commit 并把元信息挂到本条用户消息。上限 8 个，编号形状先校验。
+    let attachList = null
+    if (attachments !== undefined && attachments !== null) {
+      if (!Array.isArray(attachments) || attachments.length > 8 ||
+          attachments.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id))) fail(400, '附件清单无效')
+      if (attachments.length) {
+        if (typeof commitAttachments !== 'function') fail(503, '附件暂存服务未就绪')
+        attachList = attachments
+      }
+    }
+    let fresh = false, renamed = null, attachMeta = null
     const task = transaction(() => {
       // 同参防重：四入口共用 request_id UNIQUE；群发成员以 batch: 前缀占位。
       if(db.prepare(`SELECT 1 FROM tickets WHERE request_id LIKE 'batch:'||?||':%' AND kind='chat'`).get(requestId)) fail(409,'请求编号已经用于其他消息')
@@ -187,17 +210,35 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
       }
       const id = randomUUID()
       const stamp = now()
+      const firstMessage = !db.prepare('SELECT 1 FROM messages WHERE room_id=? LIMIT 1').get(room.id)
       db.prepare(`
         INSERT INTO tickets(id,request_id,kind,bot_id,room_id,goal,state,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued',?,?)
       `).run(id, requestId, 'chat', botId, room.id, text, stamp, stamp)
       if(sourceTaskId){
         db.prepare(`INSERT INTO ticket_links(from_id,to_id,relation,created_at) VALUES(?,?,'handoff',?)`).run(id,sourceTaskId,stamp)
+      }else if(quoted){
+        // 回复/分叉：followup 链指向被引消息所在工单——不 isFork 挂原线程，isFork 以它为根开新线程。
+        db.prepare(`INSERT INTO ticket_links(from_id,to_id,relation,created_at) VALUES(?,?,'followup',?)`).run(id,quoted.task_id,stamp)
       }else{
         // 聊天追问：同房最新已完成工单 → followup 链（上下文由 captureHistory 自动携带）。
         const last = db.prepare(`SELECT id FROM tickets WHERE kind='chat' AND room_id=? AND state='completed' ORDER BY rowid DESC LIMIT 1`).get(room.id)
         if(last) db.prepare(`INSERT INTO ticket_links(from_id,to_id,relation,created_at) VALUES(?,?,'followup',?)`).run(id,last.id,stamp)
       }
-      db.prepare(`INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)`).run(randomUUID(), room.id, text, stamp, id)
+      if (attachList) {
+        attachMeta = attachList.map(stagedId => {
+          const meta = commitAttachments(stagedId, id)
+          return { path: meta.path, sha256: meta.sha256, name: meta.name, bytes: meta.bytes }
+        })
+      }
+      db.prepare(`INSERT INTO messages(id,room_id,bot_id,role,text,created_at,task_id,reply_to_id,is_fork,attachments)
+        VALUES(?,?,NULL,'user',?,?,?,?,?,?)`)
+        .run(randomUUID(), room.id, text, stamp, id, quoted ? quoted.id : null, fork ? 1 : 0,
+          attachMeta === null ? null : JSON.stringify(attachMeta))
+      // Grok §1.2②33：留空群名的第一条消息在同一事务里把房间名改为消息前 20 字。
+      if (room.kind === 'group' && room.name === '未命名群聊' && firstMessage) {
+        renamed = { roomId: room.id, name: text.slice(0, 20) }
+        db.prepare('UPDATE rooms SET name=?,updated_at=? WHERE id=?').run(renamed.name, stamp, room.id)
+      }
       // B6 发送四步账：用户消息提交即落 outbox 行（queued）；202 返回时由服务器置 sent，
       // 回声到手机端由手机回执 acked，会话展开回执 read。重发沿用同 request_id 走上面防重，不新增行。
       db.prepare(`INSERT INTO message_outbox(id,room_id,from_bot,body_hash,nonce,task_id,state,created_at,updated_at)
@@ -214,10 +255,14 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
       // 事件在落账事务提交之后发出（events 用独立连接，事务内发会被写锁卡死）。
       emit('task.state', { taskId: task.id, roomId: room.id, botId: task.botId, state: 'queued' })
       if (task.outboxId) emit('outbox.updated', { id: task.outboxId, roomId: room.id, fromBot: 'user', taskId: task.id, state: 'queued' })
-      emit('message.created', { roomId: room.id, taskId: task.id, botId: null, role: 'user', text })
+      emit('message.created', { roomId: room.id, taskId: task.id, botId: null, role: 'user', text,
+        ...(quoted ? { replyToId: quoted.id } : {}), ...(fork ? { isFork: true } : {}),
+        ...(attachMetaEvent(attachMeta)) })
+      if (renamed) emit('room.renamed', renamed)
     }
     return task
   }
+  const attachMetaEvent = meta => meta ? { attachments: meta } : {}
 
   function submitMany({roomId,botIds,text,requestId}={}){
     assertOpen()
@@ -250,7 +295,8 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
         link.run(id,anchorId,stamp)
         rows.push(getTask(id))
       })
-      db.prepare(`INSERT INTO messages VALUES(?,?,NULL,'user',?,?,?)`).run(randomUUID(),roomId,text,stamp,anchorId)
+      db.prepare(`INSERT INTO messages(id,room_id,bot_id,role,text,created_at,task_id) VALUES(?,?,NULL,'user',?,?,?)`)
+        .run(randomUUID(),roomId,text,stamp,anchorId)
       // B6：群发也是一次用户消息提交，锚点工单记一行发送账（queued，202 置 sent）。
       db.prepare(`INSERT INTO message_outbox(id,room_id,from_bot,body_hash,nonce,task_id,state,created_at,updated_at)
         VALUES(?,?,'user',?,?,?,'queued',?,?)`)
@@ -444,7 +490,8 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
           WHERE id=? AND attempt=? AND state IN ('running','stopping')
         `).run(output, stamp, id, attempt).changes
         if (changed) {
-          db.prepare(`INSERT INTO messages VALUES(?,?,?,'assistant',?,?,?)`).run(randomUUID(), row.room_id, row.bot_id, output, stamp, id)
+          db.prepare(`INSERT INTO messages(id,room_id,bot_id,role,text,created_at,task_id) VALUES(?,?,?,'assistant',?,?,?)`)
+            .run(randomUUID(), row.room_id, row.bot_id, output, stamp, id)
           // message_outbox：发出的账单独记，送达与否是另一本账。
           outboxId = randomUUID()
           db.prepare(`INSERT INTO message_outbox(id,room_id,from_bot,body_hash,nonce,task_id,state,created_at,updated_at)

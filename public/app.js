@@ -34,7 +34,14 @@ function revive(key) {
   } catch {}
   return new Map();
 }
-for (const [key, value] of revive("pangdun-drafts")) if (value && typeof value === "object") drafts.set(key, {text:String(value.text ?? ""), to:String(value.to ?? "")});
+for (const [key, value] of revive("pangdun-drafts")) if (value && typeof value === "object") drafts.set(key, {
+  text:String(value.text ?? ""), to:String(value.to ?? ""),
+  // Grok §1.2③42：草稿条目扩展回复引用与附件暂存（重启找回）。
+  ...(typeof value.replyToId === "string" && value.replyToId ? {replyToId: value.replyToId, replyQuote: String(value.replyQuote ?? "")} : {}),
+  ...(value.isFork === true ? {isFork: true} : {}),
+  ...(typeof value.taskId === "string" && value.taskId ? {taskId: value.taskId} : {}),
+  ...(Array.isArray(value.attachments) ? {attachments: value.attachments.filter((a)=>a && typeof a.stagedId === "string")} : {}),
+});
 // B6 四步账：prepared → queued（POST 发出）→ sent（服务端 202）→ delivered（SSE 回声）；
 // 失败/超 30 秒未 sent 标 unsent（未送达红点），原文留输入框，重发沿用同一 requestId。
 for (const [key, value] of revive("pangdun-pending")) {
@@ -117,6 +124,8 @@ function loginView(message = "") {
   for (const id of ["contacts","groups","messages","pending","tasks","recipient","member-picker","streams","new-chat-bot"]) $(id).replaceChildren();
   for (const id of ["compose-error","group-error","room-name","room-meta","room-avatar","route-hint","presence"]) $(id).textContent = "";
   $("draft").value = "";
+  quoteBar.replaceChildren(); quoteBar.hidden = true;
+  attachBar.replaceChildren(); attachBar.hidden = true;
   $("group-form").reset();
   if ($("group-dialog").open) $("group-dialog").close();
   $("chat").hidden = true; $("placeholder").hidden = false;
@@ -132,7 +141,7 @@ function loginView(message = "") {
 }
 
 function botLabel(id) { return byId.get(id)?.name || id || "机器人"; }
-function avatar(name, isGroup) { return isGroup ? "群" : Array.from(name.trim())[0] || "聊"; }
+function avatar(name, isGroup, bot) { if (!isGroup && bot?.avatar) return bot.avatar; return isGroup ? "群" : Array.from(name.trim())[0] || "聊"; }
 function makeOption(value,label) { const opt = make("option","",label); opt.value=value; return opt; }
 
 function dotFor(state) {
@@ -166,7 +175,7 @@ function directory(force = false) {
       if (room.id === roomId) b.setAttribute("aria-current","true");
       const dot = roomDot(room, kind);
       if (dot) b.append(dot);
-      b.append(make("span","avatar",avatar(room.name,kind === "group")), label);
+      b.append(make("span","avatar",avatar(room.name,kind === "group", kind === "group" ? undefined : byId.get(room.members[0]))), label);
       const count = unread.get(room.id);
       if (count) b.append(make("span","unread-badge",String(count)));
       b.addEventListener("click", () => selectRoom(room.id));
@@ -243,13 +252,33 @@ function settlePresence(botId) {
   }, 8000));
 }
 
+// Grok §1.2⑥77：工单因 stopping/stopped/interrupted 中断且中断时有 pending 写入
+// （blockReason==='mutation_uncertain' 或步进账尾部还有 running 步骤）→ turn_lost 标记。
+// 数据源只用现有 state/status 与 block_reason/plan，不新增后端字段。
+const TURN_LOST_TEXT = "turn_lost · 本轮中断，结果待查";
+function turnLost(task) {
+  const s = task.state || task.status;
+  if (!["stopping","stopped","interrupted"].includes(s)) return false;
+  if (task.blockReason === "mutation_uncertain") return true;
+  const steps = Array.isArray(task.plan) ? task.plan : Array.isArray(task.items) ? task.items : [];
+  return steps.length > 0 && steps.at(-1)?.state === "running";
+}
+// Grok §1.2⑦87：通知内存去重——key=taskId+kind，上限 256，超出淘汰最旧；命中不重复弹。
+const notifySeen = new Map();
+function notifyOnce(key) {
+  if (notifySeen.has(key)) return false;
+  notifySeen.set(key, true);
+  if (notifySeen.size > 256) notifySeen.delete(notifySeen.keys().next().value);
+  return true;
+}
+
 function roomHeader(room) {
   const isGroup = room.kind === "group";
   $("room-work").setAttribute("href","/work?room="+encodeURIComponent(room.id)+(isGroup?"":"&bot="+encodeURIComponent(room.members[0])));
   $("team-work").hidden=!isGroup;
   $("team-work").setAttribute("href","/team?room="+encodeURIComponent(room.id));
   $("room-name").textContent = room.name;
-  $("room-avatar").textContent = avatar(room.name,isGroup);
+  $("room-avatar").textContent = avatar(room.name,isGroup, !isGroup && byId.get(room.members[0]));
   const bot = !isGroup && byId.get(room.members[0]);
   $("room-meta").textContent = isGroup ? room.members.map(botLabel).join("、") : [bot?.role,bot?.backend,bot?.model].filter(Boolean).join(" · ") || "私聊";
   const select = $("recipient");
@@ -270,8 +299,125 @@ function roomHeader(room) {
 
 function snapshotDraft() {
   if (roomId) {
-    drafts.set(roomId, {text:$("draft").value,to:$("recipient").value});
+    const prev = drafts.get(roomId) || {};
+    drafts.set(roomId, {text:$("draft").value,to:$("recipient").value,
+      ...(prev.replyToId ? {replyToId: prev.replyToId, replyQuote: String(prev.replyQuote ?? "")} : {}),
+      ...(prev.isFork ? {isFork: true} : {}),
+      ...(prev.taskId ? {taskId: prev.taskId} : {}),
+      ...(Array.isArray(prev.attachments) && prev.attachments.length ? {attachments: prev.attachments} : {})});
     persist();
+  }
+}
+
+// —— Grok §1.2③42：回复引用条 + 附件暂存条。动态插进 composer（不改 index.html）；
+// 静态桩没有 insertBefore 时退回 append。——
+const quoteBar = make("div","reply-quote");
+const attachBar = make("div","attach-bar");
+quoteBar.hidden = true; attachBar.hidden = true;
+const insertOrAppend = (parent, node, anchor) => {
+  if (typeof parent.insertBefore === "function" && anchor) parent.insertBefore(node, anchor);
+  else parent.append(node);
+};
+insertOrAppend($("composer"), quoteBar, $("handoff"));
+insertOrAppend($("composer"), attachBar, $("handoff"));
+
+function setReply(roomKey, patch) {
+  const prev = drafts.get(roomKey) || {};
+  if (!patch) { delete prev.replyToId; delete prev.replyQuote; delete prev.isFork; }
+  else {
+    prev.replyToId = patch.replyToId;
+    prev.replyQuote = String(patch.replyQuote ?? "").slice(0, 400);
+    prev.isFork = patch.isFork === true;
+  }
+  drafts.set(roomKey, prev);
+  persist(); paintQuote();
+}
+function paintQuote() {
+  const entry = roomId ? drafts.get(roomId) : null;
+  const q = entry && entry.replyToId ? entry : null;
+  quoteBar.replaceChildren();
+  quoteBar.hidden = !q;
+  if (!q) return;
+  const head = make("p","quote-title",(q.isFork ? "在线程中回复" : "回复") + "：" + String(q.replyQuote ?? "").slice(0, 80));
+  const pre = make("pre","quote-text",String(q.replyQuote ?? ""));
+  const cancel = make("button","quiet","取消引用");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => setReply(roomId, null));
+  quoteBar.append(head, pre, cancel);
+}
+
+// —— Grok §1.2③42：附件先暂存后提交。选文件即逐个 stage（base64 JSON，≤20MiB），
+// 进度列在草稿上方；发送时随 chat 提交带 stagedId 列表。——
+const ATTACHMENT_MAX = 20 * 1024 * 1024;
+const ATTACHMENTS_PER_MESSAGE = 8;
+const filePick = make("input");
+filePick.setAttribute("type","file");
+filePick.setAttribute("multiple","multiple");
+filePick.setAttribute("aria-label","选择要发送的附件");
+filePick.hidden = true;
+filePick.addEventListener("change", () => {
+  const files = [...(filePick.files || [])];
+  filePick.value = "";
+  for (const file of files) void stageOne(file);
+});
+const attachBtn = make("button","quiet","+ 附件");
+attachBtn.type = "button";
+attachBtn.setAttribute("aria-label","添加附件");
+attachBtn.addEventListener("click", () => filePick.click());
+insertOrAppend($("composer"), attachBtn, $("send"));
+$("composer").append(filePick);
+
+function bytesToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+async function stageOne(file) {
+  if (!roomId) return;
+  const roomKey = roomId; // 上传期间可能切会话：暂存归属锁定发起时的会话
+  if (file.size > ATTACHMENT_MAX) { $("compose-error").textContent = "「" + file.name + "」超过 20MiB 上限，未上传。"; return; }
+  const draft = drafts.get(roomKey) || {};
+  const attachments = [...(draft.attachments || [])];
+  if (attachments.length >= ATTACHMENTS_PER_MESSAGE) { $("compose-error").textContent = "一条消息最多带 " + ATTACHMENTS_PER_MESSAGE + " 个附件。"; return; }
+  const pending = {name: file.name, bytes: file.size, stagedId: null};
+  attachments.push(pending);
+  drafts.set(roomKey, {...draft, attachments});
+  persist(); paintAttach();
+  try {
+    if (typeof Blob !== "function" || typeof file.arrayBuffer !== "function" || typeof btoa !== "function") throw new Error("此环境无法读取文件。");
+    const staged = await api("/api/attachments/stage", {name: file.name, dataBase64: bytesToBase64(await file.arrayBuffer())});
+    pending.stagedId = staged.stagedId;
+    if (typeof staged.name === "string" && staged.name) pending.name = staged.name;
+    if (Number.isFinite(staged.bytes)) pending.bytes = staged.bytes;
+    persist(); paintAttach();
+  } catch (e) {
+    const rest = (drafts.get(roomKey)?.attachments || []).filter((a) => a !== pending);
+    const d = drafts.get(roomKey) || {};
+    if (rest.length) d.attachments = rest; else delete d.attachments;
+    drafts.set(roomKey, d);
+    persist(); paintAttach();
+    $("compose-error").textContent = "附件未上传：" + e.message;
+  }
+}
+function paintAttach() {
+  const list = roomId ? (drafts.get(roomId)?.attachments || []) : [];
+  attachBar.replaceChildren();
+  attachBar.hidden = !list.length;
+  for (const [index, item] of list.entries()) {
+    const row = make("div","attach-row");
+    row.append(make("span","attach-name",(item.stagedId ? "已暂存 · " : "上传中 · ") + item.name + " · " + (item.bytes ?? "?") + " 字节"));
+    const drop = make("button","quiet","移除");
+    drop.type = "button";
+    drop.addEventListener("click", () => {
+      const d = drafts.get(roomId) || {};
+      const rest = (d.attachments || []).filter((_, i) => i !== index);
+      if (rest.length) d.attachments = rest; else delete d.attachments;
+      drafts.set(roomId, d);
+      persist(); paintAttach();
+    });
+    row.append(drop);
+    attachBar.append(row);
   }
 }
 
@@ -289,6 +435,7 @@ function selectRoom(id) {
   $("recipient").value="";
   $("draft").value=drafts.get(id)?.text || "";
   roomHeader(room); displayHandoff(); directory();
+  paintQuote(); paintAttach();
   $("messages").replaceChildren(make("p","empty","正在加载会话…"));
   $("streams").replaceChildren();
   $("tasks").replaceChildren();
@@ -347,7 +494,44 @@ function renderRoom(room, newRoom = false) {
       const dot = entry ? dotFor(entry.state) : null;
       if (dot) meta.append(" ", dot);
     }
-    node.append(meta,make("div","bubble",m.text));
+    node.append(meta);
+    // Grok §1.2③42：被引消息以引用块渲染在回复上方。
+    if (m.replyToId) {
+      const quoted = messages.find((x) => x.id === m.replyToId);
+      if (quoted) node.append(make("blockquote","quote-block",(quoted.role === "user" || ["user","owner","human","你"].includes(quoted.author) ? "你" : botLabel(quoted.botId || quoted.author)) + "：" + quoted.text));
+    }
+    node.append(make("div","bubble",m.text));
+    // Grok §1.2③42：消息落账的附件渲染为下载链接（走 /api/attachments/:ticketId/:name）。
+    if (Array.isArray(m.attachments) && m.attachments.length) {
+      const list = make("ul","attachment-list");
+      for (const item of m.attachments) {
+        const segs = String(item?.path || "").split("/");
+        const tid = segs.shift();
+        if (!tid || !segs.length) continue;
+        const row = make("li","attachment-row");
+        const link = make("a","work-link","附件：" + (item.name || segs.join("/")));
+        link.href = "/api/attachments/" + encodeURIComponent(tid) + "/" + segs.map(encodeURIComponent).join("/");
+        link.setAttribute("download", item.name || segs.at(-1));
+        row.append(link);
+        if (Number.isFinite(item.bytes)) row.append(make("small",""," · " + item.bytes + " 字节"));
+        list.append(row);
+      }
+      if (list.childNodes.length) node.append(list);
+    }
+    // Grok §1.2③42：每条消息两个轻量动作——回复 / 在线文中回复（引用随草稿提交）。
+    if (m.id) {
+      const replyGo = make("select","reply-go");
+      replyGo.setAttribute("aria-label","回复这条消息");
+      replyGo.append(makeOption("","回复…"), makeOption("reply","回复"), makeOption("thread","在线程中回复"));
+      replyGo.addEventListener("change", () => {
+        const mode = replyGo.value;
+        replyGo.value = "";
+        if (!mode || !roomId) return;
+        setReply(roomId,{replyToId: m.id, replyQuote: m.text, isFork: mode === "thread"});
+        $("draft").focus();
+      });
+      node.append(replyGo);
+    }
     if(!mine && room.kind==="group" && room.members.includes(authorId)){
       const reply=make("button","quiet reply-button","回复 "+who);
       reply.type="button";
@@ -380,6 +564,7 @@ function renderRoom(room, newRoom = false) {
     const card=make("article","task"); const head=make("div","task-header");
     const title=make("span","task-status",botLabel(task.botId) + " · " + (statuses[s] || s || "未知状态"));
     head.append(title);
+    if (turnLost(task)) head.append(make("span","turn-lost",TURN_LOST_TEXT));
     const action=["running","queued"].includes(s) ? "stop" : ["stopped","failed","interrupted","uncertain","blocked"].includes(s) ? "resume" : "";
     if (action) {
       const button=make("button","quiet",action === "stop" ? "停手" : "续办");
@@ -403,6 +588,7 @@ function renderRoom(room, newRoom = false) {
     const card=make("article","task");
     const awaiting = task.state==="awaiting_approval" && task.approval;
     card.append(make("p","task-status",botLabel(task.botId)+" · "+(awaiting?"需要你审批":task.state==="completed"?"已交付":statuses[task.state]??task.state)));
+    if (turnLost(task)) card.append(make("p","turn-lost",TURN_LOST_TEXT));
     card.append(make("p","",task.goal));
     if(awaiting && Crew){
       // C3：审批卡进聊天流（与工作台共享同一卡面片段）。
@@ -466,7 +652,8 @@ function paintPending() {
     if (e.state === "sent" && serverUserTexts.has(e.text)) continue;
     const node = make("article", "msg mine");
     node.dataset.requestId = key;
-    const label = e.state === "unsent" ? (e.rejected ? "发送失败" : "未送达 · 可能已发出") : (sendStates[e.state] || e.state);
+    // Grok §1.2⑥77：「已发出但无确认」改标 no_ack（纯标签替换，账目结构不动）。
+    const label = e.state === "unsent" ? (e.rejected ? "发送失败" : "no_ack · 已发出，未获确认") : (sendStates[e.state] || e.state);
     const meta = make("p", "meta", "你 · " + label);
     const dot = dotFor(e.state);
     if (dot) meta.append(" ", dot);
@@ -592,6 +779,7 @@ function onOutbox(payload) {
   directory();
 }
 function notifyDone(payload, text) {
+  if (!notifyOnce(payload.taskId + "|task.completed")) return; // 通知去重：同任务同类别只弹一次
   const bot = byId.get(payload.botId);
   if (!bot?.notify) return;
   if (typeof Notification !== "function" || Notification.permission !== "granted") return;
@@ -765,14 +953,15 @@ async function refresh() {
   } finally { busy=false; }
 }
 
-// C3：聊天流内审批三动作。「始终允许」= 常设授权（管后续同类）+ 放行本单。
+// C3：聊天流内审批三动作。「始终允许（自动运行）」= 打开岗位级总开关 + 放行本单。
 async function chatApproval(task, body) {
   await api("/api/work/"+encodeURIComponent(task.id)+"/approval", body);
   await Promise.all([pollRoom(), refresh()]);
 }
 async function chatStanding(task) {
-  // run_command 的常设授权绑定具体命令原文；文件类不带 scope（按工作区）。
-  await api(Crew.endpoints.standingGrants, {botId: task.botId, actionClass: task.approval.call?.name, scope: task.approval.call?.args?.command});
+  if (!window.confirm("打开「" + botLabel(task.botId) + "」自动运行：该岗位所有动作将自动执行（含外发与删除），结果不明时仍会停下等你查实。可随时在岗位页关闭。")) return;
+  const roster = await api("/api/bots");
+  await api("/api/bots", { revision: roster.revision, bot: { id: task.botId, auto_run: true }, requestId: "auto-" + Date.now() + "-" + Math.floor(Math.random() * 1e9) });
   await chatApproval(task, {approvalId: task.approval.approvalId, argHash: task.approval.argHash, allow: true});
 }
 
@@ -805,7 +994,11 @@ async function postEntry(entry, button) {
   if (button) button.disabled = true;
   try {
     const task = await api("/api/rooms/" + encodeURIComponent(entry.roomId) + "/messages",
-      {text: entry.text, ...(entry.botId ? {botId: entry.botId} : {}), ...(entry.sourceTaskId ? {sourceTaskId: entry.sourceTaskId} : {}), requestId: entry.requestId});
+      {text: entry.text, ...(entry.botId ? {botId: entry.botId} : {}), ...(entry.sourceTaskId ? {sourceTaskId: entry.sourceTaskId} : {}),
+       // Grok §1.2③42：回复/分叉与附件暂存号随发送提交。
+       ...(entry.replyToId ? {replyToId: entry.replyToId, isFork: entry.isFork === true} : {}),
+       ...(Array.isArray(entry.attachments) && entry.attachments.length ? {attachments: entry.attachments.map((a)=>a.stagedId).filter(Boolean)} : {}),
+       requestId: entry.requestId});
     if (task?.id) entry.taskId = task.id;
     if (typeof task?.outboxId === "string") entry.outboxId = task.outboxId;
     // 202 是本次请求的权威回执：即便 sweep 先标了 unsent（响应慢于 30 秒），也回到 sent。
@@ -848,13 +1041,18 @@ async function sendCurrent() {
   if(sourceTaskId && (!botId || botId===handoffs.get(id)?.botId)){
     $("compose-error").textContent="请选择另一位群成员接手。";return;
   }
+  // Grok §1.2③42：引用与附件暂存随本条发送；发送成功后清掉（服务端已在落账事务里提交附件）。
+  const draftMeta = drafts.get(id) || {};
+  const reply = draftMeta.replyToId ? {replyToId: draftMeta.replyToId, replyQuote: draftMeta.replyQuote || "", isFork: draftMeta.isFork === true} : {};
+  const stagedAttachments = (Array.isArray(draftMeta.attachments) ? draftMeta.attachments : []).filter((a)=>a && a.stagedId);
   // 同文重发沿用原编号：找本会话最近一条还没送达、内容一致的账目。
   let previous = null;
   for (const [, e] of ledger) {
     if (e.roomId === id && e.text === text && e.botId === botId && e.sourceTaskId === sourceTaskId && e.state !== "delivered") previous = e;
   }
   const key=previous ? previous.requestId : requestId();
-  const entry=previous || {requestId:key, roomId:id, text, botId, sourceTaskId, taskId:null, outboxId:null, state:"prepared", at:Date.now()};
+  const entry=previous || {requestId:key, roomId:id, text, botId, sourceTaskId, taskId:null, outboxId:null, state:"prepared", at:Date.now(),
+    ...reply, ...(stagedAttachments.length ? {attachments: stagedAttachments} : {})};
   ledger.set(key,entry);
   persist();
   paintPending();
@@ -873,6 +1071,12 @@ async function sendCurrent() {
       } else if (drafts.get(id)?.text.trim()===text && roomId!==id) {
         drafts.set(id,{...drafts.get(id),text:""}); persist();
       }
+      const d=drafts.get(id);
+      if (d && (d.replyToId || d.attachments)) {
+        delete d.replyToId; delete d.replyQuote; delete d.isFork; delete d.attachments;
+        drafts.set(id,d); persist();
+      }
+      paintQuote(); paintAttach();
       if(handoffs.get(id)?.id===sourceTaskId)handoffs.delete(id);
       if(roomId===id){displayHandoff();await pollRoom();}
     }
@@ -882,6 +1086,7 @@ $("composer").addEventListener("submit",(e)=>{e.preventDefault(); void sendCurre
 
 $("new-group").addEventListener("click",()=>{
   $("group-form").reset(); $("group-error").textContent="";
+  $("group-name").required = false; // Grok §1.2②33：建群允许名称留空，首条消息起名
   $("member-picker").replaceChildren(...[...byId.values()].map((bot)=>{
     const node=make("label"); const box=make("input");
     box.type="checkbox"; box.value=bot.id; box.name="members";
@@ -895,14 +1100,14 @@ $("group-form").addEventListener("submit",async (e)=>{
   if ($("create-group").disabled) return;
   const name=$("group-name").value.trim(), members=new FormData(e.target).getAll("members"), generation=epoch;
   $("group-error").textContent="";
-  if (!name || members.length<2) { $("group-error").textContent="请输入群名，并至少选择两个机器人。"; return; }
+  if (members.length<2) { $("group-error").textContent="请至少选择两个机器人；群名可留空，由首条消息起名。"; return; }
   $("create-group").disabled=true;
   try {
-    const created=await api("/api/groups",{name,members});
+    const created=await api("/api/groups",{name: name || "未命名群聊", members});
     if (generation!==epoch) return;
     const group=created.room || created;
     if (!group.id) throw new Error("建群已返回，但未收到群编号。请刷新列表后再决定是否重试。");
-    if (!rooms.some((r)=>r.id===group.id)) rooms.push({id:group.id, name, members, kind:"group"});
+    if (!rooms.some((r)=>r.id===group.id)) rooms.push({id:group.id, name: group.name || name || "未命名群聊", members, kind:"group"});
     if ($("group-dialog").open) $("group-dialog").close();
     selectRoom(group.id);
     void refresh();

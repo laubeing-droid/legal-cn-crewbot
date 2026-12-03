@@ -228,14 +228,13 @@ const [dataDir, requestId] = process.argv.slice(2)
 const dbPath = await openLedger({ dataDir })
 const root = join(dataDir, 'crewbot-workspaces')
 await mkdir(root, { recursive: true, mode: 0o700 })
-const bots = validateBots([{ id: 'chief', name: '胖蹲', role: '合成调度', backend: 'synthetic', primary: true, tools: ['read_file', 'create_file'] }], true)
+const bots = validateBots([{ id: 'chief', name: '胖蹲', role: '合成调度', backend: 'synthetic', primary: true, auto_run: true, tools: ['read_file', 'create_file'] }], true)
 const crew = openCrew({
   dbPath, root, bots,
   tool: () => new Promise(() => {}),
   model: async () => ({ call: { id: 'sc2-pending-write', name: 'create_file', args: { path: 'sc2-artifact.txt', content: '重启验收情形2：写入在途即断电。' } }, responseId: 'resp-sc2' }),
   emit: () => {},
 })
-await crew.grantStanding({ botId: 'chief', action: 'create_file' })
 const task = crew.submit({ botId: 'chief', goal: '重启验收情形2：工作单执行中，写入在途即断电。', requestId })
 const deadline = Date.now() + 10000
 for (;;) {

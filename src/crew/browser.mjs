@@ -10,6 +10,8 @@ import { join } from 'node:path';
 // browser_open/browser_read 归类 read 可重放；click/fill/submit 归类 command=never_auto。
 const TIMEOUT = 20_000;
 const LIMIT = 64 * 1024;
+const READ_TEXT_LIMIT = 8_000;   // browser_read 可读正文的字符上限
+const READ_HTML_LIMIT = 1_000_000; // 送入正文提取的页面 HTML 字符上限（页内截断）
 
 const EDGE_PROBES = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -42,6 +44,10 @@ async function newSession(bot, env) {
   const child = spawn(executable, [
     '--headless=new', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--user-data-dir=' + profile, 'about:blank',
+    // Edge 在 Windows 会做 compat-layer relaunch：原始进程退出、重启的新进程不继承
+    // stdio 管道，导致「DevTools listening」永远收不到。加此开关跳过重启
+    // （Edge 自身重启时也带同名标记；Chrome 不认识该开关，静默忽略）。
+    '--edge-skip-compat-layer-relaunch',
   ], { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const endpoint = await new Promise((resolve, reject) => {
     let buffer = '';
@@ -56,8 +62,10 @@ async function newSession(bot, env) {
     child.stderr.on('data', onData);
     child.once('close', onExit);
   });
-  const http = endpoint.replace('ws://', 'http://');
-  const list = await (await fetch(http + '/json/list', { signal: AbortSignal.timeout(3000) })).json();
+  // 调试 HTTP 端点挂在 origin 根上（/json/list）；ws 地址带的 /devtools/browser/<id>
+  // 路径不能拼进去，否则 404 空响应导致 JSON 解析失败。
+  const origin = new URL(endpoint.replace('ws://', 'http://')).origin;
+  const list = await (await fetch(origin + '/json/list', { signal: AbortSignal.timeout(3000) })).json();
   const page = list.find(t => t.type === 'page');
   if (!page?.webSocketDebuggerUrl) throw Error('浏览器未提供页面调试通道。');
   const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -109,11 +117,33 @@ async function evaluate(client, expression) {
   return out?.result?.value;
 }
 
+// 从 HTML 字符串提取可读正文：去 head/script/style/noscript/template/svg 与注释，
+// 块级标签转换行，解码常见实体，折叠空白。browser_read 与测试共用同一实现。
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+export function extractReadable(html) {
+  let out = String(html ?? '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<(script|style|noscript|template|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<(script|style|noscript|template|svg)\b[^>]*\/?>/gi, ' ')
+    .replace(/<\/(?:p|div|section|article|h[1-6]|li|tr|blockquote|pre|td|th|table|ul|ol|dl|dt|dd|form|main|figure|figcaption)>/gi, '\n')
+    .replace(/<(?:br)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+  out = out.replace(/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|([a-zA-Z][a-zA-Z0-9]*));/g, (m, hex, dec, name) => {
+    if (hex) { const n = parseInt(hex, 16); return Number.isFinite(n) && n > 0 ? String.fromCodePoint(n) : ' '; }
+    if (dec) { const n = parseInt(dec, 10); return Number.isFinite(n) && n > 0 ? String.fromCodePoint(n) : ' '; }
+    return ENTITIES[name] ?? ' ';
+  });
+  return out.replace(/[ \t\r\f\v]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export async function browserAction({ bot, call, env = process.env } = {}) {
   return withSession(bot, env, async client => {
     if (call.name === 'browser_open') {
       const url = new URL(call.args.url);
-      await cdp(client, 'Page.navigate', { url: url.href });
+      const nav = await cdp(client, 'Page.navigate', { url: url.href });
+      // 导航失败（DNS、拒绝连接等）CDP 不抛异常，只在结果里带 errorText：如实上抛。
+      if (nav?.errorText) throw Error('页面导航失败：' + String(nav.errorText).slice(0, 200));
       await Promise.race([
         new Promise(resolve => {
           const onMessage = event => {
@@ -130,9 +160,32 @@ export async function browserAction({ bot, call, env = process.env } = {}) {
       return { action: 'open', url: url.href, title: String(title ?? '').slice(0, 300) };
     }
     if (call.name === 'browser_read') {
-      const text = await evaluate(client, 'document.body ? document.body.innerText : ""');
-      const value = String(text ?? '');
-      return { action: 'read', bytes: Buffer.byteLength(value), text: value.slice(0, LIMIT), truncated: Buffer.byteLength(value) > LIMIT };
+      // 对齐 Grok「浏览→阅读」：返回可读正文（title + 去脚本/样式后的主文本 + 元信息），
+      // 不再是生 DOM 快照文本；既有字段（action/bytes/text/truncated）保持兼容，只增不改名。
+      const page = await evaluate(client, `(() => {
+        const html = document.documentElement ? document.documentElement.outerHTML : '';
+        return {
+          title: String(document.title ?? ''),
+          finalUrl: String(location.href ?? ''),
+          status: Number(performance.getEntriesByType('navigation')[0]?.responseStatus) || null,
+          pageChars: html.length,
+          html: html.slice(0, ${READ_HTML_LIMIT}),
+        };
+      })()`);
+      if (!page || typeof page !== 'object') throw Error('页面内容读取失败。');
+      const full = extractReadable(page.html);
+      const truncated = full.length > READ_TEXT_LIMIT || page.pageChars > READ_HTML_LIMIT;
+      let text = full.slice(0, READ_TEXT_LIMIT);
+      if (truncated) text += '\n…（已截断）';
+      return {
+        action: 'read',
+        title: String(page.title ?? '').slice(0, 300),
+        finalUrl: String(page.finalUrl ?? '').slice(0, 2048),
+        status: page.status ?? null,
+        bytes: Buffer.byteLength(text),
+        text,
+        truncated,
+      };
     }
     const guard = `(() => { const el = document.querySelector(${JSON.stringify(call.args.selector)}); if (!el) return 'selector-not-found'; `
     if (call.name === 'browser_click') {

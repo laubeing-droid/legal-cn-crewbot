@@ -9,11 +9,11 @@ import { openLedger } from '../src/ledger.mjs';
 import { openCrew } from '../src/crew/runtime.mjs';
 import { useTool } from '../src/crew/workspace.mjs';
 
-// Grok 逻辑（学习记录 §1④）×裁决3：「始终允许」按动作落常设授权；
-// 文件类按工作区管同类；run_command 绑定具体命令原文，换命令即重新批；
-// 外发/删除类无资格；撤销即时生效。
+// Lau 重设计：常设授权（按动作/按命令授权行、scope 哈希、TTL 对常设的适用）整体推倒，
+// 换成岗位级总开关 bot.auto_run——ON＝该岗位所有登记动作免审批直接执行
+// （含 run_command/webhook_post/delete_file/mcp_call/webhook_post 全部）；
+// 边界只剩两条：工具白名单仍生效、结果不明仍冻结等人查实。OFF＝逐次审批。
 
-const chief = { id: 'chief', name: '常设岗', backend: 'synthetic', tools: ['create_file', 'run_command', 'webhook_post'] };
 const until = async (predicate, label = '未达到预期状态', ms = 10000) => {
   const expiry = Date.now() + ms;
   do {
@@ -24,81 +24,85 @@ const until = async (predicate, label = '未达到预期状态', ms = 10000) => 
   assert.fail('未观察到：' + label);
 };
 const state = (c, id, value) => until(() => { const r = c.get(id); return r?.state === value && r; });
-const mkOf = seq => (name, args) => ({ id: name + '-' + seq(), name, args });
+const autoBot = { id: 'chief', name: '自动岗', backend: 'synthetic', auto_run: true, tools: ['create_file', 'delete_file', 'run_command', 'webhook_post'] };
 
-test('常设授权按动作落地：文件类管同类、命令类绑定原文、外发无资格、撤销即时生效', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'standing-scope-'));
+test('自动运行：写/删/命令/外发全部免审批直接完成，白名单外仍 policy_denied，关掉回到逐次审批', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'auto-scope-'));
   const apps = [];
   t.after(async () => { for (const a of apps) await a.close(); await rm(dir, { recursive: true, force: true }); });
   const dbPath = await openLedger({ dataDir: dir });
   await mkdir(join(dir, 'ws'), { recursive: true });
-  const seq = (() => { let n = 0; return () => ++n; })();
-  const mk = mkOf(seq);
-  let next = () => ({ call: mk('create_file', { path: 'a.txt', content: '一' }) });
+  let seq = 0;
+  const call = (name, args) => ({ id: 'c' + (++seq), name, args });
+  let next = () => ({ call: call('create_file', { path: 'a.txt', content: '种子文件' }) });
   const c = openCrew({
-    dbPath, root: join(dir, 'ws'), bots: [chief],
+    dbPath, root: join(dir, 'ws'), bots: [autoBot],
     model: async ({ items }) => items.some(i => i.kind === 'result') ? { text: '执行完成' } : next(),
-    // useTool 只覆盖文件类；run_command 的真实执行器在 server 层分发（src/crew/command.mjs），测试用假执行器。
+    // run_command/webhook_post 的真实执行器在 server 层分发，测试用假执行器；文件类走真 useTool。
     tool: async params => params.call.name === 'run_command'
       ? { command: params.call.args.command, exitCode: 0, stdout: 'ok', truncated: false }
-      : useTool(params),
+      : params.call.name === 'webhook_post'
+        ? { url: params.call.args.url, delivered: true }
+        : useTool(params),
   });
   apps.push(c);
 
-  // ① create_file 审批时点「始终允许」→ 之后同类写入不再弹卡
-  let j = c.submit({ botId: 'chief', goal: '写 a', requestId: 'st-1' });
-  const a1 = await state(c, j.id, 'awaiting_approval');
-  c.approve(j.id, { approvalId: a1.approval.approvalId, argHash: a1.approval.argHash, allow: true, standing: true });
-  await state(c, j.id, 'completed');
-  next = () => ({ call: mk('create_file', { path: 'b.txt', content: '二' }) });
-  j = c.submit({ botId: 'chief', goal: '写 b', requestId: 'st-2' });
-  await state(c, j.id, 'completed');
-  assert.ok(!c.events(j.id).some(e => e.event === 'approval.required'), '同类写入凭常设授权直接执行，不再弹卡');
-
-  // ② run_command：常设绑定具体命令；同一命令直接跑，换命令重新批（裁决3：改参数须重新批）
-  next = () => ({ call: mk('run_command', { command: 'echo one' }) });
-  j = c.submit({ botId: 'chief', goal: '跑 echo one', requestId: 'st-3' });
-  const a3 = await state(c, j.id, 'awaiting_approval');
-  c.approve(j.id, { approvalId: a3.approval.approvalId, argHash: a3.approval.argHash, allow: true, standing: true });
-  await state(c, j.id, 'completed');
-  next = () => ({ call: mk('run_command', { command: 'echo one' }) });
-  j = c.submit({ botId: 'chief', goal: '再跑同一条', requestId: 'st-4' });
-  await state(c, j.id, 'completed');
-  assert.ok(!c.events(j.id).some(e => e.event === 'approval.required'), '同一命令凭绑定常设授权直接执行');
-  next = () => ({ call: mk('run_command', { command: 'echo two' }) });
-  j = c.submit({ botId: 'chief', goal: '换一条命令', requestId: 'st-5' });
-  await state(c, j.id, 'awaiting_approval');
-  assert.ok(c.events(j.id).some(e => e.event === 'approval.required'), '换命令即重新批');
-
-  // ③ 外发类没有常设资格（裁决3 一次性动作）；直接授权 API 拒绝
-  assert.throws(() => c.grantStanding({ botId: 'chief', action: 'webhook_post' }), /不允许常设授权/);
-
-  // ④ 命令类经授权 API 须绑定命令原文
-  assert.throws(() => c.grantStanding({ botId: 'chief', action: 'run_command' }), /绑定具体命令/);
-  const grant = c.grantStanding({ botId: 'chief', action: 'run_command', scope: 'echo three' });
-  assert.equal(grant.action, 'run_command');
-  next = () => ({ call: mk('run_command', { command: 'echo three' }) });
-  j = c.submit({ botId: 'chief', goal: '跑 echo three', requestId: 'st-6' });
-  await state(c, j.id, 'completed');
-  assert.ok(!c.events(j.id).some(e => e.event === 'approval.required'), 'API 建的命令绑定常设授权同样生效');
-
-  // ⑤ 撤销即时生效：撤销后同一命令重新弹卡，且在途工单被冻结不执行
-  c.revokeStanding(grant.id);
-  next = () => ({ call: mk('run_command', { command: 'echo three' }) });
-  j = c.submit({ botId: 'chief', goal: '撤销后再跑', requestId: 'st-7' });
-  await state(c, j.id, 'awaiting_approval');
-  assert.ok(c.events(j.id).some(e => e.event === 'approval.required'), '撤销即时生效，重新要求审批');
-
-  // ⑥ 审批 TTL 按效果分档（学习记录 §1.2④ 照 Grok 口径）：本地写入约 1 小时、命令类约 5 分钟新鲜授权。
+  // ① 自动运行 ON：删除、命令、外发逐单免审批直接完成（文件先建一个作删除对象）。
+  await state(c, (await c.submit({ botId: 'chief', goal: '建种子文件', requestId: 'auto-1' })).id, 'completed');
+  next = () => ({ call: call('delete_file', { path: 'a.txt' }) });
+  const del = await state(c, (await c.submit({ botId: 'chief', goal: '删掉它', requestId: 'auto-2' })).id, 'completed');
+  assert.equal(del.verification.state, 'trash_receipt', '删除动作在自动运行下直接执行并留回收站回执');
+  next = () => ({ call: call('run_command', { command: 'echo hi' }) });
+  const cmd = await state(c, (await c.submit({ botId: 'chief', goal: '跑命令', requestId: 'auto-3' })).id, 'completed');
+  assert.ok(c.events(cmd.id).some(e => e.event === 'tool.result' && e.payload.verification === 'dispatch_receipt'), '命令在自动运行下直接执行并留发起回执');
+  next = () => ({ call: call('webhook_post', { url: 'https://example.test/hook', body: '{"ok":true}' }) });
+  const hook = await state(c, (await c.submit({ botId: 'chief', goal: '外发一条', requestId: 'auto-4' })).id, 'completed');
+  assert.ok(c.events(hook.id).some(e => e.event === 'tool.result' && e.payload.verification === 'dispatch_receipt'), '外发在自动运行下直接执行并留发起回执');
+  for (const id of ['auto-1', 'auto-2', 'auto-3', 'auto-4']) {
+    const j = c.recent().find(x => x.requestId === id);
+    const events = c.events(j.id);
+    assert.ok(!events.some(e => e.event === 'approval.required'), id + ' 免审批：无 approval.required');
+    assert.ok(events.some(e => e.event === 'tool.call' && e.payload.autoRun === true), id + ' 的 tool.call 留痕 autoRun:true');
+  }
   const raw = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    const rows = raw.prepare('SELECT action, created_at, expires_at FROM approvals').all();
-    const spanOf = action => {
-      const hit = rows.filter(x => x.action === action);
-      assert.ok(hit.length, '有 ' + action + ' 审批行');
-      return Date.parse(hit[0].expires_at) - Date.parse(hit[0].created_at);
-    };
-    assert.ok(Math.abs(spanOf('create_file') - 3600_000) <= 10_000, 'create_file 审批约 1 小时，实际 ' + spanOf('create_file'));
-    assert.ok(Math.abs(spanOf('run_command') - 5 * 60_000) <= 10_000, 'run_command 审批约 5 分钟，实际 ' + spanOf('run_command'));
+    assert.equal(raw.prepare('SELECT count(*) n FROM approvals').get().n, 0, '自动运行不产生审批行');
+    assert.equal(raw.prepare('SELECT count(*) n FROM standing_grants').get().n, 0, '常设授权机制已拆：无任何授权行');
   } finally { raw.close(); }
+
+  // ② 边界一：工具白名单仍生效——未勾选的工具即使 auto_run ON 也照旧不可用。
+  next = () => ({ call: call('mcp_call', { server: 'srv', tool: 'tool1' }) });
+  const denied = await state(c, (await c.submit({ botId: 'chief', goal: '白名单外动作', requestId: 'auto-5' })).id, 'blocked');
+  assert.equal(denied.blockReason, 'policy_denied', '白名单外动作仍 policy_denied');
+
+  // ③ 关掉自动运行：回到逐次审批（显式打开、随时撤销）。
+  c.replaceRoster([{ ...autoBot, auto_run: false }]);
+  next = () => ({ call: call('create_file', { path: 'b.txt', content: '逐次' }) });
+  const off = c.submit({ botId: 'chief', goal: '关掉后写文件', requestId: 'auto-6' });
+  await state(c, off.id, 'awaiting_approval');
+  assert.ok(c.events(off.id).some(e => e.event === 'approval.required'), 'auto_run 关闭后回到逐次审批');
+});
+
+test('自动运行下结果不明仍冻结：写入发起后抛错 → blocked(mutation_uncertain)，不得自动重放', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'auto-freeze-'));
+  const apps = [];
+  t.after(async () => { for (const a of apps) await a.close(); await rm(dir, { recursive: true, force: true }); });
+  const dbPath = await openLedger({ dataDir: dir });
+  await mkdir(join(dir, 'ws'), { recursive: true });
+  let seq = 0;
+  const c = openCrew({
+    dbPath, root: join(dir, 'ws'), bots: [autoBot],
+    model: async ({ items }) => items.some(i => i.kind === 'result')
+      ? { text: '执行完成' }
+      : { call: { id: 'f' + (++seq), name: 'create_file', args: { path: 'u.txt', content: '结果不明' } } },
+    tool: async options => { await useTool(options); throw new Error('crashed after write'); },
+  });
+  apps.push(c);
+  const j = c.submit({ botId: 'chief', goal: '冻结验收', requestId: 'auto-frozen-1' });
+  const blocked = await state(c, j.id, 'blocked');
+  assert.equal(blocked.blockReason, 'mutation_uncertain', 'auto_run 不豁免结果不明冻结');
+  const events = c.events(j.id).map(e => e.event);
+  assert.ok(events.includes('tool.uncertain'), '工具发起但结果不明落账');
+  assert.ok(!events.includes('approval.frozen'), '自动运行无审批行，也就无批准可冻结');
+  assert.throws(() => c.resume(j.id, { confirm: true }), { status: 409 }, '结果不明不得自动重放');
 });

@@ -154,7 +154,7 @@ export function parseModelUsage(response, mode, outputLimit = null) {
     source:'provider_reported',providerModel:typeof response?.model === 'string' &&
       /^[\w.:/@-]{1,160}$/.test(response.model) ? response.model : null};
 }
-function extractDecision(got, mode, store, allowed) {
+function extractDecision(got, mode, store, allowed, allowServerTools = false) {
   const responseMode = mode === 'responses';
   if (!record(got)) fail('reply_format','模型响应结构无效。');
   let rawCalls, text, reasoning, id = null, finishReason;
@@ -182,8 +182,13 @@ function extractDecision(got, mode, store, allowed) {
     if (!['stop','tool_calls'].includes(finishReason)) fail('incomplete', '模型响应未完整完成，未自动重试。');
     if (!record(message) || (message.role !== undefined && message.role !== 'assistant'))
       fail('reply_format', '模型消息结构无效。');
-    if ((message.tool_calls != null && !Array.isArray(message.tool_calls)) || message.function_call || (message.server_tool_calls != null &&
-        (!Array.isArray(message.server_tool_calls) || message.server_tool_calls.length > 0)))
+    // DeepSeek 官方联网搜索（webSearch 岗位）会把服务端代跑的搜索步骤放在
+    // message.server_tool_calls（见 api-docs.deepseek.com/guides/web_tools/）；
+    // 这些步骤服务端已执行完毕，正文与引用随 message.content 返回，无需本端执行。
+    const serverCalls = message.server_tool_calls;
+    if (serverCalls != null && !Array.isArray(serverCalls)) fail('reply_format', '模型消息结构无效。');
+    if ((message.tool_calls != null && !Array.isArray(message.tool_calls)) || message.function_call ||
+        (!allowServerTools && serverCalls != null && serverCalls.length > 0))
       fail('unsupported_tool', '模型返回了当前协议未支持的工具调用。');
     rawCalls = (message.tool_calls ?? []).map(i => {
       if (i?.type !== 'function' || !record(i.function)) fail('unsupported_tool', '模型返回了不支持的工具调用类型。');
@@ -228,6 +233,10 @@ export async function nextModel({bot,items,previousResponseId,env=process.env,fe
   const responses = mode === 'responses';
   const store = responses && bot.store === true;
   const stream = responses && bot.stream === true;
+  // DeepSeek 官方联网搜索：岗位开 webSearch 且指向官方 API 时，在 chat/completions
+  // 请求体声明服务端搜索/读页工具，由服务端代跑搜索（声明后 temperature/top_p 被忽略，
+  // max_tokens 仍只限每步输出）。响应原样透传，正文与引用自然进对话。
+  const nativeSearch = !responses && bot.webSearch === true && url.origin === 'https://api.deepseek.com';
   const tools = toolDefinitions.filter(t => Array.isArray(bot.tools) && bot.tools.includes(t.name));
   const allowed = new Set(tools.map(t => t.name));
   validateItems(items, allowed);
@@ -242,7 +251,10 @@ export async function nextModel({bot,items,previousResponseId,env=process.env,fe
     ...(continued ? {previous_response_id:previousResponseId} : {}),
   } : {
     model:bot.model.trim(),messages:formatChat(bot,items),stream:false,[chatTokenField]:outputLimit,
-    ...(tools.length ? {tools:tools.map(t => ({type:'function',function:t})),parallel_tool_calls:false} : {}),
+    ...((tools.length || nativeSearch) ? {tools:[
+      ...tools.map(t => ({type:'function',function:t})),
+      ...(nativeSearch ? [{type:'deepseek_web_search'},{type:'deepseek_read_url'}] : []),
+    ],parallel_tool_calls:false} : {}),
     // The official Chat endpoint otherwise enables thinking by default on current
     // DeepSeek models; tool continuation would require resending raw reasoning.
     ...(tools.length && url.origin === 'https://api.deepseek.com' ? {thinking:{type:'disabled'}} : {}),
@@ -267,7 +279,7 @@ export async function nextModel({bot,items,previousResponseId,env=process.env,fe
     usage = parseModelUsage(got,mode,outputLimit);
     if (usage.output !== null && usage.output > outputLimit)
       fail('output_budget','模型报告超出本次输出预算，结果未采用，已保留计量。');
-    return {...extractDecision(got,mode,store,allowed),usage};
+    return {...extractDecision(got,mode,store,allowed,nativeSearch),usage};
   } catch (err) {
     if (signal?.aborted) throw new ModelProblem('cancelled','已停止等待模型回复，模型端执行或计费状态未知。',usage);
     if (deadline.aborted) throw new ModelProblem('timeout','模型响应超时，未自动重试，计费状态未知。',usage);

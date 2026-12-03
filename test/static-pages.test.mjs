@@ -68,16 +68,15 @@ test('静态页面：聊天页关键 DOM 钩子存在', async () => {
   assert.match(index, /\/shared\.js/, '聊天页须先载入共享脚本');
 });
 
-test('静态页面：审批卡共享片段三按钮齐备、拒绝带原因、常设授权走契约端点', async () => {
+test('静态页面：审批卡共享片段三按钮齐备、拒绝带原因、「始终允许」走岗位自动运行开关', async () => {
   const shared = await source('shared.js');
   assert.match(shared, /允许一次/);
-  assert.match(shared, /始终允许/);
+  assert.match(shared, /始终允许（自动运行）/);
   assert.match(shared, /拒绝/);
   assert.match(shared, /approval-reason/, '拒绝须展开原因输入框');
   assert.match(shared, /allow:\s*false.*reason|reason/, '拒绝原因须随审批 POST 落账');
-  assert.match(shared, /standingGrants/, '常设授权端点登记');
+  assert.match(shared, /bot\.auto_run/, '「始终允许」= 岗位级自动运行总开关（旧按动作常设已移除）');
   assert.match(shared, /没答复就不会执行/, '卡上明示「没答复不执行」');
-  assert.match(shared, /STANDING_ELIGIBLE/, '仅可常设类别显示「始终允许」');
   const work = await source('work.js');
   assert.match(work, /Crew\.approvalCard/, '工作台复用共享卡面片段');
   const app = await source('app.js');
@@ -97,7 +96,7 @@ test('静态页面：SSE 客户端与轮询移除的落点', async () => {
   }
   assert.match(app, /endpoints\.outbox\(/, '会话展开按 outbox 逐条上报 read');
   assert.match(shared, /api\/outbox\//, 'outbox 回执端点登记在共享层');
-  assert.match(app, /endpoints\.standingGrants/, '聊天流常设授权走契约端点');
+  assert.match(app, /auto_run:\s*true/, '聊天流「始终允许」打开岗位自动运行开关');
   for (const [name, marker] of [['app.js', /connectLive|connectEvents/], ['work.js', /listen|connectEvents/], ['team.js', /connectEvents/]]) {
     assert.match(await source(name), marker, name + ' 应改为 SSE 驱动');
   }

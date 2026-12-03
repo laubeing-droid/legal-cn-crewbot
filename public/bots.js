@@ -2,10 +2,23 @@ const $=i=>document.getElementById(i);
 let token="";
 try{token=localStorage.getItem('pangdun-token')||"";}catch{}
 let revision,bots=[],saving=false;
-const fields={id:'id',name:'name',role:'role',model:'model',baseUrl:'url',keyEnv:'key',protocol:'protocol'};
+const fields={id:'id',name:'name',role:'role',title:'title',avatar:'avatar',visibility:'visibility',model:'model',baseUrl:'url',keyEnv:'key',protocol:'protocol'};
+// —— 头衔/头像/可见性：与既有 name/role 字段同款输入框，插在岗位提示词之后（服务端契约见 validateBots）——
+{
+ let anchor=$('bot-role');
+ for(const [key,text,max] of [['title','头衔',120],['avatar','头像（emoji 或短文本）',64]]){
+  const lab=document.createElement('label');lab.htmlFor='bot-'+key;lab.textContent=text;
+  const input=document.createElement('input');input.id='bot-'+key;input.maxLength=max;
+  anchor.after(lab,input);anchor=input;
+ }
+ const visLab=document.createElement('label');visLab.htmlFor='bot-visibility';visLab.textContent='可见性';
+ const visSel=document.createElement('select');visSel.id='bot-visibility';
+ for(const [v,txt] of [['visible','显示'],['hidden','藏进侧栏']]){const o=document.createElement('option');o.value=v;o.textContent=txt;visSel.append(o);}
+ anchor.after(visLab,visSel);
+}
 // 工具注册表：镜像 src/crew/actions.mjs 的 ACTIONS 枚举（服务端仍为最终裁决）。
 const TOOLS=['read_file','web_fetch','web_search','browser_open','browser_read','create_file','edit_file','delete_file','run_command','mcp_call','webhook_post','browser_click','browser_fill','browser_submit'];
-const TOOL_LABELS={read_file:'读取文件',web_fetch:'抓取网页',web_search:'网页搜索',browser_open:'打开网页',browser_read:'读取网页',create_file:'新建文件（按工作区常设）',edit_file:'修改文件（按工作区常设）',delete_file:'删除文件',run_command:'运行命令（常设绑定命令原文）',mcp_call:'MCP 调用',webhook_post:'Webhook 外发',browser_click:'网页点击',browser_fill:'网页填写',browser_submit:'网页提交'};
+const TOOL_LABELS={read_file:'读取文件',web_fetch:'抓取网页',web_search:'网页搜索',browser_open:'打开网页',browser_read:'读取网页',create_file:'新建文件',edit_file:'修改文件',delete_file:'删除文件',run_command:'运行命令',mcp_call:'MCP 调用',webhook_post:'Webhook 外发',browser_click:'网页点击',browser_fill:'网页填写',browser_submit:'网页提交'};
 function report(v){$('bot-error').textContent=v||'';}
 async function api(body){
  const res=await fetch('/api/bots',{headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
@@ -28,10 +41,11 @@ function paintTools(selected){
 }
 function populate(id){
  const b=bots.find(v=>v.id===id);
- for(const [field,name] of Object.entries(fields)) $('bot-'+name).value=b?.[field]??(field==='protocol'?'responses':'');
+ for(const [field,name] of Object.entries(fields)) $('bot-'+name).value=b?.[field]??(field==='protocol'?'responses':field==='visibility'?'visible':'');
  $('bot-id').readOnly=!!b;
  $('bot-primary').checked=b?.primary===true;
  $('bot-notify').checked=b?.notify===true;
+ $('bot-auto-run').checked=b?.auto_run===true;
  paintTools(b?.tools||[]);
  for(const name of TOOLS)$('tool-'+name).checked=(b?.tools||[]).includes(name);
 }
@@ -85,8 +99,31 @@ $('bot-form').addEventListener('submit',async e=>{
  catch(err){report(err.message+'。若配置已变，刷新后再编辑。');}
  finally{saving=false;$('bot-save').disabled=false;}
 });
-// —— 四分页切换 ——
-const panels={tools:'tab-tools',skills:'tab-skills',memory:'tab-memory',routines:'tab-routines'};
+// —— 自动运行总开关（岗位级）＋三档图例：独立于工具白名单勾选区，显式打开、随时撤销 ——
+// ON＝该岗位所有登记动作免审批直接执行（含外发与删除）；工具白名单与「结果不明冻结」仍生效。
+// 切换即时走既有 roster 保存接口：{revision,bot:{id,auto_run},requestId}，失败原话上报。
+const autoBox=document.createElement('div');autoBox.id='auto-run-box';autoBox.className='work-form';
+const autoLabel=document.createElement('label');autoLabel.htmlFor='bot-auto-run';
+const autoCheck=document.createElement('input');autoCheck.type='checkbox';autoCheck.id='bot-auto-run';
+autoLabel.append(autoCheck,document.createTextNode('自动运行（打开后本岗位所有动作免审批直接执行，含外发与删除）'));
+const autoLegend=document.createElement('p');autoLegend.className='work-muted';
+autoLegend.textContent='三档口径：总是＝自动运行已开；询问＝自动运行关、白名单内动作逐次审批；从不＝该工具未勾选白名单。';
+autoBox.append(autoLabel,autoLegend);
+$('bot-form').after(autoBox);
+async function setAutoRun(box){
+ const b=bots.find(x=>x.id===$('bot-list').value);
+ if(!b||revision===undefined){box.checked=b?.auto_run===true;return;}
+ const on=box.checked;
+ const text=on?'打开自动运行：该岗位所有动作将自动执行（含外发与删除），结果不明时仍会停下等你查实。可随时在岗位页关闭。':'关闭后该岗位回到逐次审批。';
+ if(!window.confirm(text)){box.checked=!on;return;}
+ box.disabled=true;
+ try{render(await api({revision,bot:{id:b.id,auto_run:on},requestId:requestId()}),b.id);report(on?'自动运行已开：本岗位全部动作免审批直接执行。':'自动运行已关：本岗位回到逐次审批。');}
+ catch(err){box.checked=!on;report(err.message);}
+ finally{box.disabled=false;}
+}
+autoCheck.addEventListener('change',()=>void setAutoRun(autoCheck));
+// —— 五分页切换 ——（分析为第五页：本岗位的分析工单）
+const panels={tools:'tab-tools',skills:'tab-skills',memory:'tab-memory',routines:'tab-routines',analyze:'tab-analyze'};
 for(const tab of document.querySelectorAll('.tab'))tab.addEventListener('click',()=>{
  for(const b of document.querySelectorAll('.tab'))b.setAttribute('aria-selected',b===tab?'true':'false');
  for(const [key,id] of Object.entries(panels))$(id).hidden=key!==tab.dataset.tab;
@@ -257,3 +294,55 @@ function paintRoutines(){if(!$('tab-routines').hidden)void loadRoutines();}
 if(!token){report('先回会话输入访问口令。');$('bot-save').disabled=true;}
 else api().then(render).catch(err=>report(err.message));
 paintSkills();
+// —— 分析页签：本岗位的分析解码工单（结论三档在工单台看全） ——
+async function loadAnalyze(){
+ const list=$('analyze-list');list.textContent='';
+ try{
+  const r=await fetch('/api/work',{headers:{Authorization:'Bearer '+token}});
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const jobs=await r.json();
+  const mine=(Array.isArray(jobs)?jobs:[]).filter(j=>j.kind==='analysis'&&j.botId===currentBot());
+  if(!mine.length){list.textContent='本岗位暂无分析工单。';return;}
+  for(const j of mine){
+   const row=document.createElement('div');row.className='bot-row';
+   const t=document.createElement('strong');t.textContent=j.title||j.id;
+   const s=document.createElement('span');s.className='work-muted';s.textContent=' '+(j.state||'');
+   row.append(t,s);list.append(row);
+  }
+ }catch(err){list.textContent='分析工单未刷新：'+err.message;}
+}
+document.querySelector('[data-tab="analyze"]').addEventListener('click',()=>{if(!$('tab-analyze').hidden)void loadAnalyze();});
+// —— 模板导出/导入（Grok 口径：模板不含密钥引用；同编号覆盖前先确认） ——
+{
+ const row=document.createElement('div');row.className='work-actions';
+ const exp=document.createElement('button');exp.type='button';exp.className='quiet';exp.textContent='导出岗位模板';
+ const imp=document.createElement('button');imp.type='button';imp.className='quiet';imp.textContent='导入岗位模板';
+ const file=document.createElement('input');file.type='file';file.accept='application/json,.json';file.hidden=true;
+ row.append(exp,imp,file);
+ const status=document.createElement('p');status.className='work-muted';status.setAttribute('role','status');
+ const form=$('bot-save').closest('form');
+ if(form)form.after(row,status);else document.querySelector('main').append(row,status);
+ exp.addEventListener('click',()=>{
+  const bot=bots.find(b=>b.id===currentBot());
+  if(!bot){status.textContent='先选择要导出的岗位。';return;}
+  const template={template:'crewbot-bot-template',exportedAt:new Date().toISOString(),bot:{...bot,keyEnv:undefined,primary:false,auto_run:false}};
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(template,null,2)],{type:'application/json'}));
+  a.download='crewbot-template-'+bot.id+'.json';a.click();URL.revokeObjectURL(a.href);
+  status.textContent='模板已导出（不含密钥引用；导入时同编号岗位会覆盖）。';
+ });
+ imp.addEventListener('click',()=>file.click());
+ file.addEventListener('change',async()=>{
+  const picked=file.files[0];file.value='';if(!picked)return;
+  try{
+   const parsed=JSON.parse(await picked.text());
+   const bot=parsed&&typeof parsed==='object'?parsed.bot:null;
+   if(!bot||typeof bot.id!=='string'||!/^[a-z][a-z0-9_\-]{0,39}$/.test(bot.id))throw Error('模板里没有合法的岗位对象');
+   if(!window.confirm('导入模板「'+(bot.name||bot.id)+'」？同编号岗位会被覆盖。'))return;
+   const current=await api();
+   await api({revision:current.revision,bot:{...bot,keyEnv:undefined,primary:false},requestId:requestId()});
+   status.textContent='模板已导入：'+(bot.name||bot.id);
+   await render(await api(),bot.id);
+  }catch(err){status.textContent='模板导入未完成：'+err.message;}
+ });
+}

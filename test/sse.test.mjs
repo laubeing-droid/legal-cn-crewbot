@@ -238,24 +238,25 @@ test('SSE：审批请求与决定入流；常设授权走 API 增撤', async t =
   const decided = await stream.waitForFrame(x => x.topic === 'approval.decided' && x.payload.taskId === job.id, 'approval.decided 事件');
   assert.equal(decided.payload.allow, true);
   assert.equal(decided.payload.approvalId, awaiting.approval.approvalId);
-  // 常设授权：API 增 → 免审批完成；API 撤 → 回到逐次审批。
-  const grant = await f.request('/api/standing-grants', { body: { botId: 'chief', actionClass: 'create_file' } });
-  assert.equal(grant.status, 201);
-  assert.ok(grant.body.id, '返回授权编号');
-  const second = await f.submitWork('常设授权首单');
+  // 自动运行开关：开 → 免审批完成；关 → 回到逐次审批。
+  const rosterOn = await f.request('/api/bots');
+  const saved = await f.request('/api/bots', { body: { revision: rosterOn.body.revision, bot: { id: 'chief', auto_run: true }, requestId: 'sse-auto-on' } });
+  ok(saved);
+  const second = await f.submitWork('自动运行首单');
   const done = await until(async () => {
     const task = await f.request('/api/work/' + encodeURIComponent(second.id));
     return task.body?.state === 'completed' && task.body;
-  }, '常设授权首单免审批完成');
+  }, '自动运行首单免审批完成');
   assert.equal(done.approval, null, '未进入待审');
   assert.equal(done.verification.state, 'artifact_verified');
-  const removed = await f.request('/api/standing-grants/' + grant.body.id, { method: 'DELETE' });
-  ok(removed);
-  const third = await f.submitWork('撤销后一单');
+  const rosterOff = await f.request('/api/bots');
+  const closed = await f.request('/api/bots', { body: { revision: rosterOff.body.revision, bot: { id: 'chief', auto_run: false }, requestId: 'sse-auto-off' } });
+  ok(closed);
+  const third = await f.submitWork('关闭后一单');
   await until(async () => {
     const task = await f.request('/api/work/' + encodeURIComponent(third.id));
     return task.body?.state === 'awaiting_approval' && task.body;
-  }, '撤销后回到逐次审批');
+  }, '关闭后回到逐次审批');
   stream.close();
 });
 

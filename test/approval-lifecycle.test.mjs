@@ -95,50 +95,62 @@ test('一次性动作结果不明：批准冻结（used_at 置位 + approval.fro
   assert.throws(() => c.resume(j.id, { confirm: true }), { status: 409 }, '结果不明不得自动重放');
 });
 
-test('常设授权：仅 create_file 类可常设；命中后免逐次审批；撤销即时生效；command/outbound 拒绝常设', async t => {
-  const { dbPath, boot } = await fixture(t);
+test('自动运行：写入免审批直接完成（tool.call 留痕 autoRun）；关掉后回到逐次审批，TTL 分档只在逐次路径', async t => {
+  const { dbPath, boot } = await fixture(t, { bots: [{ ...chief, auto_run: true }] });
   const c = boot();
-  // 第一单：批准并开通常设授权。
-  const first = c.submit({ botId: 'chief', goal: '常设首单', requestId: 'stand-1' });
-  const awaiting = await state(c, first.id, 'awaiting_approval');
-  c.approve(first.id, { approvalId: awaiting.approval.approvalId, argHash: awaiting.approval.argHash, allow: true, standing: true });
-  await state(c, first.id, 'completed');
-  let raw = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    assert.equal(raw.prepare('SELECT count(*) n FROM standing_grants WHERE revoked_at IS NULL').get().n, 1, '常设授权入账');
-  } finally { raw.close(); }
-  // 第二单：命中常设授权，不再进 awaiting_approval，直接执行完成。
-  const second = c.submit({ botId: 'chief', goal: '常设第二单', requestId: 'stand-2' });
-  const done = await state(c, second.id, 'completed');
+  // 自动运行 ON：写入免审批直接执行完成，事件留痕 autoRun:true。
+  const first = c.submit({ botId: 'chief', goal: '自动运行首单', requestId: 'auto-run-1' });
+  const done = await state(c, first.id, 'completed');
   assert.equal(done.verification.state, 'artifact_verified');
-  assert.ok(c.events(second.id).some(e => e.event === 'policy.standing'), '常设命中留痕');
-  // 撤销常设授权 → 之后的新写入回到逐次审批（执行闸每查，即时生效）。
-  raw = new DatabaseSync(dbPath);
-  try { raw.prepare('UPDATE standing_grants SET revoked_at=? WHERE revoked_at IS NULL').run(new Date().toISOString()); } finally { raw.close(); }
-  const third = c.submit({ botId: 'chief', goal: '常设撤销后', requestId: 'stand-3' });
-  await state(c, third.id, 'awaiting_approval');
-  assert.ok(third.id, '撤销后恢复逐次审批');
+  assert.ok(!c.events(first.id).some(e => e.event === 'approval.required'), '自动运行免审批');
+  assert.ok(c.events(first.id).some(e => e.event === 'tool.call' && e.payload.autoRun === true), '自动运行留痕');
+  // 关掉自动运行（岗位页开关随时撤销）→ 回到逐次审批；此时才产生审批行，且本地写入按效果分档约 1 小时。
+  c.replaceRoster(bots.map(b => ({ ...b, auto_run: false })));
+  const second = c.submit({ botId: 'chief', goal: '关掉后一单', requestId: 'auto-run-2' });
+  await state(c, second.id, 'awaiting_approval');
+  assert.ok(c.events(second.id).some(e => e.event === 'approval.required'), '关掉后恢复逐次审批');
+  const raw = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = raw.prepare('SELECT action, created_at, expires_at FROM approvals').all();
+    assert.equal(rows.length, 1, '自动运行阶段不产生审批行，只有逐次那一单产生');
+    assert.equal(rows[0].action, 'create_file');
+    const span = Date.parse(rows[0].expires_at) - Date.parse(rows[0].created_at);
+    assert.ok(Math.abs(span - 3600_000) <= 10_000, 'create_file 审批约 1 小时，实际 ' + span);
+  } finally { raw.close(); }
 });
 
-test('常设授权资格：command 类照 Grok 逻辑放行（绑定命令原文）；outbound/destructive 仍拒绝', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'approval-standing-'));
+test('自动运行覆盖命令类；逐次路径命令类 TTL 约 5 分钟新鲜授权', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'approval-auto-cmd-'));
   const apps = [];
   t.after(async () => { for (const a of apps) await a.close(); await rm(dir, { recursive: true, force: true }); });
   const dbPath = await openLedger({ dataDir: dir });
   await mkdir(join(dir, 'ws'));
+  let seq = 0;
+  const mk = (name, args) => ({ id: 'c' + (++seq), name, args });
+  let next = () => ({ call: mk('run_command', { command: 'echo auto' }) });
   const c = openCrew({
-    dbPath, root: join(dir, 'ws'), bots,
-    model: async () => ({ call: call('cmd-1', 'run_command', { command: 'echo hi' }) }),
-    tool: async () => ({ command: 'echo hi', exitCode: 0, stdout: 'hi', truncated: false }),
+    dbPath, root: join(dir, 'ws'), bots: [{ ...chief, auto_run: true }],
+    model: async ({ items }) => items.some(i => i.kind === 'result') ? { text: '完成' } : next(),
+    tool: async params => params.call.name === 'run_command'
+      ? { command: params.call.args.command, exitCode: 0, stdout: 'hi', truncated: false }
+      : useTool(params),
   });
   apps.push(c);
-  const j = c.submit({ botId: 'chief', goal: '命令常设验收', requestId: 'cmd-stand-1' });
-  const awaiting = await state(c, j.id, 'awaiting_approval');
-  assert.equal(awaiting.approval.approvalId !== undefined, true, 'command 类先走逐次审批');
-  // run_command 照 Grok「始终允许」落常设授权，绑定到具体命令原文；换命令重新批由 standing-scope.test 覆盖。
-  const granted = c.approve(j.id, { approvalId: awaiting.approval.approvalId, argHash: awaiting.approval.argHash, allow: true, standing: true });
-  assert.equal(granted.state, 'queued');
-  // 外发与删除是一次性动作类（裁决3/硬口径），没有常设资格，授权 API 显式拒绝。
-  assert.throws(() => c.grantStanding({ botId: 'chief', action: 'webhook_post' }), { status: 400 }, '外发类拒绝常设');
-  assert.throws(() => c.grantStanding({ botId: 'chief', action: 'delete_file' }), { status: 400 }, '删除类拒绝常设');
+  // 命令类在自动运行下同样免审批直接执行（不再有按命令绑定的常设授权）。
+  const j = c.submit({ botId: 'chief', goal: '命令自动运行', requestId: 'cmd-auto-1' });
+  await state(c, j.id, 'completed');
+  assert.ok(!c.events(j.id).some(e => e.event === 'approval.required'), '命令免审批直接执行');
+  // 关掉自动运行 → 命令类回到逐次审批，TTL 固定约 5 分钟新鲜授权（不随可配 TTL 放大）。
+  c.replaceRoster([{ ...chief, auto_run: false }]);
+  next = () => ({ call: mk('run_command', { command: 'echo manual' }) });
+  const manual = c.submit({ botId: 'chief', goal: '命令逐次', requestId: 'cmd-manual-1' });
+  await state(c, manual.id, 'awaiting_approval');
+  const raw = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = raw.prepare('SELECT action, created_at, expires_at FROM approvals').all();
+    assert.equal(rows.length, 1, '只有逐次那一单产生审批行');
+    assert.equal(rows[0].action, 'run_command');
+    const span = Date.parse(rows[0].expires_at) - Date.parse(rows[0].created_at);
+    assert.ok(Math.abs(span - 5 * 60_000) <= 10_000, 'run_command 审批约 5 分钟，实际 ' + span);
+  } finally { raw.close(); }
 });
