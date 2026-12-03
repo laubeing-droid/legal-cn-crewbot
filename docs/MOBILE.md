@@ -21,6 +21,17 @@ cd mobile
    - **中继模式**：填整条 `crewbot://pair?…` 配对 URI（或裸配对码），壳按 `server` 参数猜页面地址（ws→http、wss→https），可手改。
 3. 前提：主机侧已在跑（见 README「启动」），远程直连须有你自己的私网 HTTPS 入口（[部署文档](CREWBOT-DEPLOY.md)），中继模式见 [docs/RELAY.md](RELAY.md)。
 
+### 最简路径（Tailscale，零代码，家内外通吃）
+
+主机服务按安全设计**只监听本机回环**（`server.mjs` 硬闸：非环回地址拒绝启动），所以手机连电脑必须经一个 HTTPS 入口。最省事的入口是 [Tailscale](https://tailscale.com)（免费）：
+
+1. 电脑与手机都装 Tailscale 并登同一账号（各自获得仅你账号可达的虚拟域名）；
+2. 电脑上执行 `tailscale serve 8765`（把 127.0.0.1:8765 挂成 `https://<机器名>.ts.net`，自动带有效证书）；
+3. 启动服务时设 `PANGDUN_ALLOWED_ORIGINS=https://<机器名>.ts.net`（让前门认该来源）；
+4. 手机壳直连模式填 `https://<机器名>.ts.net` + 控制口令。
+
+不想装 Tailscale：用自有反向代理（Caddy/nginx）监听私网地址转发到 127.0.0.1:8765，`PANGDUN_ALLOWED_ORIGINS` 照配——**不要**让端口绕过入口直接暴露（服务有硬闸，这是设计而非缺陷）。
+
 ## 权限行为
 
 - **下载**：交办产物点「下载产物」→ 壳转发给系统下载管理器 → 落公共 `Downloads/`；壳对同源下载自动补 `Authorization: Bearer` 头（仅直连模式持有口令时）。
