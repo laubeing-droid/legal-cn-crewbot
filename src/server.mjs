@@ -26,6 +26,8 @@ import { runCommand } from './crew/command.mjs';
 import { webhookPost } from './crew/outbound.mjs';
 import { mcpCall } from './crew/mcp.mjs';
 import { browserAction, closeBrowser } from './crew/browser.mjs';
+import { accept as wsAccept } from './crew/ws.mjs';
+import { createVoiceHub } from './crew/voice.mjs';
 
 const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/shared.js',['shared.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']], ['/routines',['routines.html','text/html; charset=utf-8']], ['/routines.js',['routines.js','text/javascript; charset=utf-8']]]);
 const privateKeys = ['baseUrl','keyEnv','protocol','store','stream','maxOutputTokens','chatTokenField'];
@@ -66,6 +68,15 @@ export function validateBots(bots, synthetic = false) {
     if(b.webhooks!==undefined&&(!Array.isArray(b.webhooks)||b.webhooks.length>8||b.webhooks.some(u=>!cleanWebhook(u))))throw Error('webhook 白名单配置无效');
     if(b.mcp!==undefined&&(!Array.isArray(b.mcp)||b.mcp.length>4||b.mcp.some(s=>!s||typeof s.name!=='string'||!/^[a-z][a-z0-9_-]{0,39}$/.test(s.name)||typeof s.command!=='string'||!s.command.trim()||s.command.length>200||(s.args!==undefined&&(!Array.isArray(s.args)||s.args.length>12||s.args.some(a=>typeof a!=='string'||a.length>200))))))throw Error('MCP 服务器配置无效');
     if(b.browser!==undefined&&(!b.browser||typeof b.browser!=='object'||Array.isArray(b.browser)||typeof b.browser.executable!=='string'||!b.browser.executable.trim()||b.browser.executable.length>400))throw Error('浏览器配置无效');
+    // 语音通道（岗位级）：provider 枚举 doubao-realtime；voiceId ≤40；keyEnv 规则同 keyEnv；
+    // model 枚举取豆包端到端 API 文档（1.2.1.1=O2.0、2.2.0.0=SC2.0）。
+    if(b.voice!==undefined){
+      const v=b.voice;
+      if(!v||typeof v!=='object'||Array.isArray(v)||v.provider!=='doubao-realtime')throw Error('语音通道配置无效');
+      if(v.voiceId!==undefined&&(typeof v.voiceId!=='string'||!v.voiceId.trim()||v.voiceId.length>40))throw Error('音色配置无效');
+      if(v.keyEnv!==undefined&&(typeof v.keyEnv!=='string'||!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(v.keyEnv)))throw Error('语音密钥引用无效');
+      if(v.model!==undefined&&(typeof v.model!=='string'||!['1.2.1.1','2.2.0.0'].includes(v.model)))throw Error('语音模型版本无效（可选 1.2.1.1、2.2.0.0）');
+    }
     return {id:b.id,name:b.name.trim(),role:b.role || '',backend,model:b.model || '',primary:b.primary===true,notify:b.notify===true,tools:b.tools??[],
       ...(b.auto_run!==undefined?{auto_run:b.auto_run===true}:{}),
       ...(b.webSearch!==undefined?{webSearch:b.webSearch===true}:{}),
@@ -74,6 +85,7 @@ export function validateBots(bots, synthetic = false) {
       ...(b.visibility!==undefined?{visibility:b.visibility}:{}),
       ...(b.commands!==undefined?{commands:b.commands}:{}),...(b.webhooks!==undefined?{webhooks:b.webhooks}:{}),
       ...(b.mcp!==undefined?{mcp:b.mcp}:{}),...(b.browser!==undefined?{browser:b.browser}:{}),
+      ...(b.voice!==undefined?{voice:{provider:'doubao-realtime',...(b.voice.voiceId!==undefined?{voiceId:b.voice.voiceId}:{}),...(b.voice.keyEnv!==undefined?{keyEnv:b.voice.keyEnv}:{}),...(b.voice.model!==undefined?{model:b.voice.model}:{})}}:{}),
       ...Object.fromEntries(privateKeys.filter(k=>b[k]!==undefined).map(k=>[k,b[k]]))};
   });
 }
@@ -217,7 +229,7 @@ function requestHost(req, allowed) {
   return isLoopbackHost(host) || allowed.some(u=>new URL(u).host===host);
 }
 
-export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,run,crewModel,analysisSources={},modelConcurrency=3,isolatedReads=process.env.CREWBOT_ISOLATED_READS==='1',memoryKey=process.env.CREWBOT_MEMORY_KEY,synthetic=false,allowedOrigins=originsFor(),pushSealed}) {
+export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,run,crewModel,analysisSources={},modelConcurrency=3,isolatedReads=process.env.CREWBOT_ISOLATED_READS==='1',memoryKey=process.env.CREWBOT_MEMORY_KEY,synthetic=false,allowedOrigins=originsFor(),pushSealed,voiceDeps={}}) {
   if (!['127.0.0.1','::1'].includes(host)) throw new Error('只监听环回；远程请用私网中的 HTTPS 反向代理');
   if (typeof dataDir!=='string' || !dataDir) throw new Error('需要数据目录');
   if (typeof token!=='string' || token.length<16 || token.length>=300 || /\s/.test(token)) throw new Error('控制口令须为至少 16 位的非空白字符串');
@@ -231,8 +243,8 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     if(!Number.isInteger(record.revision)||record.revision<1)throw Error('岗位配置版本无效');
     clean=validateBots(record.bots,synthetic||!!run);revision=record.revision;
   }catch(e){if(e.code!=='ENOENT')throw e;}
-  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,notify,tools,commands,webhooks,mcp,browser})=>({id,name,role,backend,model,primary,notify,tools,
-    ...(commands!==undefined?{commands}:{}),...(webhooks!==undefined?{webhooks}:{}),...(mcp!==undefined?{mcp}:{}),...(browser!==undefined?{browser}:{})}));
+  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,notify,tools,commands,webhooks,mcp,browser,voice})=>({id,name,role,backend,model,primary,notify,tools,
+    ...(commands!==undefined?{commands}:{}),...(webhooks!==undefined?{webhooks}:{}),...(mcp!==undefined?{mcp}:{}),...(browser!==undefined?{browser}:{}),...(voice!==undefined?{voice}:{})}));
   // 岗位编辑：支持 {id,deleted:true} 删岗——primary 不可删（400）；删最后一个岗位、
   // 被删岗位有未完成（queued/running/awaiting_approval）工单拒删（409）；未完成 chat 工单
   // 按既有停手口径落 failed（core.stop：queued 直接落，running 中断后落）。带 requestId 时
@@ -251,7 +263,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         }
       }
       if(expected!==revision)throw err(409,'岗位配置有新版本，请重新读取再编辑');
-      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','deleted','name','role','backend','model','primary','notify','auto_run','webSearch','title','avatar','visibility','tools','commands','webhooks','mcp','browser',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
+      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','deleted','name','role','backend','model','primary','notify','auto_run','webSearch','title','avatar','visibility','tools','commands','webhooks','mcp','browser','voice',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
       const previous=clean.find(x=>x.id===bot.id);
       let next;
       if(bot.deleted===true){
@@ -303,11 +315,12 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
   }
   await mkdir(dataDir,{recursive:true,mode:0o700});
   const limit=createConcurrencyGate(modelConcurrency);
-  let core, server, crew, router, memory, team, routines, bus, dbPath, relay;
+  let core, server, crew, router, memory, team, routines, bus, dbPath, relay, voiceHub;
   let closed=false;
   let ticketsDb=null;
   const close=async()=>{
     if(closed)return; closed=true;
+    voiceHub?.close();
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
     await writer;
     try{relay?.close();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();try{ticketsDb?.close();}catch{}await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
@@ -416,6 +429,9 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     // 工单管理路由（置顶/标签/归档/排序 + 附件）：独立可写连接，与账本 WAL 并存；关服时随 close 关闭。
     ticketsDb=new DatabaseSync(dbPath,{timeout:5000});
     const ticketRoutes=registerTicketRoutes({db:ticketsDb,dataDir,router,err,emit:(topic,payload)=>bus.emit(topic,payload)});
+    // 岗位级语音通话：豆包只当耳朵（ASR+打断），每句最终转写经 core.submit 走岗位完整管线；
+    // 回嘴两段（确认语+回执）与挂断纪要都由 voice.mjs 编排（DeepSeek TTS，凭据用岗位 keyEnv）。
+    voiceHub=createVoiceHub({core,botFor:id=>clean.find(b=>b.id===id),emit:(topic,payload)=>bus.emit(topic,payload),...voiceDeps});
     const proof=hash('Bearer '+token);
     server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
       res.setHeader('Cache-Control','no-store');
@@ -624,6 +640,23 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         }
         throw err(404,'未找到');
       }catch(e){const code=e instanceof URIError?400:Number(e.status);json(code>=400&&code<500?code:500,{error:code>=400&&code<500?e.message:'本地服务出错；请核对版本和状态'});}
+    });
+    // WS 升级路由 /api/voice?token=…&room=…&bot=…：浏览器 WS 无法自定义头，token 走查询参数
+    // （鉴权同 ownerToken 口径）。host/origin 与 HTTP 面同规则，不合规直接断开；
+    // token/岗位/会话校验在握手后以 JSON 错误帧回给客户端（浏览器可读），再以 1008 关闭。
+    server.on('upgrade',(req,socket,head)=>{
+      try{
+        const u=new URL(req.url,'http://localhost');
+        if(u.pathname!=='/api/voice'){socket.destroy();return;}
+        if(!requestHost(req,allowedOrigins)){socket.destroy();return;}
+        const origin=req.headers.origin;
+        if(origin&&!((isLoopbackHost(req.headers.host)&&origin==='http://'+req.headers.host)||(allowedOrigins.includes(origin)&&new URL(origin).host===req.headers.host))){socket.destroy();return;}
+        const conn=wsAccept({req,socket,head});
+        if(!conn)return;
+        const fail=message=>{conn.sendText(JSON.stringify({event:'error',message}));conn.close(1008,'rejected');};
+        if(!safeEqual('Bearer '+(u.searchParams.get('token')??''),proof))return fail('先输入控制口令');
+        voiceHub.connect({conn,roomId:u.searchParams.get('room'),botId:u.searchParams.get('bot')});
+      }catch{socket.destroy();}
     });
     await new Promise((ok,fail)=>{server.once('error',fail);server.listen({host,port},()=>{server.off('error',fail);ok();});});
     const address=server.address();

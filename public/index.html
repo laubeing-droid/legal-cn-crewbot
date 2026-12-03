@@ -29,7 +29,7 @@
   <main class="workspace" aria-label="对话">
     <div id="placeholder" class="placeholder"><span class="mark big" aria-hidden="true">蹲</span><h1>和你的团队说句话</h1><p>从联系人开始私聊，或拉几个机器人一起做事。</p></div>
     <section id="chat" class="chat" hidden aria-label="当前会话">
-      <header class="chat-head"><button id="back" class="quiet" type="button" aria-label="返回联系人">‹ 联系人</button><span class="avatar" id="room-avatar" aria-hidden="true"></span><div class="chat-title"><h1 id="room-name"></h1><p id="room-meta"></p><p id="presence" class="presence" role="status"></p></div><a id="room-work" class="work-link" href="/work">交办与回执</a><a id="team-work" href="/team" class="work-link" hidden>协作</a></header>
+      <header class="chat-head"><button id="back" class="quiet" type="button" aria-label="返回联系人">‹ 联系人</button><span class="avatar" id="room-avatar" aria-hidden="true"></span><div class="chat-title"><h1 id="room-name"></h1><p id="room-meta"></p><p id="presence" class="presence" role="status"></p></div><button id="voice-call" class="quiet" type="button" hidden>通话</button><a id="room-work" class="work-link" href="/work">交办与回执</a><a id="team-work" href="/team" class="work-link" hidden>协作</a></header>
       <div id="group-notice" class="routing" hidden><span>群须知：@某位成员即交办给他；@所有人交给全员；在同一工单下追问会自动接回原工单。</span><button id="group-notice-ok" class="quiet" type="button">知道了</button></div>
       <div id="timeline" class="timeline" tabindex="0" aria-label="会话消息"><div id="messages" class="messages" aria-live="polite"></div><div id="pending" class="messages" aria-live="polite"></div><div id="streams" class="messages streams" aria-live="polite"></div><div id="tasks" class="tasks" aria-label="任务"></div></div>
       <form id="composer" class="composer">
@@ -56,6 +56,17 @@
   <p id="group-error" class="error" role="alert"></p>
   <div class="button-row"><button type="button" id="cancel-group" class="quiet">取消</button><button type="submit" id="create-group" class="primary">建群</button></div>
 </form>
+</dialog>
+<dialog id="voice-dialog" aria-labelledby="voice-title">
+<section class="modal" style="min-width:280px">
+  <h1 id="voice-title">语音通话</h1>
+  <span id="voice-avatar" class="avatar" aria-hidden="true" style="width:84px;height:84px;font-size:34px;border-radius:22px;justify-self:center"></span>
+  <p id="voice-timer" role="timer" style="text-align:center;font-size:26px;font-weight:700;margin:0">00:00</p>
+  <p id="voice-status" role="status" style="text-align:center">连接中…</p>
+  <p id="voice-error" class="error" role="alert" hidden></p>
+  <div id="voice-transcript" aria-live="polite" aria-label="实时转写" style="min-height:120px;max-height:38dvh;overflow:auto;border:1px solid #4a5557;border-radius:12px;padding:10px;display:grid;gap:8px;align-content:start;font-size:13px;line-height:1.5"></div>
+  <button id="voice-hangup" class="primary" type="button">挂断</button>
+</section>
 </dialog>
 </body>
 </html>

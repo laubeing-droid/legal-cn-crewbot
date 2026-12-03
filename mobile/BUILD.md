@@ -19,12 +19,23 @@ mobile/
 └── app/
     ├── build.gradle                                     # namespace app.crewbot.shell，minSdk 29，targetSdk 34
     └── src/main/
-        ├── AndroidManifest.xml                          # INTERNET 单权限；crewbot://room 与 crewbot://pair 深链
+        ├── AndroidManifest.xml                          # INTERNET + RECORD_AUDIO（语音通话）；crewbot://room 与 crewbot://pair 深链
         ├── java/app/crewbot/shell/MainActivity.java     # 壳全部逻辑，单文件
         └── res/                                         # 暗色主题（#121719）、配置页布局、自绘图标
 ```
 
 依赖仅一个：`androidx.webkit:webkit:1.12.1`（文档脚本注入 `addDocumentStartJavaScript`），开源（Apache-2.0 / AndroidX）。
+
+**W8 新增**：AndroidManifest 增加 `RECORD_AUDIO` 权限——用途：岗位级语音通话（Web 端在私聊会话点「通话」，
+页面 getUserMedia 采集麦克风，经 `/api/voice` WebSocket 上行；壳内不自写采集代码，仍只做权限弹窗转发，
+见 `MainActivity.answerPermissionRequest` 对 `RESOURCE_AUDIO_CAPTURE` 的动态请求与 grant）。
+
+## 语音通话真机手测清单（W8，真机未验，等设备）
+
+1. 装壳：`adb install app-debug.apk` → 配置主机地址与口令 → 免登录进入私聊会话。
+2. 开通话：私聊头部点「通话」→ 首次弹系统麦克风权限，允许后浮层状态行变「通话中」，计时器走字。
+3. 说一句话：浮层转写区出现「你：…」与岗位回复的实时转写文本。
+4. 挂断：点「挂断」→ 状态行显示通话时长与转写摘要，点「关闭」收起浮层；再进会话页麦克风指示灯已灭。
 
 ## 本波实际构建记录（2026-12-03，W4）
 
