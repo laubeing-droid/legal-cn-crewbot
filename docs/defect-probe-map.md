@@ -12,3 +12,8 @@
 | PIT-6 | test/sse.test.mjs 全组（含 15s 心跳/补缺） | 关服链完整性（ticketsDb.close） |
 | PIT-7 | test/crew-work-ui.test.mjs「审批卡通用化」 | 全动作可批+卡面目标+查看命令 |
 | PIT-8 | test/static-pages.test.mjs「审批卡/「始终允许」走岗位自动运行开关」 | auto_run 口径断言 |
+| PIT-9 | 待补（修复时新增窗口组装测试：纪要置顶不裁） | 长对话纪要保护 |
+| PIT-10 | 待补（修复时新增群记忆注入测试） | 群共享记忆注入 |
+| PIT-11 | 待补（修复时新增推送开关门测试） | 推送受岗位开关口径 |
+| PIT-12 | 待补（合并后以既有 artifact-download/attachments 测试为守卫） | 下载实现单轨 |
+| PIT-13 | —（挂账，不动码） | 历史竞品名一处 |
