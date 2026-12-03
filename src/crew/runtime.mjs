@@ -14,7 +14,11 @@ const pausedNote='已停在持久化断点；只有本人明确继续才会运�
 const timeoutNote='执行等待超时。未自动重试，请检查回执后手动继续。';
 const unverifiedNote='模型调用或本地动作未完整回验；不会自动重试。';
 const deniedNote='本人拒绝这份输入。';
-const approvalTtlDefault=24*3600*1000;
+// 审批 TTL 按效果分档（照 Grok 口径）：local_write 默认 1 小时（approvalTtlMs 可配）；
+// command/outbound/destructive 固定 5 分钟新鲜授权（照 Grok 设备工具口径），不随可配 TTL 放大。
+const approvalTtlDefault=3600*1000;
+const FRESH_APPROVAL_MS=5*60*1000;
+const approvalTtlFor=(effect,configured)=>effect==='local_write'?configured:FRESH_APPROVAL_MS;
 const readPending=r=>r?.pending?decode(r.pending):null;
 // 接受工具名或完整 pending 对象两种入参，统一查注册表。
 const policyOf=p=>classify(typeof p==='string'?p:p?.call?.name);
@@ -124,7 +128,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    const stamp=time();
    db.prepare('UPDATE tickets SET pending=?,updated_at=? WHERE id=?').run(enc(p),stamp,r.id);
    db.prepare('INSERT INTO approvals(approval_id,ticket_id,arg_hash,action,effect,decision,reason,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
-    .run(p.approvalId,r.id,p.argHash,p.call.name,policyOf(p.call.name).effect,'pending',p.reason??null,new Date(Date.now()+approvalTtlMs).toISOString(),stamp);
+    .run(p.approvalId,r.id,p.argHash,p.call.name,policyOf(p.call.name).effect,'pending',p.reason??null,new Date(Date.now()+approvalTtlFor(policyOf(p.call.name).effect,approvalTtlMs)).toISOString(),stamp);
    append(r.id,'approval.reissued',{approvalId:p.approvalId,argHash:p.argHash,reason:'按单次审批标识重新绑定；旧确认作废'});
    startup.push(['approval.required',{taskId:r.id,botId:r.bot_id,roomId:r.room_id??null,approvalId:p.approvalId,argHash:p.argHash,name:p.call.name,path:p.call.args?.path??null}]);
   }
@@ -408,8 +412,8 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    db.prepare('UPDATE tickets SET pending=?,updated_at=? WHERE id=?').run(enc({...p,attemptedAt:time()}),time(),id);
    append(id,'tool.call',{name:call.name,callId:call.id,path:call.args.path,inputHash:p.argHash,approvedBy:p.approval?.by??null,standing:p.standing??null});
   });
-  // 活动事件：工具执行中（支撑「对方在干活」）。
-  emit('task.phase',{taskId:id,botId:bot.id,roomId:row(id).room_id??null,phase:'tool'});
+  // 活动事件：工具执行中（支撑「对方在干活」）；name 供前端按动作映射文案，其他 phase 点不带 name。
+  emit('task.phase',{taskId:id,botId:bot.id,roomId:row(id).room_id??null,phase:'tool',name:call.name});
   let output,evidence;
   try{
    // Don't abandon an approved write on user stop: the filesystem operation
@@ -589,7 +593,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
     saveResponse();
     if(needsApproval){
      db.prepare('INSERT INTO approvals(approval_id,ticket_id,arg_hash,action,effect,decision,reason,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(pending.approvalId,id,policy.argHash,call.name,policy.effect,'pending',policy.reason,new Date(Date.now()+approvalTtlMs).toISOString(),time());
+      .run(pending.approvalId,id,policy.argHash,call.name,policy.effect,'pending',policy.reason,new Date(Date.now()+approvalTtlFor(policy.effect,approvalTtlMs)).toISOString(),time());
     }
     db.prepare('UPDATE tickets SET state=?,items=?,pending=?,updated_at=? WHERE id=?')
       .run(needsApproval?'awaiting_approval':'running',enc(items),enc(pending),time(),id);

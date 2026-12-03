@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -87,4 +88,17 @@ test('常设授权按动作落地：文件类管同类、命令类绑定原文�
   j = c.submit({ botId: 'chief', goal: '撤销后再跑', requestId: 'st-7' });
   await state(c, j.id, 'awaiting_approval');
   assert.ok(c.events(j.id).some(e => e.event === 'approval.required'), '撤销即时生效，重新要求审批');
+
+  // ⑥ 审批 TTL 按效果分档（学习记录 §1.2④ 照 Grok 口径）：本地写入约 1 小时、命令类约 5 分钟新鲜授权。
+  const raw = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = raw.prepare('SELECT action, created_at, expires_at FROM approvals').all();
+    const spanOf = action => {
+      const hit = rows.filter(x => x.action === action);
+      assert.ok(hit.length, '有 ' + action + ' 审批行');
+      return Date.parse(hit[0].expires_at) - Date.parse(hit[0].created_at);
+    };
+    assert.ok(Math.abs(spanOf('create_file') - 3600_000) <= 10_000, 'create_file 审批约 1 小时，实际 ' + spanOf('create_file'));
+    assert.ok(Math.abs(spanOf('run_command') - 5 * 60_000) <= 10_000, 'run_command 审批约 5 分钟，实际 ' + spanOf('run_command'));
+  } finally { raw.close(); }
 });

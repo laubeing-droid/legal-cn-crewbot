@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -72,7 +72,7 @@ async function fixture(t) {
     const rows = events.body.trim().split('\n').map(line => JSON.parse(line));
     return rows.find(x => x.event === 'tool.result').payload.output.path;
   };
-  return { request, runWork, artifactPathOf };
+  return { request, runWork, artifactPathOf, dataDir };
 }
 
 test('产物下载：正常下载带 attachment 头，内容与写入一致；子目录路径可用', async t => {
@@ -117,4 +117,31 @@ test('产物下载：越界与无效路径拒绝（4xx），未知任务 404', a
   const analysis = await f.request('/api/tickets/' + encodeURIComponent(randomUUID()) + '/artifacts/' + encodeURIComponent(randomUUID()));
   assert.equal(analysis.status, 404);
   assert.match(analysis.body.error ?? '', /产物|Ticket/);
+});
+
+// Grok 口径（学习记录 §1.2⑦）：产物「过大回退」——超 64KiB 或非文本不再 400，
+// 改流式直出（attachment），64MiB 以上仍拒绝。
+test('产物下载：超 64KiB 文件流式直出，内容与写入一致', async t => {
+  const f = await fixture(t);
+  const { id } = await f.runWork('流式对照任务');
+  const big = Array.from({ length: 20000 }, (_, i) => '第' + i + '行：流式下载验收内容，确保整体超过 64KiB 上限。\n').join('');
+  assert.ok(Buffer.byteLength(big) > 65536, '测试文件确实超 64KiB');
+  await writeFile(join(f.dataDir, 'crewbot-workspaces', 'chief', '流式大文件.txt'), big, 'utf8');
+  const download = await f.request('/api/work/' + encodeURIComponent(id) + '/artifacts/' + encodeURIComponent('流式大文件.txt'));
+  assert.equal(download.status, 200);
+  assert.match(download.headers.get('content-disposition') ?? '', /^attachment;/, '流式产物仍以附件下发');
+  assert.equal(download.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(download.body, big, '流式内容与写入一致');
+});
+
+test('产物下载：超过 64MiB 上限拒绝', async t => {
+  const f = await fixture(t);
+  const { id } = await f.runWork('超大对照任务');
+  // 稀疏文件写到 64MiB+1 字节，只为触发上限校验。
+  const handle = await open(join(f.dataDir, 'crewbot-workspaces', 'chief', '超大.bin'), 'w');
+  await handle.truncate(64 * 1024 * 1024 + 1);
+  await handle.close();
+  const refused = await f.request('/api/work/' + encodeURIComponent(id) + '/artifacts/' + encodeURIComponent('超大.bin'));
+  assert.equal(refused.status, 400);
+  assert.match(refused.body.error ?? '', /超过 64MiB 上限/, '错误消息写明上限');
 });

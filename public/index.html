@@ -30,6 +30,7 @@
     <div id="placeholder" class="placeholder"><span class="mark big" aria-hidden="true">蹲</span><h1>和你的团队说句话</h1><p>从联系人开始私聊，或拉几个机器人一起做事。</p></div>
     <section id="chat" class="chat" hidden aria-label="当前会话">
       <header class="chat-head"><button id="back" class="quiet" type="button" aria-label="返回联系人">‹ 联系人</button><span class="avatar" id="room-avatar" aria-hidden="true"></span><div class="chat-title"><h1 id="room-name"></h1><p id="room-meta"></p><p id="presence" class="presence" role="status"></p></div><a id="room-work" class="work-link" href="/work">交办与回执</a><a id="team-work" href="/team" class="work-link" hidden>协作</a></header>
+      <div id="group-notice" class="routing" hidden><span>群须知：@某位成员即交办给他；@所有人交给全员；在同一工单下追问会自动接回原工单。</span><button id="group-notice-ok" class="quiet" type="button">知道了</button></div>
       <div id="timeline" class="timeline" tabindex="0" aria-label="会话消息"><div id="messages" class="messages" aria-live="polite"></div><div id="pending" class="messages" aria-live="polite"></div><div id="streams" class="messages streams" aria-live="polite"></div><div id="tasks" class="tasks" aria-label="任务"></div></div>
       <form id="composer" class="composer">
         <div class="routing"><label for="recipient">派给</label><select id="recipient" aria-label="选择接收消息的机器人"></select><button id="mention-all" class="quiet" type="button" hidden>@所有人</button><span id="route-hint"></span></div>

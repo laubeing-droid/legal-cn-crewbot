@@ -1,8 +1,9 @@
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
-import { readFile, mkdir, open, rename, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { constants as F, createReadStream } from 'node:fs';
+import { readFile, mkdir, open, rename, unlink, lstat, realpath } from 'node:fs/promises';
+import { join, sep, resolve } from 'node:path';
 import { hostname } from 'node:os';
 import { createCore } from './core.mjs';
 import { runApi } from './provider.mjs';
@@ -70,6 +71,64 @@ function safeEqual(a,b) { return typeof a === 'string' && a.length < 400 && timi
 const viewRoom = r => ({...r,kind:r.kind === 'direct' ? 'dm' : r.kind,...(r.messages?{messages:r.messages.map(m=>({...m,author:m.role==='user'?'user':m.botId}))}:{}),...(r.tasks?{tasks:r.tasks.map(viewTask)}:{})});
 const viewTask = t => ({...t,state:t.status});
 function err(status,message) { return Object.assign(new Error(message),{status}); }
+// 产物流式下载上限：超 64KiB 或非文本的产物可直出，64MiB 以上仍拒绝。
+const WORK_ARTIFACT_MAX = 64 * 1024 * 1024;
+// 工作区产物流式下载：workspace.mjs 未导出 rooted/readBounded（本任务不改它），
+// 此处按同口径镜像安全校验，防符号链接跳出不被削弱：相对路径段规则 → 工作区目录本身
+// 非链接且未重定向 → 逐段普通目录（非符号链接、realpath 一致）→ 最终普通文件且 nlink=1
+// → O_NOFOLLOW 打开并回比 dev/ino（防打开瞬间被换）。错误时销毁 fd/stream，不吞错误。
+async function streamWorkArtifact(res, home, wanted, disposition) {
+  if (typeof wanted !== 'string' || wanted.length > 240 || wanted.includes('\\')) throw err(400, '路径必须是工作区内的相对路径');
+  const parts = wanted.split('/');
+  if (parts.length > 6 || parts.some(s => !s || s.length > 64 || !/^[-\p{L}\p{N}_][-\p{L}\p{N}_. ]*$/u.test(s) || /[ .]$/.test(s) || /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(s))) throw err(400, '路径包含不允许的段');
+  let homeStat;
+  try { homeStat = await lstat(home); } catch (e) {
+    if (e?.code === 'ENOENT') throw err(404, '该岗位工作区内没有这个文件');
+    throw err(400, '路径无效：' + (e?.message ?? e));
+  }
+  if (!homeStat.isDirectory() || homeStat.isSymbolicLink()) throw err(400, '工作区经过了非普通目录');
+  let base;
+  try { base = await realpath(home); } catch (e) { throw err(400, '路径无效：' + (e?.message ?? e)); }
+  if (resolve(base) !== resolve(home)) throw err(400, '工作区不可重定向');
+  let parent = base;
+  for (const s of parts.slice(0, -1)) {
+    parent = join(parent, s);
+    let st;
+    try { st = await lstat(parent); } catch (e) {
+      if (e?.code === 'ENOENT') throw err(404, '该岗位工作区内没有这个文件');
+      throw err(400, '路径无效：' + (e?.message ?? e));
+    }
+    if (!st.isDirectory() || st.isSymbolicLink() || resolve(await realpath(parent)) !== resolve(parent)) throw err(400, '路径不在普通工作区目录内');
+  }
+  const full = join(parent, parts.at(-1));
+  if (!full.startsWith(base + sep)) throw err(400, '范围外路径');
+  let st;
+  try { st = await lstat(full); } catch (e) {
+    if (e?.code === 'ENOENT') throw err(404, '该岗位工作区内没有这个文件');
+    throw err(400, '路径无效：' + (e?.message ?? e));
+  }
+  if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1) throw err(400, '只允许下载工作区内非链接的普通文件');
+  if (st.size > WORK_ARTIFACT_MAX) throw err(400, '文件超过 64MiB 上限，未提供下载');
+  let handle;
+  try {
+    handle = await open(full, F.O_RDONLY | (F.O_NOFOLLOW ?? 0) | (F.O_NONBLOCK ?? 0));
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.dev !== st.dev || opened.ino !== st.ino || opened.nlink !== 1) throw err(400, '文件已变化，未下载');
+    if (opened.size > WORK_ARTIFACT_MAX) throw err(400, '文件超过 64MiB 上限，未提供下载');
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': disposition });
+    await new Promise((done, fail) => {
+      const stream = createReadStream('', { fd: handle, autoClose: false });
+      const kill = reason => { stream.destroy(); if (!res.destroyed) res.destroy(); fail(reason); };
+      stream.on('error', kill);
+      res.on('error', kill);
+      res.on('close', () => { if (!res.writableFinished) kill(err(499, '下载中断')); });
+      stream.pipe(res);
+      res.on('finish', done);
+    });
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
+}
 // B3 密封推送信封上限：超出即截断，信封只有 kind/title/body/deepLink 四个字段。
 export const NOTIFY_CAPS = Object.freeze({ title: 60, body: 200, deepLink: 200 });
 const ROUTINE_BLOCK_NOTES = {
@@ -154,21 +213,51 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
   }catch(e){if(e.code!=='ENOENT')throw e;}
   const viewBots=()=>clean.map(({id,name,role,backend,model,primary,notify,tools,commands,webhooks,mcp,browser})=>({id,name,role,backend,model,primary,notify,tools,
     ...(commands!==undefined?{commands}:{}),...(webhooks!==undefined?{webhooks}:{}),...(mcp!==undefined?{mcp}:{}),...(browser!==undefined?{browser}:{})}));
+  // 岗位编辑：支持 {id,deleted:true} 删岗——primary 不可删（400）；删最后一个岗位、
+  // 被删岗位有未完成（queued/running/awaiting_approval）工单拒删（409）；未完成 chat 工单
+  // 按既有停手口径落 failed（core.stop：queued 直接落，running 中断后落）。带 requestId 时
+  // 幂等：同号同参重放返回与首次相同的响应（echoedRequestId 原样回显），只挂内存小账，
+  // 复用 revision 乐观锁语义，不另造存储。
+  const rosterReceipts=new Map();
   function editRoster(req){
     const operation=writer.then(async()=>{
-      const {bot,revision:expected}=req;
-      if(expected!==revision)throw err(409,'岗位配置有新版本，请重新读取再编辑');
-      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','name','role','backend','model','primary','notify','tools','commands','webhooks','mcp','browser',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
-      const previous=clean.find(x=>x.id===bot.id);
-      const patch={...previous,...bot};
-      if(patch.backend==='api'&&patch.baseUrl){
-        let u;
-        try{u=new URL(patch.baseUrl);}catch{throw err(400,'API 地址无效');}
-        if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||u.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(u.hostname)))throw err(400,'API 地址仅支持 HTTPS 或本机回环 HTTP，且不能嵌入凭据');
+      const {bot,revision:expected,requestId}=req;
+      const idempotent=typeof requestId==='string'&&requestId.length>=1&&requestId.length<=128;
+      if(idempotent){
+        const hit=rosterReceipts.get(requestId);
+        if(hit){
+          if(hit.key!==JSON.stringify(bot??null))throw err(409,'此请求号已用于不同岗位编辑');
+          return hit.reply;
+        }
       }
+      if(expected!==revision)throw err(409,'岗位配置有新版本，请重新读取再编辑');
+      if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','deleted','name','role','backend','model','primary','notify','tools','commands','webhooks','mcp','browser',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
+      const previous=clean.find(x=>x.id===bot.id);
       let next;
-      try{next=validateBots([...clean.filter(x=>x.id!==bot.id).map(x=>bot.primary?{...x,primary:false}:x),patch],synthetic||!!run);}
-      catch(e){throw err(400,e.message);}
+      if(bot.deleted===true){
+        if(!previous)throw err(404,'岗位不存在');
+        if(Object.keys(bot).some(k=>k!=='id'&&k!=='deleted'))throw err(400,'删除请求只接受 id 与 deleted');
+        if(previous.primary)throw err(400,'默认接话人岗位不可删除');
+        if(clean.length===1)throw err(409,'至少保留一个岗位，不能删除最后一个岗位');
+        const raw=new DatabaseSync(dbPath,{readOnly:true,timeout:5000});
+        let stuck,chatPending;
+        try{
+          stuck=raw.prepare("SELECT count(*) n FROM tickets WHERE kind IN ('work','routine','team') AND bot_id=? AND state IN ('queued','running','awaiting_approval')").get(bot.id).n;
+          chatPending=stuck?[]:raw.prepare("SELECT id FROM tickets WHERE kind='chat' AND bot_id=? AND state IN ('queued','running')").all(bot.id);
+        }finally{raw.close();}
+        if(stuck)throw err(409,'该岗位还有 '+stuck+' 张未完成工单，先停办或结案再删除');
+        for(const t of chatPending)core.stop(t.id);
+        next=validateBots(clean.filter(x=>x.id!==bot.id),synthetic||!!run);
+      }else{
+        const patch={...previous,...bot};
+        if(patch.backend==='api'&&patch.baseUrl){
+          let u;
+          try{u=new URL(patch.baseUrl);}catch{throw err(400,'API 地址无效');}
+          if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||u.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(u.hostname)))throw err(400,'API 地址仅支持 HTTPS 或本机回环 HTTP，且不能嵌入凭据');
+        }
+        try{next=validateBots([...clean.filter(x=>x.id!==bot.id).map(x=>bot.primary?{...x,primary:false}:x),patch],synthetic||!!run);}
+        catch(e){throw err(400,e.message);}
+      }
       const fresh=revision+1, tmp=rosterPath+'.pending-'+randomUUID();
       const file=await open(tmp,'wx',0o600);
       try{await file.writeFile(JSON.stringify({revision:fresh,bots:next},null,2)+'\n','utf8');await file.sync();}
@@ -177,6 +266,12 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       core.replaceRoster(next);
       crew.replaceRoster?.(next);
       clean=next;revision=fresh;
+      if(idempotent){
+        const reply={revision,bots:clean,echoedRequestId:requestId};
+        rosterReceipts.set(requestId,{key:JSON.stringify(bot),reply});
+        if(rosterReceipts.size>200)rosterReceipts.delete(rosterReceipts.keys().next().value);
+        return reply;
+      }
       return {revision,bots:clean};
     });
     writer=operation.catch(()=>{});
@@ -381,25 +476,29 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           if(b.roomId!==undefined&&(typeof b.roomId!=='string'||!core.getRoom(b.roomId)?.members.includes(b.botId)))throw err(400,'只能交办给当前会话成员');
           return json(202,crew.submit(b));
         }
-        // 工作产物下载：路径校验复用 workspace 的 rooted+readBounded（限本任务岗位工作区内、
-        // 64KiB 内非链接普通文件）；分析单产物沿用下方 router.artifact，两条路由互不重叠。
+        // 工作产物下载：≤64KiB 且 UTF-8 纯文本沿用 workspace rooted+readBounded（预览/下载同一份）；
+        // 超限或非文本按 Grok「过大回退」口径流式直出（streamWorkArtifact，64MiB 上限）；
+        // 分析单产物沿用下方 router.artifact，两条路由互不重叠。
         const workArtifact=/^\/api\/work\/([^/]+)\/artifacts\/(.+)$/.exec(p);
         if(workArtifact&&req.method==='GET'){
           const id=decodeURIComponent(workArtifact[1]);
           const job=crew.get(id);
           if(!job)throw err(404,'找不到任务');
           const wanted=decodeURIComponent(workArtifact[2]);
-          let file;
+          let file=null;
           try{
             file=await useTool({root:workspaces,botId:job.botId,call:{id:'artifact-'+randomUUID().slice(0,8),name:'read_file',args:{path:wanted}}});
           }catch(e){
             if(e?.code==='ENOENT')throw err(404,'该岗位工作区内没有这个文件');
-            throw err(400,'只能下载该岗位工作区内 64KiB 内的普通文本文件：'+(e?.message??'路径无效'));
+            // 超限或非文本 → 流式直出；路径类错误由流式分支按同一套安全口径再校验后拒绝。
           }
           const name=wanted.split('/').at(-1);
-          res.writeHead(200,{'content-type':'application/octet-stream',
-            'content-disposition':"attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_').replace(/["\\]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name)});
-          return res.end(file.content);
+          const disposition="attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_').replace(/["\\]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name);
+          if(file){
+            res.writeHead(200,{'content-type':'application/octet-stream','content-disposition':disposition});
+            return res.end(file.content);
+          }
+          return await streamWorkArtifact(res,join(workspaces,job.botId),wanted,disposition);
         }
         const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|events|stop|resume))?$/.exec(p);
         if(work){

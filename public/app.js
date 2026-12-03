@@ -11,13 +11,14 @@ const ledger = new Map();      // B6 四步发送账：requestId -> {roomId,text
 const readCursor = new Map();  // B5 已读/对账游标：roomId -> 已对账的 outbox rowid
 const taskActions = new Set();
 const fmt = new Intl.DateTimeFormat("zh-CN", {hour:"2-digit", minute:"2-digit", month:"numeric", day:"numeric"});
+const clock = new Intl.DateTimeFormat("zh-CN", {hour:"2-digit", minute:"2-digit"});
 const stamp = (time) => Number.isFinite(new Date(time).getTime()) ? fmt.format(new Date(time)) : "";
 const roomCache = new Map();
 const Crew = globalThis.CrewUI; // /shared.js；缺失时页面退回无实时功能的基础模式
 let token = "";
 try { token = localStorage.getItem("pangdun-token") || ""; } catch {}
 let epoch = 0, roomId = null, rooms = [], rendered = "", directories = "", roomEpoch = 0, busy = false;
-let hostname = "";
+let hostname = "", offlineNet = false;
 
 // D2/B5：草稿、发送记录、已读游标落 localStorage（重启找回）；访问口令同样落
 // localStorage（Grok 登录态口径：保持登录，退出登录时清除）。
@@ -66,7 +67,9 @@ if (typeof setTimeout === "function") {
 
 // C4/C5：由 SSE 活动事件驱动的本地视图状态。
 const streams = new Map();     // taskId -> {botId, roomId, text} 正在生成的草稿
-const presence = new Map();    // botId -> {kind:"typing"|"working", until}
+const presence = new Map();    // botId -> {label, until} 在场标记（按动作细分文案）
+const pendingClear = new Map(); // botId -> 终态结算定时器（停留 8 秒再归位；重复事件清旧）
+const blockedSince = new Map(); // botId -> 进入 blocked/awaiting_approval 的时刻
 const botState = new Map();    // botId -> 最新任务态（六态）
 const unread = new Map();      // roomId -> 未读计数
 const pendingRead = new Map(); // roomId -> Set(outbox 编号)，会话展开才上报 read
@@ -78,7 +81,8 @@ const terminal = ["complete","completed","delivered","failed","blocked","interru
 const sendStates = {prepared:"排队中", queued:"排队中", sent:"已发出", delivered:"已送达", unsent:"未送达"};
 const sendRank = {prepared:0, unsent:1, queued:2, sent:3, delivered:4};
 
-function stateLine(value) { $("connection").textContent = value; }
+// 离线期间状态行统一钳到离线文案；联网后由重连成功的「连接已恢复」接棒（Grok 断线三态）。
+function stateLine(value) { $("connection").textContent = offlineNet ? "离线，联网后自动恢复" : value; }
 function rememberToken(value) {
   token = value;
   try { if (value) localStorage.setItem("pangdun-token", value); else localStorage.removeItem("pangdun-token"); } catch {}
@@ -106,6 +110,8 @@ function loginView(message = "") {
   rooms = []; roomId = null; rendered = ""; directories = ""; roomEpoch = 0; hostname = "";
   events?.close(); events = null; liveDown = false;
   streams.clear(); presence.clear(); botState.clear(); unread.clear(); pendingRead.clear();
+  for (const timer of pendingClear.values()) clearTimeout(timer);
+  pendingClear.clear(); blockedSince.clear();
   byId.clear(); drafts.clear(); ledger.clear(); readCursor.clear(); taskActions.clear(); roomCache.clear();
   local.remove("pangdun-drafts"); local.remove("pangdun-pending"); local.remove("pangdun-read-cursor");
   for (const id of ["contacts","groups","messages","pending","tasks","recipient","member-picker","streams","new-chat-bot"]) $(id).replaceChildren();
@@ -196,25 +202,45 @@ function displayHandoff() {
   $("handoff-label").textContent=src ? "转交 "+botLabel(src.botId)+" 的上一步结果。请选接手人并写交代。" : "";
 }
 $("cancel-handoff").addEventListener("click",()=>{handoffs.delete(roomId);displayHandoff();});
+// 群聊须知：首次打开任一群会话显示，「知道了」后落 localStorage 永不再显。
+$("group-notice-ok").addEventListener("click",()=>{ local.set("pangdun-group-notice-dismissed","1"); $("group-notice").hidden=true; });
 
-// C4：对方在输入/在干活。
+// C4：在场标记按动作细分（Grok 口径）：task.phase {phase,name} 映射文案，name 缺失回落「在干活…」。
+const phaseLabels = {generating:"正在思考…", web_search:"正在搜索…", browser_open:"正在浏览网页…", browser_read:"正在浏览网页…", run_command:"正在运行命令…", create_file:"正在写文件…", edit_file:"正在写文件…", webhook_post:"正在发送…", mcp_call:"正在发送…"};
+function activityLabel(phase, name) {
+  return phaseLabels[phase === "tool" ? name : phase] || "在干活…";
+}
 function paintPresence() {
   const room = rooms.find((r) => r.id === roomId);
-  const active = room?.members.map((id) => [id, currentPresence(id)]).find(([, kind]) => kind);
-  $("presence").textContent = active ? botLabel(active[0]) + (active[1] === "typing" ? " 正在输入…" : " 在干活…") : "";
+  const active = room?.members.map((id) => [id, currentPresence(id)]).find(([, label]) => label);
+  $("presence").textContent = active ? botLabel(active[0]) + " " + active[1] : "";
 }
 function currentPresence(botId) {
   const entry = presence.get(botId);
   if (!entry) return null;
   if (entry.until < Date.now()) { presence.delete(botId); return null; }
-  return entry.kind;
+  return entry.label;
 }
-function setPresence(payload, kind) {
+function clearPresenceTimer(botId) {
+  const timer = pendingClear.get(botId);
+  if (timer) { clearTimeout(timer); pendingClear.delete(botId); }
+}
+function setPresence(payload, label) {
   if (!payload.botId) return;
-  if (!kind) presence.delete(payload.botId);
-  else presence.set(payload.botId, {kind, until: Date.now() + 20000});
+  if (!label) presence.delete(payload.botId);
+  else { clearPresenceTimer(payload.botId); presence.set(payload.botId, {label, until: Date.now() + 20000}); }
   directory();
   paintPresence();
+}
+// 终态结算：停留 8 秒再归位；同一 bot 重复事件先清旧定时器。
+function settlePresence(botId) {
+  if (typeof setTimeout !== "function") return;
+  clearPresenceTimer(botId);
+  pendingClear.set(botId, setTimeout(() => {
+    pendingClear.delete(botId);
+    blockedSince.delete(botId);
+    setPresence({botId}, null);
+  }, 8000));
 }
 
 function roomHeader(room) {
@@ -254,8 +280,10 @@ function selectRoom(id) {
   if (!room) return;
   if (roomId === id && $("app").dataset.pane === "chat") { markRead(); return; }
   snapshotDraft();
+  local.set("pangdun-last-room", id);
   roomId=id; rendered=""; roomEpoch++;
   $("placeholder").hidden=true; $("chat").hidden=false; $("app").dataset.pane="chat";
+  $("group-notice").hidden = room.kind !== "group" || !!local.get("pangdun-group-notice-dismissed");
   $("compose-error").textContent="";
   $("recipient").dataset.signature="";
   $("recipient").value="";
@@ -438,7 +466,8 @@ function paintPending() {
     if (e.state === "sent" && serverUserTexts.has(e.text)) continue;
     const node = make("article", "msg mine");
     node.dataset.requestId = key;
-    const meta = make("p", "meta", "你 · " + (sendStates[e.state] || e.state));
+    const label = e.state === "unsent" ? (e.rejected ? "发送失败" : "未送达 · 可能已发出") : (sendStates[e.state] || e.state);
+    const meta = make("p", "meta", "你 · " + label);
     const dot = dotFor(e.state);
     if (dot) meta.append(" ", dot);
     node.append(meta, make("div", "bubble", e.text));
@@ -487,7 +516,7 @@ function onDelta(payload) {
   if (!prev && !chunk) return;
   const next = {botId: payload.botId ?? prev?.botId, roomId: payload.roomId ?? prev?.roomId, text: (prev?.text || "") + chunk};
   streams.set(payload.taskId, next);
-  if (next.botId) setPresence({botId: next.botId}, "working");
+  if (next.botId) setPresence({botId: next.botId}, "正在输入…");
   if (next.roomId === roomId) paintStreams();
 }
 // task.state：聊天任务生命周期（queued/running/completed/failed/…）驱动六态点与落定稿。
@@ -495,8 +524,17 @@ function onTaskState(payload) {
   const state = payload.state;
   if (payload.botId && state) { botState.set(payload.botId, state); directory(); }
   if (payload.botId) {
-    if (state === "running") setPresence({botId: payload.botId}, "working");
-    else if (state && ["completed","failed","blocked","awaiting_approval","stopped","interrupted"].includes(state)) setPresence({botId: payload.botId}, null);
+    if (state === "running") {
+      blockedSince.delete(payload.botId);
+      setPresence({botId: payload.botId}, "在干活…");
+    } else if (state && ["completed","failed","blocked","awaiting_approval","stopped","interrupted"].includes(state)) {
+      // 受阻/待审带起始时刻；终态一律停留 8 秒再归位。
+      if (state === "blocked" || state === "awaiting_approval") {
+        if (!blockedSince.has(payload.botId)) blockedSince.set(payload.botId, Date.now());
+        setPresence({botId: payload.botId}, "受阻 · 自 " + clock.format(blockedSince.get(payload.botId)));
+      }
+      settlePresence(payload.botId);
+    }
   }
   const stream = streams.get(payload.taskId);
   const text = stream?.text;
@@ -507,10 +545,10 @@ function onTaskState(payload) {
   if (state === "completed") notifyDone(payload, text);
   if (payload.roomId === roomId) void pollRoom();
 }
-// task.phase：generating=在干活；idle/completed=停笔。只动在场标记，不刷账。
+// task.phase：generating/tool=按动作细分在场标记（{phase,name}）；idle=停笔。只动在场标记，不刷账。
 function onTaskPhase(payload) {
   if (!payload.botId) return;
-  if (payload.phase === "generating") setPresence({botId: payload.botId}, "working");
+  if (payload.phase === "generating" || payload.phase === "tool") setPresence({botId: payload.botId}, activityLabel(payload.phase, payload.name));
   else setPresence({botId: payload.botId}, null);
 }
 function onMessage(payload) {
@@ -575,6 +613,17 @@ function markRead() {
 // C4/D1/B5：SSE 订阅（EventSource 语义：自动重连 + since 补缺）；error 时一次性全量恢复
 // （refresh），恢复后按已读游标对账发送账；401 回登录。
 let events = null, liveDown = false;
+// Grok 断线三态：navigator 离线 →「离线，联网后自动恢复」（stateLine 钳制兜住其他报错文案）；
+// 恢复在线立即重连，成功后由 onStatus("live") 显示「连接已恢复」。
+if (typeof window?.addEventListener === "function") {
+  window.addEventListener("offline", () => { offlineNet = true; stateLine("离线，联网后自动恢复"); });
+  window.addEventListener("online", () => {
+    offlineNet = false;
+    if (liveDown && events) { events.close(); events = null; }
+    connectLive();
+    if (!liveDown) stateLine("服务在线 · 实时推送");
+  });
+}
 function connectLive() {
   if (events || !Crew || !token) return;
   events = Crew.connectEvents({
@@ -617,17 +666,23 @@ async function reconcileOutbox(id) {
     stateLine("发送账对账未完成：" + e.message);
   }
 }
-// B3：推送点开跳原会话——深链用 URL hash（#room=<会话编号>），登录后读一次。
+// B3：推送点开跳原会话——深链用 URL hash（#room=<会话编号>），登录后读一次；
+// 无深链时回落上次会话（pangdun-last-room），hash 优先。启动选房只做一次。
 let deepLinkDone = false;
 function openFromHash() {
-  if (deepLinkDone || typeof location === "undefined") return;
+  if (deepLinkDone) return;
   deepLinkDone = true;
+  if (typeof location === "undefined") return;
   let target = null;
   for (const part of (location.hash || "").replace(/^#/, "").split("&")) {
     const [k, v] = part.split("=");
     if (k === "room" && v) target = decodeURIComponent(v);
   }
-  if (target && rooms.some((r) => r.id === target)) selectRoom(target);
+  if (!target || !rooms.some((r) => r.id === target)) {
+    const last = local.get("pangdun-last-room");
+    if (last && rooms.some((r) => r.id === last)) target = last;
+  }
+  if (target) selectRoom(target);
 }
 function handleEvent(event) {
   const topic = event.topic || "", payload = event.payload || {};
@@ -744,6 +799,7 @@ function requestId() {
 async function postEntry(entry, button) {
   entry.state = "queued";
   entry.at = Date.now();
+  delete entry.rejected; // 重发即重新计：旧「发送失败」标记不沿用
   persist();
   if (entry.roomId === roomId) paintPending();
   if (button) button.disabled = true;
@@ -756,6 +812,8 @@ async function postEntry(entry, button) {
     if (entry.state !== "delivered") { entry.state = "sent"; persist(); if (entry.roomId === roomId) paintPending(); }
   } catch (e) {
     entry.state = "unsent";
+    // 4xx 且非 uncertain：服务器明确拒收 =「发送失败」；其余（断网/5xx/超时）结果未知 =「可能已发出」。
+    if (e.status >= 400 && e.status < 500 && !e.uncertain) entry.rejected = true;
     persist();
     if (entry.roomId === roomId) paintPending();
     if (entry.roomId === roomId) $("compose-error").textContent = e.message + " 原文留在输入框，可重发（沿用同一请求编号）。";
@@ -801,6 +859,11 @@ async function sendCurrent() {
   persist();
   paintPending();
   $("send").disabled=true; $("compose-error").textContent="";
+  // Grok 已证：下次发送前补发本房间排队的未送达记录（沿用原 requestId 防重；全失败不阻塞本条）。
+  for (const [, e] of ledger) {
+    if (e === entry || e.roomId !== id || e.state !== "unsent") continue;
+    await resendEntry(e);
+  }
   try {
     const ok = await postEntry(entry);
     if (generation!==epoch) return;

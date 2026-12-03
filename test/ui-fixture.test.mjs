@@ -88,4 +88,10 @@ assert.equal($$('draft').value,'保留私聊草稿');
 await $$('sign-out').fire('click');
 assert.equal(context.localStorage.getItem('pangdun-token'),undefined);
 assert.equal($$('tasks').childNodes.length,0);
+// 静态断言：终态结算停留 8 秒再归位；SSE 45 秒无帧看门狗；重连退避上限 60 秒（Grok 口径）。
+const appSource=fs.readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+const sharedSource=fs.readFileSync(new URL('../public/shared.js',import.meta.url),'utf8');
+assert.match(appSource,/8000\)\);/);
+assert.match(sharedSource,/45000/);
+assert.match(sharedSource,/60000/);
 console.log('PASS: JS DOM/HTTP fixture: invalid+valid login, bot list, DM draft retained, group create, @, same requestId on retry, literal payload, stop/resume, and logout clears session. Not browser e2e.');

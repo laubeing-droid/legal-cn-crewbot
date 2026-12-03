@@ -5,7 +5,7 @@ let revision,bots=[],saving=false;
 const fields={id:'id',name:'name',role:'role',model:'model',baseUrl:'url',keyEnv:'key',protocol:'protocol'};
 // 工具注册表：镜像 src/crew/actions.mjs 的 ACTIONS 枚举（服务端仍为最终裁决）。
 const TOOLS=['read_file','web_fetch','web_search','browser_open','browser_read','create_file','edit_file','delete_file','run_command','mcp_call','webhook_post','browser_click','browser_fill','browser_submit'];
-const TOOL_LABELS={read_file:'读取文件',web_fetch:'抓取网页',web_search:'网页搜索',browser_open:'打开网页',browser_read:'读取网页',create_file:'新建文件（可常设授权）',edit_file:'修改文件',delete_file:'删除文件',run_command:'运行命令',mcp_call:'MCP 调用',webhook_post:'Webhook 外发',browser_click:'网页点击',browser_fill:'网页填写',browser_submit:'网页提交'};
+const TOOL_LABELS={read_file:'读取文件',web_fetch:'抓取网页',web_search:'网页搜索',browser_open:'打开网页',browser_read:'读取网页',create_file:'新建文件（按工作区常设）',edit_file:'修改文件（按工作区常设）',delete_file:'删除文件',run_command:'运行命令（常设绑定命令原文）',mcp_call:'MCP 调用',webhook_post:'Webhook 外发',browser_click:'网页点击',browser_fill:'网页填写',browser_submit:'网页提交'};
 function report(v){$('bot-error').textContent=v||'';}
 async function api(body){
  const res=await fetch('/api/bots',{headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
@@ -40,7 +40,33 @@ function render(r,selected){
  const blank=document.createElement('option');blank.value='';blank.textContent='新增岗位';$('bot-list').append(blank);
  for(const b of bots){const o=document.createElement('option');o.value=b.id;o.textContent=b.name+' ('+b.id+')';$('bot-list').append(o);}
  $('bot-list').value=selected??bots[0]?.id??'';populate($('bot-list').value);
+ paintRoster();
  paintRoutines();
+}
+// —— 岗位列表：逐行渲染 + 删除（primary 主岗不可删）——
+// 删除走既有 roster 保存接口：{revision,bot:{id,deleted:true},requestId}，
+// 响应带 echoedRequestId（契约见 src/server.mjs editRoster）；失败原话上报服务端错误。
+let rosterBox=null;
+function paintRoster(){
+ if(!rosterBox){rosterBox=document.createElement('div');rosterBox.id='roster-list';$('bot-list').after(rosterBox);}
+ rosterBox.replaceChildren(...(bots.length?[]:[document.createTextNode('还没有岗位。')]));
+ for(const b of bots){
+  const row=document.createElement('div');row.className='roster-row';
+  row.append(Object.assign(document.createElement('strong'),{textContent:b.name+'（'+b.id+'）'+(b.primary?' · 主岗':'')}));
+  if(b.primary!==true){
+   const del=document.createElement('button');del.type='button';del.className='quiet';del.textContent='删除';
+   del.addEventListener('click',()=>void deleteBot(b,del));
+   row.append(del);
+  }
+  rosterBox.append(row);
+ }
+}
+async function deleteBot(b,btn){
+ if(!window.confirm('删除岗位「'+b.name+'」（'+b.id+'）？删除后此岗位不再接任务。'))return;
+ btn.disabled=true;
+ try{render(await api({revision,bot:{id:b.id,deleted:true},requestId:requestId()}));report('已删除岗位 '+b.id+'。');}
+ catch(err){report(err.message);}
+ finally{btn.disabled=false;}
 }
 $('bot-list').addEventListener('change',()=>populate($('bot-list').value));
 $('new-bot').addEventListener('click',()=>{$('bot-list').value='';populate('');$('bot-id').focus();});
@@ -142,6 +168,33 @@ $('memory-form').addEventListener('submit',async e=>{
   await loadMemory();
  }catch(err){$('memory-status').textContent='记忆新增未完成：'+err.message;}
  finally{$('memory-add').disabled=false;}
+});
+// —— 记忆整段粘贴导入：按空行拆块，逐条走既有 POST 记忆接口；类型沿用上方下拉的当前枚举值 ——
+const importForm=document.createElement('form');importForm.className='work-form';
+const importLabel=document.createElement('label');importLabel.htmlFor='memory-import-text';importLabel.textContent='整段粘贴导入（每条一段，段与段之间用空行分隔）';
+const importText=document.createElement('textarea');
+importText.id='memory-import-text';importText.rows=6;importText.maxLength=120000;
+importText.placeholder='第一段…\n\n第二段…\n\n第三段…';importText.setAttribute('aria-label','整段粘贴导入记忆');
+const importBtn=document.createElement('button');importBtn.id='memory-import';importBtn.type='submit';importBtn.className='quiet';importBtn.textContent='导入记忆';
+importForm.append(importLabel,importText,importBtn);
+$('tab-memory').append(importForm);
+importForm.addEventListener('submit',async e=>{
+ e.preventDefault();
+ const botId=currentBot();
+ if(!botId||importBtn.disabled)return;
+ const chunks=importText.value.split(/\r?\n\s*\r?\n/).map(s=>s.trim()).filter(Boolean);
+ if(!chunks.length){$('memory-status').textContent='没有可导入的段落：请用空行分隔每条记忆。';return;}
+ importBtn.disabled=true;
+ let ok=0;
+ try{
+  for(let i=0;i<chunks.length;i++){
+   try{await memoryApi(botId,{kind:$('memory-kind').value,text:chunks[i],source:'导入',sendToModel:false});ok++;}
+   catch(err){$('memory-status').textContent='导入 '+ok+'/'+chunks.length+' 条；第 '+(i+1)+' 块未完成：'+err.message;return;}
+  }
+  importText.value='';
+  $('memory-status').textContent='导入 '+ok+' 条';
+  await loadMemory();
+ }finally{importBtn.disabled=false;}
 });
 // —— 自动化：/api/routines 列表+新建+启停 ——
 function requestId(){return globalThis.crypto.randomUUID?.()||[...globalThis.crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');}

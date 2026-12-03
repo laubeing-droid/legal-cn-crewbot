@@ -134,3 +134,47 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
  assert.match(allText(get('tickets')),/结案回执 final-1/);
  assert.ok(follow.hidden);
 });
+
+test('审批卡通用化：run_command/webhook_post 可批可看输入，终态徽标驻留不可交互',async()=>{
+ // 独立薄壳：只装 shared.js，直接驱动 CrewUI.approvalCard（存储桩与上方同一口径）。
+ const context=vm.createContext({
+  document:{createElement:t=>new Element(t)},
+  localStorage:{getItem:()=>'',setItem(){},removeItem(){}},
+  TextEncoder,
+ });
+ vm.runInContext(readFileSync(new URL('../public/shared.js',import.meta.url),'utf8'),context);
+ const Crew=vm.runInContext('globalThis.CrewUI',context);
+ const base={id:'task-cmd',goal:'跑一条命令',botId:'research',botName:'研究员',state:'awaiting_approval'};
+ let allowed=0,standing=0,denied=0;
+ const handlers={hostname:'本机',allow:()=>{allowed++;},standing:()=>{standing++;},deny:()=>{denied++;}};
+ // run_command：卡面显示命令原文（多行 pre 保留换行）、有「查看命令」入口、允许一次/始终允许都在。
+ const cmdTask={...base,approval:{approvalId:'approval-cmd',argHash:hash,call:{id:'call-cmd',name:'run_command',args:{command:'node scripts/build.mjs\necho done'}}}};
+ const cmdCard=Crew.approvalCard(cmdTask,handlers);
+ assert.match(allText(cmdCard),/node scripts\/build\.mjs/);
+ assert.match(allText(cmdCard),/echo done/);
+ assert.ok(find(cmdCard,'summary','查看命令'),'run_command 卡须有查看命令入口');
+ assert.ok(find(cmdCard,'button','允许一次'));
+ assert.ok(find(cmdCard,'button','始终允许'),'run_command 属可常设类别');
+ find(cmdCard,'button','允许一次').fire('click');await tick();
+ assert.equal(allowed,1);
+ // webhook_post：外发动作同样能批（允许一次），但不给「始终允许」。
+ const hookTask={...base,approval:{approvalId:'approval-hook',argHash:hash,call:{id:'call-hook',name:'webhook_post',args:{url:'https://example.com/hook',body:'{"ok":true}'}}}};
+ const hookCard=Crew.approvalCard(hookTask,handlers);
+ assert.match(allText(hookCard),/https:\/\/example\.com\/hook/);
+ assert.ok(find(hookCard,'button','允许一次'));
+ assert.ok(!find(hookCard,'button','始终允许'),'外发动作永不常设');
+ find(hookCard,'button','允许一次').fire('click');await tick();
+ assert.equal(allowed,2);
+ assert.ok(find(hookCard,'summary','查看完整输入'));
+ // 终态徽标：decision 传入后按钮区消失，徽标按四态落字。
+ const granted=Crew.approvalCard({...cmdTask,approval:{...cmdTask.approval,decision:{decision:'granted'}}},handlers);
+ assert.match(allText(granted),/已批准/);
+ assert.ok(!walk(granted).some(n=>n.tag==='button'),'终态卡不再可交互');
+ const standingDone=Crew.approvalCard({...cmdTask,approval:{...cmdTask.approval,decision:{decision:'granted',standing:true}}},handlers);
+ assert.match(allText(standingDone),/始终允许/);
+ const rejected=Crew.approvalCard({...cmdTask,approval:{...cmdTask.approval,decision:{decision:'denied',reason:'不想外发'}}},handlers);
+ assert.match(allText(rejected),/已拒绝/);assert.match(allText(rejected),/不想外发/);
+ const expired=Crew.approvalCard({...base,state:'blocked',blockReason:'approval_expired',approval:{...cmdTask.approval}},handlers);
+ assert.match(allText(expired),/已过期/);
+ assert.ok(!walk(expired).some(n=>n.tag==='button'));
+});
