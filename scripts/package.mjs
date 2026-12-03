@@ -21,7 +21,7 @@ const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: '
 // 数据目录（data/、logs/、backups/、*.sqlite，见 .gitignore）、dist/、config/bots.local.json、
 // config/*.private.json、.env、node_modules、测试临时物、原始竞品材料均不在白名单 → 不入包。
 const WHITELIST = [
-  'README.md', 'Dockerfile', 'compose.yaml', '.dockerignore', '.gitignore',
+  'README.md', 'LICENSE', 'Dockerfile', 'compose.yaml', '.dockerignore', '.gitignore',
   'package.json', 'package-lock.json',
   'src', 'public', 'scripts', 'test', 'docs',
   'config/bots.example.json', 'relay', 'mobile',
@@ -94,7 +94,7 @@ PACKAGE.md 是清单本体，不列自身校验值。
 ${missingApk}
 ### 源码包内含（${zipName}）
 
-- 构建与启动说明：README.md；APK 构建见 mobile/BUILD.md；部署与全量恢复见 docs/CREWBOT-DEPLOY.md。
+- 构建与启动说明：README.md；许可：LICENSE（MIT）；APK 构建见 mobile/BUILD.md；部署与全量恢复见 docs/CREWBOT-DEPLOY.md。
 - 依赖锁：package-lock.json（根，零运行时依赖）、relay/package-lock.json。
 - 配置样例：config/bots.example.json。
 - 源码与测试：src/、public/、scripts/、relay/、mobile/、test/、docs/。
