@@ -6,7 +6,9 @@ import { openDoubaoVoice } from './voice-doubao.mjs';
 // 回嘴两段：提交成功立即 DeepSeek TTS 确认语，工单完成（轮询 ≤90s）再念最终回执（≤300 字）；
 // 451 首字打断只通知客户端停播，不取消已提交工单（停手是显式动作，走工单台）。
 // 挂断后：全程转写整包出纪要（≤60s）+ TTS 播报 + 时长留痕（纪要已生成/未生成原因）。
-// 主机↔客户端协议：二进制帧 = PCM 16k 上行 / WAV 分段下行；JSON 控制帧见 handleClient/handlers。
+// 主机↔客户端协议：二进制帧 = PCM 16k 上行 / WAV 分段下行（TTS/纪要音频）；JSON 控制帧走
+// onClientText（start/stop）与 onDoubao（started/transcript/ack/reply/interrupted/summary/
+// summary_audio_done/stopped/error）。
 
 const RECEIPT_MAX = 300;
 const POLL_INTERVAL_MS = 1000;
@@ -78,12 +80,18 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
 
     function pollTicket(taskId, timeoutMs, onDone) {
       const begin = Date.now();
-      const timer = setInterval(() => {
+      let timer = null;
+      const finish = value => {
+        clearInterval(timer);
+        polls.delete(timer);
+        onDone(value);
+      };
+      timer = setInterval(() => {
         let task;
-        try { task = core.getTask(taskId); } catch { task = null; }
-        if (task && task.status === 'completed') return stop(onDone(task.result ?? ''));
-        if (task && task.status === 'failed') return stop(''); // 失败不念：结果走会话消息与既有通知
-        if (Date.now() - begin > timeoutMs) return stop(''); // 超时不念，不打断通话干等
+        try { task = core.getTask(taskId); } catch { return finish(''); } // 服务关停等：停止轮询，不挂住连接
+        if (task && task.status === 'completed') return finish(task.result ?? '');
+        if (task && task.status === 'failed') return finish(''); // 失败不念：结果走会话消息与既有通知
+        if (Date.now() - begin > timeoutMs) return finish(''); // 超时不念，不打断通话干等
       }, POLL_INTERVAL_MS);
       timer.unref();
       polls.add(timer);

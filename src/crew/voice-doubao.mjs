@@ -1,4 +1,4 @@
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 
 // 豆包端到端实时语音大模型 API（v3 二进制协议，数字事件 ID）适配器。
@@ -24,7 +24,8 @@ export const EV = Object.freeze({
   asrInfo: 450, asrResponse: 451, asrEnded: 459,
   chatResponse: 550, chatEnded: 559, dialogCommonError: 599,
 });
-const CONNECT_EVENTS = new Set([EV.connectionStarted, EV.connectionFailed, EV.connectionFinished]);
+// 连接类事件（客户端 1/2 与服务端 50/51/52）：帧里不携带 session id；其余事件按 session 级解析。
+const CONNECT_EVENTS = new Set([EV.startConnection, EV.finishConnection, EV.connectionStarted, EV.connectionFailed, EV.connectionFinished]);
 // 本架构明确丢弃的豆包侧产物（其对话与 TTS 音频不落地不播报）。
 const DISCARD_EVENTS = new Set([
   EV.ttsSentenceStart, EV.ttsSentenceEnd, EV.ttsResponse, EV.ttsEnded,
@@ -37,7 +38,8 @@ const u32 = value => { const b = Buffer.alloc(4); b.writeUInt32BE(value, 0); ret
 // 编一条上行 X 协议帧。json:true 为全客户端请求（JSON 载荷），false 为音频请求（裸载荷）。
 // flags 固定 0b0100（携带事件 ID）；session 级事件携带 session id（UUID 字符串）。
 export function encodeEvent(event, payload, { json = true, sessionId, gzip = false } = {}) {
-  const body = json ? Buffer.from(JSON.stringify(payload ?? {}), 'utf8') : payload;
+  let body = json ? Buffer.from(JSON.stringify(payload ?? {}), 'utf8') : payload;
+  if (gzip) body = gzipSync(body); // 压缩标志位与载荷实际压缩必须一致
   const byte1 = ((json ? 1 : 2) << 4) | 0b0100;
   const byte2 = ((json ? 0b0001 : 0b0000) << 4) | (gzip ? 0b0001 : 0b0000);
   const parts = [Buffer.from([0x11, byte1, byte2, 0x00]), u32(event)];
@@ -91,6 +93,7 @@ const defaultConnect = (url, opts) => new WebSocket(url, opts);
 // connect 可注入（测试用假服务端）；凭据缺失时如实报错，不发起连接。
 export function openDoubaoVoice({ config, onEvent, connect = defaultConnect, endpoint } = {}) {
   if (typeof onEvent !== 'function') throw new TypeError('onEvent 必填');
+  endpoint ??= config?.endpoint;
   const { appId, accessKey } = config ?? {};
   if (!appId || !accessKey) {
     onEvent('error', { message: '豆包语音凭据未配置：需要环境变量 DOUBAO_VOICE_APP_ID 与 DOUBAO_VOICE_ACCESS_KEY' });

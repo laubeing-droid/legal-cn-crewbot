@@ -37,6 +37,9 @@ export class WsConn extends EventEmitter {
     this._closeCode = null;
     socket.on('data', chunk => this._feed(chunk));
     socket.on('error', () => this._die(1006, 'socket error'));
+    // 对端半关（FIN）：本端已发起关闭则直接拆链，否则按异常断开收尾。
+    // 不处理会让升级后的 socket 半开挂着，http server.close 永远等不到连接归零。
+    socket.on('end', () => { if (this._closed) this.socket.destroy(); else this._die(1006, 'peer half-closed'); });
     socket.on('close', () => this._die(1006, 'socket closed'));
     socket.setNoDelay(true);
   }
@@ -51,6 +54,7 @@ export class WsConn extends EventEmitter {
     if (this._closed) return;
     this._sendFrame(OPCODE.close, closePayload(code, reason));
     this._closed = true;
+    this._closeCode ??= code; // 本端主动关闭：对端若只回 FIN 不回 close 帧，也按本端语义报码
     this.socket.end();
     const killer = setTimeout(() => this.socket.destroy(), 5000);
     killer.unref();

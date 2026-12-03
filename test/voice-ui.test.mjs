@@ -65,8 +65,8 @@ test('app.js：语音交办 ack chip、说话打断播报、豆包回复不再�
   const app = await source('../public/app.js');
   assert.match(app, /event === "ack"/, 'host→client ack 控制帧');
   assert.match(app, /已记下 · 工单号 " \+ ticketId/, '确认 chip：已记下 · 工单号 XXXX');
-  assert.match(app, /event === "transcript_delta"/, '中间转写帧');
-  assert.match(app, /msg\.is_interim/, 'is_interim 判定');
+  assert.match(app, /event === "transcript"/, '转写帧（中间+终稿同帧带 final 标记）');
+  assert.match(app, /if \(msg\.final\) return addVoiceLine\("user", msg\.text\)/, '终稿判定');
   assert.match(app, /voiceInterruptPlayback\(\); \/\/ 说话自动打断播报/, '打断标记：中间转写一出现即打断');
   assert.match(app, /voice\.playQueue = \[\]; \/\/ 打断清队列标记/, '打断清空播放队列');
   assert.match(app, /voice\.uplinkOpen = true; \/\/ 半双工暂停解除，恢复采集/, '打断即恢复上行采集');

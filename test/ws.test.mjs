@@ -150,7 +150,7 @@ test('裸 socket：声明超长单帧按 1009 关闭', async t => {
   const { port } = await echoServer(t);
   const raw = await rawClient(port);
   const header = Buffer.alloc(10);
-  header[0] = 0x81; header[1] = 0x00; // 服务端方向不要求掩码，容忍
+  header[0] = 0x81; header[1] = 0x7f; // 无掩码（服务端方向本就不掩码），127=64 位扩展长度
   header.writeBigUInt64BE(64n * 1024n * 1024n + 1n, 2); // 超过 8MiB 上限
   raw.sock.write(header);
   await until(() => { raw.parse(); return raw.frames.some(f => f.opcode === 0x8); }, 'close 1009', 5000);

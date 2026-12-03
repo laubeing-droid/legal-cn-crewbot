@@ -1129,24 +1129,21 @@ $("mention-all").addEventListener("click",()=>{
   $("draft").focus();
 });
 
-// —— 岗位级语音通话（豆包 S2S；协议契约与后端对齐）——
+// —— 岗位级语音通话（豆包只当流式识别的耳朵；理解与执行走 DeepSeek 岗位管线）——
 // 连接：WS /api/voice?token=…&room=…&bot=…（浏览器 WS 无法自定义请求头，token 走查询参数）；
 // 上行：二进制帧 = 原始 PCM 16kHz 单声道 int16 小端，每包 20ms（320 样本 = 640 字节），按实时节奏发；
-// 下行：二进制帧 = 原始 PCM 24kHz 单声道 int16 小端，直接喂 WebAudio 播放队列（顺序播放不重叠）；
-// 半双工：下行播放期间暂停上行采集（避免喇叭声进麦克风），播完自动恢复；
-// 控制帧：客户端 {event:"start"|"stop"}；服务端 ready/transcript/transcript_delta（is_interim）/ack/error/ended；
-// 打断统一：中间转写（transcript_delta 且 is_interim）一出现，立即清空播放队列并恢复上行采集
-// （说话自动打断播报，不用点任何东西）；已提交的工单不受打断影响（ack chip 与落账不动）；
-// 摘要扩展（挂断后服务端顺次发）：{event:"summary",text 纪要全文} → 二进制 WAV 帧（24kHz 内，
-// 头在第一帧，收到即流式播报，走同一播放队列）→ {event:"summary_audio_done"} 收尾；
-// 播完状态行落「通话结束 · 时长 · 纪要已存会话」，纪要文本落账由服务端完成，浮层只展示。
+// 下行：JSON 控制帧（started/transcript/ack/reply/interrupted/summary/stopped/error）之后跟
+//       二进制 WAV 分段（确认语/工单回执/通话纪要，头在第一帧，流式播报，走同一播放队列）；
+// 半双工+打断：说话（中间转写一出现）自动清空播放队列并恢复上行采集；已提交的工单不受打断影响；
+// 挂断：发 {event:"stop"} 后服务端保留连接出纪要（最长约 60s），收 summary_audio_done 且播完才收口。
 const VOICE_UP_RATE = 16000;
 const VOICE_DOWN_RATE = 24000;
 const VOICE_FRAME_SAMPLES = 320; // 20ms @ 16kHz
 const voiceClock = (secs) => String(Math.floor(secs / 60)).padStart(2, "0") + ":" + String(secs % 60).padStart(2, "0");
 const voice = {state:"idle", roomId:null, botId:null, ws:null, ctx:null, src:null, processor:null, stream:null,
   box:null, resamplePos:0, playQueue:[], playing:false, uplinkOpen:false, speaker:null, startedAt:0, timer:0,
-  seconds:0, interimRow:null, summaryReceived:false, summaryDone:false, summaryMeta:null, summaryCarry:null};
+  seconds:0, interimRow:null, summaryReceived:false, summaryDone:false,
+  wavStream:null, streamMeta:null, streamCarry:null, streamStatus:""};
 
 // 通话入口：仅私聊可用；岗位未配置 voice 通道（/api/state 的 roster 里 bot.voice 缺失）时置灰并提示。
 function paintVoiceButton(room) {
@@ -1217,13 +1214,11 @@ function openVoiceSocket() {
   };
   ws.onmessage = (e) => {
     if (typeof e.data === "string") return onVoiceControl(e.data);
-    if (voice.state === "summary") onSummaryAudio(e.data); // 挂断后二进制帧 = 纪要 WAV
-    else onVoiceAudio(e.data); // 通话中二进制帧 = PCM 24k（下行/确认语/回执）
+    if (voice.wavStream) return onWavAudio(e.data); // 二进制帧 = 确认语/回执/纪要的 WAV 分段
   };
   ws.onerror = () => { if (voice.state === "connecting") voiceFail("通话通道连接失败（服务器未接通 /api/voice）。"); };
   ws.onclose = () => {
-    if (voice.state === "ending") voiceEnded(voice.seconds, "");
-    else if (voice.state === "summary") summaryMaybeFinish(true); // 服务端提前断开：按现有内容收尾
+    if (voice.state === "summary") summaryMaybeFinish(true); // 服务端提前断开：按现有内容收尾
     else if (voice.state === "live" || voice.state === "connecting") voiceEnded(voice.seconds, "连接已断开");
   };
 }
@@ -1270,17 +1265,50 @@ function voiceResample(input, inRate) {
   return out;
 }
 
-// 下行：PCM 24k int16 → AudioBuffer(24000) 入播放队列；播放开始/结束切上行开关（半双工）。
-function onVoiceAudio(bytes) {
+// 下行语音（确认语/工单回执/通话纪要）：WAV 分段流（头在第一帧，后续帧为纯 PCM 续流）。
+// 逐帧 int16 解出后按头里的采样率/声道建 AudioBuffer，进顺序播放队列，收到首帧即开始播报；
+// 播放开始/结束切上行开关（半双工）。
+function beginWavStream(statusLabel) {
+  voice.wavStream = true;
+  voice.streamMeta = null;
+  voice.streamCarry = null;
+  voice.streamStatus = statusLabel || "";
+}
+function onWavAudio(bytes) {
   const ctx = voice.ctx;
-  if (!ctx || ctx.state === "closed" || voice.state !== "live") return;
-  const pcm = new Int16Array(bytes);
-  if (!pcm.length) return;
-  const buf = ctx.createBuffer(1, pcm.length, VOICE_DOWN_RATE);
-  const ch = buf.getChannelData(0);
-  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  if (!ctx || ctx.state === "closed" || voice.state === "idle" || !voice.wavStream) return;
+  let u8 = new Uint8Array(bytes);
+  if (!voice.streamMeta) {
+    const meta = voiceWavHeader(u8);
+    if (!meta || meta.format !== 1 || meta.bits !== 16 || meta.rate < 3000 || meta.rate > 384000) {
+      voice.streamMeta = {dead:true};
+      $("voice-status").textContent = "音频格式无法播放（文字已存会话）";
+      return;
+    }
+    voice.streamMeta = meta;
+    u8 = u8.subarray(meta.dataStart);
+  }
+  if (voice.streamCarry) { // 上一帧落下的半个样本字节，接到本帧开头
+    const merged = new Uint8Array(voice.streamCarry.length + u8.length);
+    merged.set(voice.streamCarry); merged.set(u8, voice.streamCarry.length);
+    u8 = merged; voice.streamCarry = null;
+  }
+  if (u8.length % 2) voice.streamCarry = u8.slice(u8.length - 1);
+  const n = u8.length >> 1;
+  if (!n) return;
+  const pcm = new Int16Array(n);
+  for (let i = 0; i < n; i++) pcm[i] = (u8[2 * i] | (u8[2 * i + 1] << 8)) << 16 >> 16; // 小端 int16
+  const channels = Math.max(1, voice.streamMeta.channels | 0);
+  const frames = Math.floor(n / channels);
+  const buf = ctx.createBuffer(channels, frames, voice.streamMeta.rate);
+  for (let c = 0; c < channels; c++) {
+    const ch = buf.getChannelData(c);
+    for (let i = 0; i < frames; i++) ch[i] = pcm[i * channels + c] / 32768;
+  }
+  const wasIdle = !voice.playing && !voice.playQueue.length;
   voice.playQueue.push(buf);
   if (!voice.playing) playNextVoiceBuffer();
+  if (wasIdle && voice.playing && voice.streamStatus) $("voice-status").textContent = voice.streamStatus;
 }
 function playNextVoiceBuffer() {
   const ctx = voice.ctx;
@@ -1302,24 +1330,25 @@ function playNextVoiceBuffer() {
   src.start();
 }
 
-// 服务端 JSON 控制帧。坏帧属外边界输入，丢弃不中断通话。
+// 服务端 JSON 控制帧（协议见 src/crew/voice.mjs）。坏帧属外边界输入，丢弃不中断通话。
 function onVoiceControl(text) {
   let msg;
   try { msg = JSON.parse(text); } catch { return; }
   const event = msg?.event;
-  if (event === "ready") { voice.state = "live"; $("voice-status").textContent = "通话中"; startVoiceTimer(); return; }
-  if (event === "transcript_delta") {
-    if (!msg.is_interim) return addVoiceLine("user", msg.text); // 终稿
+  if (event === "started") { voice.state = "live"; $("voice-status").textContent = "通话中"; startVoiceTimer(); return; }
+  if (event === "transcript") {
+    if (msg.final) return addVoiceLine("user", msg.text); // 终稿（这句话已成为一笔工单）
     voiceInterruptPlayback(); // 说话自动打断播报，不用点任何东西
     if (typeof msg.text === "string" && msg.text) paintVoiceInterim(msg.text);
     return;
   }
-  if (event === "transcript") { addVoiceLine(msg.role, msg.text); return; }
-  if (event === "ack") { addVoiceAck(msg.ticketId); return; }
-  if (event === "error") { voiceEnded(voice.seconds, "通话出错：" + (msg.message || "未知原因")); return; }
-  if (event === "ended") { enterSummary(Number(msg.seconds)); return; }
-  if (event === "summary") { addVoiceSummary(msg.text); return; }
+  if (event === "ack") { addVoiceAck(msg.ticketId); beginWavStream("已记下，正在播报确认…"); return; }
+  if (event === "reply") { addVoiceLine("assistant", msg.text); beginWavStream("回执播报中…"); return; }
+  if (event === "interrupted") { voiceInterruptPlayback(); return; }
+  if (event === "summary") { addVoiceSummary(msg.text); beginWavStream("纪要已生成，正在播报"); return; }
   if (event === "summary_audio_done") { voice.summaryDone = true; summaryMaybeFinish(false); return; }
+  if (event === "stopped") { enterSummary(voice.seconds); return; }
+  if (event === "error") { voiceEnded(voice.seconds, "通话出错：" + (msg.message || "未知原因")); return; }
 }
 
 // 说话自动打断播报：清空播放队列、停当前播放源，并恢复上行采集（已提交工单的 ack 与落账不受影响）。
@@ -1389,7 +1418,7 @@ function enterSummary(seconds) {
   for (const track of voice.stream?.getTracks() || []) track.stop();
   voice.stream = null;
   voice.uplinkOpen = false;
-  voice.summaryReceived = false; voice.summaryDone = false; voice.summaryMeta = null; voice.summaryCarry = null;
+  voice.summaryReceived = false; voice.summaryDone = false; voice.streamMeta = null; voice.streamCarry = null; voice.wavStream = null; voice.streamStatus = "";
   $("voice-timer").textContent = voiceClock(secs);
   $("voice-status").textContent = "通话时长 " + voiceClock(secs) + " · 生成纪要中…";
 }
@@ -1403,44 +1432,7 @@ function addVoiceSummary(text) {
   $("voice-transcript").scrollTop = $("voice-transcript").scrollHeight;
 }
 
-// 纪要音频：WAV（头在第一帧），后续帧为纯 PCM 续流。逐帧 int16 解出后按头里的采样率/声道
-// 建 AudioBuffer，进与通话下行同一套顺序播放队列，收到第一帧即开始流式播报。
-function onSummaryAudio(bytes) {
-  const ctx = voice.ctx;
-  if (!ctx || ctx.state === "closed" || voice.summaryMeta?.dead) return;
-  let u8 = new Uint8Array(bytes);
-  if (!voice.summaryMeta) {
-    const meta = voiceWavHeader(u8);
-    if (!meta || meta.format !== 1 || meta.bits !== 16 || meta.rate < 3000 || meta.rate > 384000) {
-      voice.summaryMeta = {dead:true};
-      $("voice-status").textContent = "通话时长 " + voiceClock(voice.seconds) + " · 纪要音频格式无法播放";
-      return;
-    }
-    voice.summaryMeta = meta;
-    u8 = u8.subarray(meta.dataStart);
-  }
-  if (voice.summaryCarry) { // 上一帧落下的半个样本字节，接到本帧开头
-    const merged = new Uint8Array(voice.summaryCarry.length + u8.length);
-    merged.set(voice.summaryCarry); merged.set(u8, voice.summaryCarry.length);
-    u8 = merged; voice.summaryCarry = null;
-  }
-  if (u8.length % 2) voice.summaryCarry = u8.slice(u8.length - 1);
-  const n = u8.length >> 1;
-  if (!n) return;
-  const pcm = new Int16Array(n);
-  for (let i = 0; i < n; i++) pcm[i] = (u8[2 * i] | (u8[2 * i + 1] << 8)) << 16 >> 16; // 小端 int16
-  const channels = Math.max(1, voice.summaryMeta.channels | 0);
-  const frames = Math.floor(n / channels);
-  const buf = ctx.createBuffer(channels, frames, voice.summaryMeta.rate);
-  for (let c = 0; c < channels; c++) {
-    const ch = buf.getChannelData(c);
-    for (let i = 0; i < frames; i++) ch[i] = pcm[i * channels + c] / 32768;
-  }
-  const wasIdle = !voice.playing && !voice.playQueue.length;
-  voice.playQueue.push(buf);
-  if (!voice.playing) playNextVoiceBuffer();
-  if (wasIdle && voice.playing) $("voice-status").textContent = "通话时长 " + voiceClock(voice.seconds) + " · 纪要已生成，正在播报";
-}
+// 纪要/回执/确认语共用 onWavAudio（见上）。
 
 // WAV 头解析（RIFF/fmt/data），返回采样率、声道、位深与 PCM 起始偏移；不是 WAV 返回 null。
 function voiceWavHeader(u8) {
@@ -1474,7 +1466,8 @@ function summaryMaybeFinish(force) {
   if (!$("voice-transcript").childNodes.length) $("voice-transcript").append(make("p", "empty", "本次通话没有转写内容。"));
 }
 
-// 挂断：发 {event:"stop"}，等服务端 ended{seconds} 落账；2 秒兜底后本地收尾。
+// 挂断：发 {event:"stop"}；服务端保留连接生成纪要并播报（最长约 60s），随即收 summary_audio_done；
+// 客户端立即转入摘要态（麦克风关、浮层保留），70 秒兜底后按现有内容收尾。
 function stopVoice() {
   if (voice.state !== "live" && voice.state !== "connecting") return;
   const ws = voice.ws;
@@ -1482,8 +1475,8 @@ function stopVoice() {
     try { ws.send(JSON.stringify({event:"stop"})); }
     catch (e) { $("voice-status").textContent = "挂断指令未发出：" + e.message; }
   }
-  voice.state = "ending";
-  setTimeout(() => { if (voice.state === "ending") voiceEnded(voice.seconds, ""); }, 2000);
+  enterSummary(voice.seconds);
+  setTimeout(() => { if (voice.state === "summary") summaryMaybeFinish(true); }, 70000);
 }
 
 // 结束：显示时长与转写摘要（转写落账由后端完成，前端只展示）。
@@ -1530,7 +1523,7 @@ function abortVoice() {
   voiceTeardownGraph();
   stopVoiceTimer();
   voice.state = "idle"; voice.roomId = null; voice.botId = null; voice.seconds = 0;
-  voice.summaryReceived = false; voice.summaryDone = false; voice.summaryMeta = null; voice.summaryCarry = null;
+  voice.summaryReceived = false; voice.summaryDone = false; voice.streamMeta = null; voice.streamCarry = null; voice.wavStream = null;
   if ($("voice-dialog").open) $("voice-dialog").close();
 }
 
