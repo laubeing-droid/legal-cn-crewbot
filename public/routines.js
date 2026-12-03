@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const token=sessionStorage.getItem('pangdun-token');
+const token=localStorage.getItem('pangdun-token');
 let bots=[];
 function requestId(){return globalThis.crypto.randomUUID?.()||[...globalThis.crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');}
 async function api(path,body){

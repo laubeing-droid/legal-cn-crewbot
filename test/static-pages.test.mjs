@@ -43,18 +43,20 @@ test('静态页面：页面引用的全部 JS 通过 node --check', async () => 
   }
 });
 
-test('静态页面：不再用 setInterval 全量轮询，口令不落 localStorage', async () => {
+test('静态页面：不再用 setInterval 全量轮询，登录态照 Grok 口径持久、退出登录清除', async () => {
   for (const name of PAGE_SCRIPTS) {
     const code = await source(name);
     assert.doesNotMatch(code, /setInterval/, name + ' 不得再用 setInterval 轮询（SSE + visibilitychange 驱动）');
-    assert.doesNotMatch(code, /localStorage\.setItem\([^)]{0,60}token/i, name + ' 不得把访问口令写入 localStorage');
-    assert.doesNotMatch(code, /localStorage\.getItem\([^)]{0,60}pangdun-token/i, name + ' 不得从 localStorage 读访问口令');
+    assert.doesNotMatch(code, /sessionStorage[^\n]{0,40}pangdun-token/i, name + ' 口令不再走会话级存储（关标签即丢，不照 Grok 登录态）');
   }
   const app = await source('app.js');
-  assert.match(app, /sessionStorage\.getItem\("pangdun-token"\)/, '口令仍走 sessionStorage');
+  assert.match(app, /localStorage\.getItem\("pangdun-token"\)/, '登录态从 localStorage 恢复（Grok 保持登录口径）');
+  assert.match(app, /localStorage\.setItem\("pangdun-token"/, '登录后登录态持久到 localStorage');
+  assert.match(app, /localStorage\.removeItem\("pangdun-token"/, '退出登录清除本机登录态');
   assert.match(app, /pangdun-drafts/, '草稿按会话持久化到 localStorage');
   assert.match(app, /pangdun-pending/, '待确认发送记录（含 requestId）持久化到 localStorage');
   const shared = await source('shared.js');
+  assert.match(shared, /localStorage\.getItem\("pangdun-token"\)/, 'shared 令牌读取走 localStorage');
   assert.match(shared, /pangdun-lastseq/, 'SSE 断点序号落 localStorage 以便补缺');
 });
 

@@ -30,9 +30,10 @@ test('注册表逐工具归类：每个登记项都有 effect/redo，且与裁�
     assert.equal(got.redo, want.redo, name + ' redo');
     assert.equal(typeof got.idempotent, 'boolean', name + ' idempotent 必须显式声明');
   }
-  // 常设授权仅限 create_file 类；command/outbound/destructive 一律拒绝常设。
-  assert.deepEqual([...STANDING_ELIGIBLE].sort(), ['create_file']);
-  for (const name of ['delete_file', 'run_command', 'mcp_call', 'webhook_post', 'browser_click', 'browser_submit', 'edit_file']) {
+  // 常设授权照 Grok 逻辑按动作落地（学习记录 §1④）：文件写入按工作区常设，run_command 绑定具体命令原文；
+  // 一次性动作类（outbound/destructive/网页提交）仍一律拒绝常设（裁决3/硬口径）。
+  assert.deepEqual([...STANDING_ELIGIBLE].sort(), ['create_file', 'edit_file', 'run_command']);
+  for (const name of ['delete_file', 'mcp_call', 'webhook_post', 'browser_click', 'browser_submit']) {
     assert.ok(!STANDING_ELIGIBLE.has(name), name + ' 不得常设授权');
   }
 });

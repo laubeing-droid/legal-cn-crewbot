@@ -34,9 +34,16 @@ export const ACTIONS = {
   browser_submit: { effect: 'command',      redo: 'never_auto',   idempotent: false },
 };
 
-// Only creating a brand-new file inside the bot's own workspace may ever be
-// pre-authorized. command/outbound/destructive are refused a standing grant.
-export const STANDING_ELIGIBLE = new Set(['create_file']);
+// Grok 逻辑（学习记录 §1④）：审批卡「始终允许」按动作落常设授权，撤销即时生效。
+// 裁决3/硬口径收口：外发（outbound）、删除（destructive）、网页提交（browser_submit 等）永不常设；
+// 文件写入按工作区常设；run_command 常设绑定到具体命令原文——换命令即重新批（改对象参数范围须重新批）。
+export const STANDING_PER_WORKSPACE = new Set(['create_file', 'edit_file']);
+export const STANDING_PER_COMMAND = new Set(['run_command']);
+export const STANDING_ELIGIBLE = new Set([...STANDING_PER_WORKSPACE, ...STANDING_PER_COMMAND]);
+// 常设授权绑定口径：workspace=该岗位工作区内的同类动作；command=精确命令文本。
+export const standingBinding = name =>
+ STANDING_PER_WORKSPACE.has(name) ? 'workspace' :
+ STANDING_PER_COMMAND.has(name) ? 'command' : null;
 
 export const classify = name => ACTIONS[name] ?? null;
 // isWrite 不再按工具名判定：一切非 read 效果都走审批与不确定冻结路径。

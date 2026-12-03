@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const token=sessionStorage.getItem('pangdun-token'),roomId=new URLSearchParams(location.search).get('room');
+const token=localStorage.getItem('pangdun-token'),roomId=new URLSearchParams(location.search).get('room');
 let bots=[],request,submitting=false,painted='';
 const form=$('team-form'),steps=$('team-steps');
 function el(tag,val){const n=document.createElement(tag);if(val)n.textContent=val;return n;}

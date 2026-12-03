@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {nextModel} from './model.mjs';
 import {describeCall,sha256,useTool} from './workspace.mjs';
-import {classify,isWriteAction,STANDING_ELIGIBLE} from './actions.mjs';
+import {classify,isWriteAction,STANDING_ELIGIBLE,standingBinding} from './actions.mjs';
 import {LEDGER_DDL} from '../ledger.mjs';
 
 const STAGES=8, CONCURRENCY=3, MAX_CONTEXT=256*1024;
@@ -88,11 +88,15 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   db.prepare(`UPDATE approvals SET ${Object.keys(patch).map(k=>k+'=?').join(',')} WHERE approval_id=?`)
    .run(...Object.values(patch),approvalId);
  }
- const standingScope=botId=>sha256(botId+':'+root);
- function standingActive(botId,callName){
+ // 常设授权作用域：文件类=该岗位工作区；命令类=绑定具体命令原文（换命令即重新批）。
+ const standingScope=(botId,callName,args)=>
+  standingBinding(callName)==='command'
+   ?sha256(botId+':'+root+':command:'+(args?.command??'\u0000none'))
+   :sha256(botId+':'+root);
+ function standingActive(botId,callName,args){
   if(!STANDING_ELIGIBLE.has(callName))return false;
   return !!db.prepare('SELECT 1 FROM standing_grants WHERE bot_id=? AND action=? AND scope_hash=? AND revoked_at IS NULL')
-   .get(botId,callName,standingScope(botId));
+   .get(botId,callName,standingScope(botId,callName,args));
  }
  // 步进账（A1）：plan=[{kind,deps,state}]，默认线性 deps=[prev]。
  // step 只计模型轮数（STAGES 上限语义不变）。调用方已持有事务，不再自行开事务。
@@ -196,7 +200,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
     .run(allow?'queued':'failed',enc(p),allow?null:note,stamp,id);
    if(standing===true&&allow){
     db.prepare('INSERT INTO standing_grants(id,bot_id,action,scope_hash,created_at) VALUES(?,?,?,?,?)')
-     .run(randomUUID(),r.bot_id,p.call.name,standingScope(r.bot_id),stamp);
+     .run(randomUUID(),r.bot_id,p.call.name,standingScope(r.bot_id,p.call.name,p.call.args),stamp);
    }
    append(id,allow?'approval.granted':'approval.denied',{approvalId,argHash,by,standing:standing===true||undefined,reason:note});
    return statusRow(row(id));
@@ -212,10 +216,12 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   const name=typeof action==='string'?action:actionClass;
   if(!roster.has(botId))fail(400,'岗位不存在或没有可用的工作流后端');
   if(typeof name!=='string'||!STANDING_ELIGIBLE.has(name))fail(400,'此类动作不允许常设授权，只能逐次审批');
+  if(standingBinding(name)==='command'&&(typeof scope!=='string'||!scope.trim()))
+   fail(400,'run_command 的常设授权须绑定具体命令：请在审批卡上点「始终允许」，或把 scope 设为命令原文');
   if(scope!==undefined&&(typeof scope!=='string'||scope.length>200))fail(400,'作用域参数无效');
   const id=randomUUID(),stamp=time();
   tx(()=>db.prepare('INSERT INTO standing_grants(id,bot_id,action,scope_hash,created_at) VALUES(?,?,?,?,?)')
-   .run(id,botId,name,standingScope(botId),stamp));
+   .run(id,botId,name,standingScope(botId,name,standingBinding(name)==='command'?{command:scope}:undefined),stamp));
   return {id,botId,action:name,createdAt:stamp};
  }
  function revokeStanding(id){
@@ -359,9 +365,11 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    if(!output?.edited||output.path!==call.args.path||output.sha256!==sha256(call.args.content))return {output,evidence:false};
    return {output,evidence:'artifact_readback'};
   }
-  if(policy.effect==='destructive')return output?.deleted&&output.trash?'trash_receipt':false;
+  if(policy.effect==='destructive')return output?.deleted&&output.trash?{output,evidence:'trash_receipt'}:false;
   // command/outbound：本地能确认的只有「指令已发出」；送达与远端效果不可知。
-  return output&&!output.error?'dispatch_receipt':null;
+  // 返回形状与读写分支一致（{output,evidence}）：此前此处返回裸字符串，
+  // 调用方解构 verified.output 得 undefined，命令/外发一执行就在落账处崩溃。
+  return output&&!output.error?{output,evidence:'dispatch_receipt'}:{output,evidence:null};
  }
  function deadline(work,ms,signal){
   if(signal?.aborted)return Promise.reject(signal.reason);
@@ -383,7 +391,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   if(isMutation){
    if(p.standing){
     // 常设授权：执行闸每查，撤销即时生效。
-    if(!standingActive(bot.id,p.call.name)){settle(id,'blocked','approval_revoked','常设授权已被撤销；未执行。');return false;}
+    if(!standingActive(bot.id,p.call.name,p.call.args)){settle(id,'blocked','approval_revoked','常设授权已被撤销；未执行。');return false;}
    }else{
     if(!p.approval?.allow){settle(id,'blocked','approval_missing','未见批准记录；未执行写入。');return false;}
     if(p.attemptedAt){settle(id,'blocked','mutation_uncertain',uncertainNote);return false;}
@@ -574,7 +582,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    const validated={id:call.id,name:call.name,args:{...call.args}};
    items.push({kind:'call',call:validated});
    if(Buffer.byteLength(enc(items))>MAX_CONTEXT){tx(()=>finishStep(id,'done'));settle(id,'blocked','context_full','拟执行输入会超出任务上下文上限，未调用工具。');return;}
-   const standing=standingActive(bot.id,validated.name);
+   const standing=standingActive(bot.id,validated.name,validated.args);
    const needsApproval=policy.decision==='require_approval'&&!standing;
    const pending={...policy,call:validated,standing:standing||undefined,...(needsApproval?{approvalId:randomUUID()}: {})};
    tx(()=>{

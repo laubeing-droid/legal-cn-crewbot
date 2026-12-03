@@ -15,12 +15,12 @@ const stamp = (time) => Number.isFinite(new Date(time).getTime()) ? fmt.format(n
 const roomCache = new Map();
 const Crew = globalThis.CrewUI; // /shared.js；缺失时页面退回无实时功能的基础模式
 let token = "";
-try { token = sessionStorage.getItem("pangdun-token") || ""; } catch {}
+try { token = localStorage.getItem("pangdun-token") || ""; } catch {}
 let epoch = 0, roomId = null, rooms = [], rendered = "", directories = "", roomEpoch = 0, busy = false;
 let hostname = "";
 
-// D2/B5：草稿、发送记录、已读游标落 localStorage（重启找回）；访问口令仍只在
-// sessionStorage（关标签即失效），绝不落 localStorage。
+// D2/B5：草稿、发送记录、已读游标落 localStorage（重启找回）；访问口令同样落
+// localStorage（Grok 登录态口径：保持登录，退出登录时清除）。
 const local = {
   get(key) { try { return localStorage.getItem(key); } catch { return null; } },
   set(key, value) { try { localStorage.setItem(key, value); } catch {} },
@@ -81,7 +81,7 @@ const sendRank = {prepared:0, unsent:1, queued:2, sent:3, delivered:4};
 function stateLine(value) { $("connection").textContent = value; }
 function rememberToken(value) {
   token = value;
-  try { if (value) sessionStorage.setItem("pangdun-token", value); else sessionStorage.removeItem("pangdun-token"); } catch {}
+  try { if (value) localStorage.setItem("pangdun-token", value); else localStorage.removeItem("pangdun-token"); } catch {}
 }
 
 async function api(path, body) {
@@ -716,7 +716,8 @@ async function chatApproval(task, body) {
   await Promise.all([pollRoom(), refresh()]);
 }
 async function chatStanding(task) {
-  await api(Crew.endpoints.standingGrants, {botId: task.botId, actionClass: task.approval.call?.name});
+  // run_command 的常设授权绑定具体命令原文；文件类不带 scope（按工作区）。
+  await api(Crew.endpoints.standingGrants, {botId: task.botId, actionClass: task.approval.call?.name, scope: task.approval.call?.args?.command});
   await chatApproval(task, {approvalId: task.approval.approvalId, argHash: task.approval.argHash, allow: true});
 }
 

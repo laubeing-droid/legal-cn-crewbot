@@ -28,6 +28,7 @@ let simulatedNetworkFailure=false;
 const context={
  document:{getElementById:id=>elements[id],createElement:t=>new El(t),createDocumentFragment:()=>new El('frag'),createTextNode:t=>t,addEventListener(){}},
  sessionStorage:{dict:{},getItem(k){return this.dict[k]},setItem(k,v){this.dict[k]=v},removeItem(k){delete this.dict[k]}},
+ localStorage:{dict:{},getItem(k){return this.dict[k]},setItem(k,v){this.dict[k]=v},removeItem(k){delete this.dict[k]}},
  crypto,Intl,Date,window:{confirm:()=>true},FormData:class{getAll(){return ['chief','math']}},
  fetch:async(url,init)=>{
   if(init.headers.Authorization!=='Bearer good') return response({error:'bad token'},401);
@@ -85,6 +86,6 @@ await $$('back').fire('click');
 await $$('contacts').childNodes[0].fire('click');await settle();
 assert.equal($$('draft').value,'保留私聊草稿');
 await $$('sign-out').fire('click');
-assert.equal(context.sessionStorage.getItem('pangdun-token'),undefined);
+assert.equal(context.localStorage.getItem('pangdun-token'),undefined);
 assert.equal($$('tasks').childNodes.length,0);
 console.log('PASS: JS DOM/HTTP fixture: invalid+valid login, bot list, DM draft retained, group create, @, same requestId on retry, literal payload, stop/resume, and logout clears session. Not browser e2e.');

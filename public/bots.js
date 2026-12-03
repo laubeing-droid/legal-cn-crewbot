@@ -1,6 +1,6 @@
 const $=i=>document.getElementById(i);
 let token="";
-try{token=sessionStorage.getItem('pangdun-token')||"";}catch{}
+try{token=localStorage.getItem('pangdun-token')||"";}catch{}
 let revision,bots=[],saving=false;
 const fields={id:'id',name:'name',role:'role',model:'model',baseUrl:'url',keyEnv:'key',protocol:'protocol'};
 // 工具注册表：镜像 src/crew/actions.mjs 的 ACTIONS 枚举（服务端仍为最终裁决）。

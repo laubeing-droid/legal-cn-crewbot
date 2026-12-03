@@ -120,7 +120,7 @@ test('常设授权：仅 create_file 类可常设；命中后免逐次审批；�
   assert.ok(third.id, '撤销后恢复逐次审批');
 });
 
-test('command/outbound/destructive 类拒绝常设授权（审批接口显式拒绝）', async t => {
+test('常设授权资格：command 类照 Grok 逻辑放行（绑定命令原文）；outbound/destructive 仍拒绝', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'approval-standing-'));
   const apps = [];
   t.after(async () => { for (const a of apps) await a.close(); await rm(dir, { recursive: true, force: true }); });
@@ -135,8 +135,10 @@ test('command/outbound/destructive 类拒绝常设授权（审批接口显式拒
   const j = c.submit({ botId: 'chief', goal: '命令常设验收', requestId: 'cmd-stand-1' });
   const awaiting = await state(c, j.id, 'awaiting_approval');
   assert.equal(awaiting.approval.approvalId !== undefined, true, 'command 类先走逐次审批');
-  assert.throws(() => c.approve(j.id, { approvalId: awaiting.approval.approvalId, argHash: awaiting.approval.argHash, allow: true, standing: true }), { status: 400 }, 'command 类拒绝常设');
-  // 普通批准不受影响。
-  const granted = c.approve(j.id, { approvalId: awaiting.approval.approvalId, argHash: awaiting.approval.argHash, allow: true });
+  // run_command 照 Grok「始终允许」落常设授权，绑定到具体命令原文；换命令重新批由 standing-scope.test 覆盖。
+  const granted = c.approve(j.id, { approvalId: awaiting.approval.approvalId, argHash: awaiting.approval.argHash, allow: true, standing: true });
   assert.equal(granted.state, 'queued');
+  // 外发与删除是一次性动作类（裁决3/硬口径），没有常设资格，授权 API 显式拒绝。
+  assert.throws(() => c.grantStanding({ botId: 'chief', action: 'webhook_post' }), { status: 400 }, '外发类拒绝常设');
+  assert.throws(() => c.grantStanding({ botId: 'chief', action: 'delete_file' }), { status: 400 }, '删除类拒绝常设');
 });

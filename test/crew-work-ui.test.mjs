@@ -53,7 +53,7 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
  const context=vm.createContext({
   document:{getElementById:get,createElement:t=>new Element(t),hidden:false},
   location:{search:'?bot=research&room=room1'},
-  sessionStorage:{getItem:key=>key==='pangdun-token'?'synthetic-secret':''},window:{confirm:()=>true},
+  localStorage:{getItem:key=>key==='pangdun-token'?'synthetic-secret':''},window:{confirm:()=>true},
   URLSearchParams,Intl,Date,TextEncoder,crypto,
   async fetch(path,init){
    assert.equal(init.headers.Authorization,'Bearer synthetic-secret');

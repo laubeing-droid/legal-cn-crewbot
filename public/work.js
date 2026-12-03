@@ -8,7 +8,7 @@ const make = (tag, value, cls) => {
 const params = new URLSearchParams(location.search);
 const Crew = globalThis.CrewUI; // /shared.js：共享审批卡、SSE 客户端与契约端点
 let token = "";
-try { token = sessionStorage.getItem("pangdun-token") || ""; } catch {}
+try { token = localStorage.getItem("pangdun-token") || ""; } catch {}
 const bots = new Map(), cards = new Map(), active = new Set(), needsReadback = new Set();
 const stateNames = {
   queued:"排队",running:"执行中",awaiting_approval:"等你批准",completed:"已完成",complete:"已完成",
@@ -77,7 +77,7 @@ async function standing(task, {approvalId, argHash}) {
   if (active.has(task.id) || needsReadback.has(task.id)) return;
   active.add(task.id); draw(known); show();
   try {
-    await api(Crew.endpoints.standingGrants, {botId: task.botId, actionClass: task.approval?.call?.name});
+    await api(Crew.endpoints.standingGrants, {botId: task.botId, actionClass: task.approval?.call?.name, scope: task.approval?.call?.args?.command});
     await change(task, "approval", {argHash, allow: true, approvalId});
   } catch (e) {
     show(e.message + (e.uncertain ? " 不要重复点；先核对任务状态和回执。" : ""));

@@ -8,7 +8,7 @@
     set(key, value) { try { localStorage.setItem(key, value); } catch {} },
     remove(key) { try { localStorage.removeItem(key); } catch {} },
   };
-  const token = () => { try { return sessionStorage.getItem("pangdun-token") || ""; } catch { return ""; } };
+  const token = () => { try { return localStorage.getItem("pangdun-token") || ""; } catch { return ""; } };
   const endpoints = {
     events: "/api/events",
     standingGrants: "/api/standing-grants",
@@ -16,8 +16,8 @@
   };
   // 契约下载端点：产物与工作区文件按任务取，服务端做越界拒绝并带 Content-Disposition。
   const downloadUrl = (taskId, path) => "/api/work/" + encodeURIComponent(taskId) + "/artifacts/" + String(path).split("/").map(encodeURIComponent).join("/");
-  // 与 src/crew/actions.mjs 的 STANDING_ELIGIBLE 对齐：只有新建文件允许常设授权。
-  const STANDING_ELIGIBLE = new Set(["create_file"]);
+  // 与 src/crew/actions.mjs 的 STANDING_ELIGIBLE 对齐：文件写入按工作区常设，run_command 绑定具体命令。
+  const STANDING_ELIGIBLE = new Set(["create_file", "edit_file", "run_command"]);
   const isHash = (value) => typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
   const lastSeq = () => { const value = Number(store.get("pangdun-lastseq")); return Number.isFinite(value) && value > 0 ? value : 0; };
   const saveSeq = (value) => store.set("pangdun-lastseq", String(value));
