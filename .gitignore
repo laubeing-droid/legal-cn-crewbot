@@ -13,3 +13,5 @@ logs/
 config/bots.local.json
 config/*.private.json
 .zcode/
+dist/
+mobile/dist/

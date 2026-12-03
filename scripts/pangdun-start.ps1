@@ -4,9 +4,9 @@ param([switch]$Synthetic)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
-if (-not $node) { throw 'Node.js 24+ is required. Install it separately; this launcher installs nothing.' }
+if (-not $node) { throw 'Node.js 26+ is required. Install it separately; this launcher installs nothing.' }
 $major = & $node.Source -p "Number(process.versions.node.split('.')[0])"
-if ($LASTEXITCODE -ne 0 -or [int]$major -lt 24) { throw 'Node.js 24+ is required.' }
+if ($LASTEXITCODE -ne 0 -or [int]$major -lt 26) { throw 'Node.js 26+ is required.' }
 
 $oldData = $env:PANGDUN_DATA
 $oldToken = $env:PANGDUN_TOKEN

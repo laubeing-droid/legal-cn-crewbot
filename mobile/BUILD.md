@@ -36,7 +36,7 @@ mobile/
 1. **代理**：`127.0.0.1:10808` 端口可达、CONNECT 隧道能建立（HTTP 200），但境外站点 TLS 握手无响应
    （dl.google.com / services.gradle.org / api.adoptium.net 全部超时，纯 http 目标也超时；国内直连正常）。
    结论：出境链路本波窗口不可用，改用国内镜像，全部直连（不挂代理）。
-2. **工具来源**（均在仓库外 `C:\Users\being\crewbot-build\` 安装，产品仓零污染）：
+2. **工具来源**（均在仓库外 `<ASCII 构建根>\` 安装，产品仓零污染）：
    - OpenJDK 17.0.2：`https://mirrors.huaweicloud.com/openjdk/17.0.2/openjdk-17.0.2_windows-x64_bin.zip`
    - Gradle 8.9：`https://mirrors.cloud.tencent.com/gradle/gradle-8.9-bin.zip`
    - cmdline-tools：`https://mirrors.cloud.tencent.com/AndroidSDK/commandlinetools-win-11076708_latest.zip`
@@ -45,15 +45,15 @@ mobile/
 3. **Maven 依赖**（AGP 8.7.3、androidx 等）：仓库内 `settings.gradle` 保持官方 `google()`/`mavenCentral()`
    （CI 用）；本机构建时用仓库外 init 脚本把 aliyun 镜像前置（见附录 A）。AGP 经该镜像自动补齐了
    platforms/android-34 与 build-tools/34.0.0 的 `package.xml` 元数据（手动解包缺元数据时 AGP 会自动装包）。
-4. **中文路径**：AGP 拒绝非 ASCII 项目路径。实际构建在 ASCII 路径副本 `C:\Users\being\crewbot-build\mobile`
+4. **中文路径**：AGP 拒绝非 ASCII 项目路径。实际构建在 ASCII 路径副本 `<ASCII 构建根>\mobile`
    进行，wrapper 与产物回拷入仓。CI 在 ASCII 路径构建不受影响；在中文路径本地构建的替代做法是
    `android.overridePathCheck=true`，不推荐（AGP 明确警告可能构建失败）。
 5. **构建命令**（本波实际执行，Gradle 二进制与 init 脚本均在仓库外）：
 
    ```sh
-   cd C:/Users/being/crewbot-build
-   JAVA_HOME=C:/Users/being/crewbot-build/jdk/jdk-17.0.2 \
-   ./gradle/gradle-8.9/bin/gradle -I C:/Users/being/crewbot-build/aliyun-init.gradle \
+   cd <ASCII 构建根>
+   JAVA_HOME=<ASCII 构建根>/jdk/jdk-17.0.2 \
+   ./gradle/gradle-8.9/bin/gradle -I <ASCII 构建根>/aliyun-init.gradle \
      -p mobile :app:assembleDebug
    ```
 
@@ -139,7 +139,7 @@ settingsEvaluated { settings ->
 }
 ```
 
-## 附录 B：GitHub Actions 一键构建（Lau 侧，可选）
+## 附录 B：GitHub Actions 一键构建（维护者侧，可选）
 
 本波本机构建已成功，此文件**未**安装为 workflow（`.github/` 不在本波改动范围内）。需要 CI 兜底时，
 把下面内容存为 `.github/workflows/android-build.yml`：
