@@ -82,7 +82,8 @@
 | T3 | IM 通道桥：Slack/Discord/飞书/QQ/微信 @岗位即以本人身份应答（对位 Tobs 全内置 IM） | ⬜ | 大活，渠道与优先级待 Lau 圈定 |
 | T4 | 多机 Bot 网络：同 Tailscale 网络/局域网双向批准后多台电脑的岗位互发消息（对位 Tobs Bot Network 1.6.1） | ⬜ | 大活 |
 | T5 | 总管视图：全员状态/用量/在办汇报面板与话术（对位 Tobs「Home+Tob」） | ⬜ | 小活 |
-| T6 | 外观/命名/头像机制对齐 Grok Bot（名册字段语义、头像描述生成口径）；**Tobs 像素小人体系明确不要** | ◆ 部分已对齐（title/avatar/visibility 已落 rc.4；purpose/描述生成待补） | 逐项立票 |
+| T6 | 外观/命名/头像机制对齐 Grok Bot（名册字段语义、头像描述生成口径）；**Tobs 像素小人体系明确不要** | ◆ 部分已对齐（title/avatar/visibility 已落 rc.4；purpose/描述生成待补；**机制正本已定位=dsb-fresh\packages\core\src\bots\avatar-* 全套**） | 照 dsb-fresh bots/ 规格对照 |
+| T7 | 插件化：CrewBot DSH 组件（Cordis 形态挂 Juscite 宿主，crewbot_assign/crewbot_ticket_status 出线） | ◆ 组件+测试已落（test/plugin-dsh.test.mjs 4 条绿）；宿主联调待 juscite 侧加包位 | test/plugin-dsh.test.mjs |
 
 ## 统计
 

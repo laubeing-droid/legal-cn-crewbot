@@ -1,0 +1,10 @@
+# CrewBot 的 DSH 宿主装配层（Cordis 形态，对位 Tobs packages/tobs 的 bundle.patch）。
+# CrewBot 引擎自带 SQLite 账本与审批闸，不依赖宿主存储；dataDir 缺省落到宿主数据目录子路径。
+# 宿主（Juscite runtime / DSH desktop）按本 patch 把 crewbot 组件插入容器：
+#   - /api/crewbot/* 插件路由（工单交办/状态/工单台数据）
+#   - crewbot_assign / crewbot_ticket_status 两个模型工具（EXACT-NAME）
+- insert:
+    - id: crewbot
+      name: 'crewbot'
+      config:
+        # dataDir 缺省：宿主数据目录下 crewbot-dsh-data/（组件内亦有兜底）

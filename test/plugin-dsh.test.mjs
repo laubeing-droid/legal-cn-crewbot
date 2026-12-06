@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { apply as crewbotApply, name as crewbotName, inject as crewbotInject } from '../src/dsh-component.mjs';
+
+// DSH 组件契约（对位 plugins/dsh-engine/workspace 插件的 Cordis 形态）：
+// apply(ctx, config) 挂进宿主；ctx 注入 tools/connection；工具 EXACT-NAME 出线；
+// HTTP 面挂 /api/crewbot/*；工单走完整管线（synthetic 岗位=合成验收口径）。
+
+const until = async (predicate, label = '未达到预期状态', ms = 10000) => {
+  const expiry = Date.now() + ms;
+  do {
+    const hit = await predicate();
+    if (hit) return hit;
+    await sleep(20);
+  } while (Date.now() < expiry);
+  assert.fail('未观察到：' + label);
+};
+
+function mockCtx() {
+  const ctx = {
+    tools: { registered: [], register(t) { this.registered.push(t); } },
+    connection: { fetch: { routes: [], register(r) { this.routes.push(r); } } },
+    effect(fn) { fn(); },
+    keychain: null,
+  };
+  return ctx;
+}
+
+const syntheticBots = [
+  { id: 'chief', name: '胖蹲', backend: 'synthetic', primary: true, tools: ['create_file', 'run_command'] },
+];
+
+async function bootComponent(t, { bots = syntheticBots, config = {} } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'crewbot-dsh-'));
+  const ctx = mockCtx();
+  const crewbot = await crewbotApply(ctx, { ...config, dataDir: dir, bots });
+  t.after(async () => { await crewbot.close(); await rm(dir, { recursive: true, force: true }); });
+  return { ctx, crewbot, dir };
+}
+
+test('组件契约：name/inject 稳定，工具与路由挂进宿主 ctx', async t => {
+  const { ctx } = await bootComponent(t);
+  assert.equal(crewbotName, 'crewbot', '稳定插件名');
+  assert.deepEqual([...crewbotInject].sort(), ['connection', 'tools'], '注入面声明');
+  const names = ctx.tools.registered.map(x => x.name);
+  assert.ok(names.includes('crewbot_assign'), '交办工具出线');
+  assert.ok(names.includes('crewbot_ticket_status'), '查状态工具出线');
+  const routeSources = ctx.connection.fetch.routes.map(r => String(r.path.source ?? r.path));
+  assert.ok(routeSources.some(p => p.includes('/api/crewbot/state')), 'HTTP 面挂 /api/crewbot/state');
+  assert.ok(routeSources.some(p => p.includes('/api/crewbot/tickets')), 'HTTP 面挂 /api/crewbot/tickets');
+});
+
+test('语音交办入口：crewbot_assign 提交 → synthetic 岗位跑完整管线至完成', async t => {
+  const { crewbot } = await bootComponent(t);
+  const result = crewbot.crew.submit({ botId: 'chief', goal: '把交付材料整理成工单', requestId: 'dsh-voice-1' });
+  const done = await until(() => { const r = crewbot.crew.get(result.id); return r?.state === 'completed' && r; }, '工单完成');
+  assert.equal(done.verification?.state, 'response_only', '纯文本交付：只验证答复本身');
+});
+
+test('crewbot_assign 工具：交办/查状态出线可用，缺目标明确报错', async t => {
+  const { crewbot, ctx } = await bootComponent(t);
+  const assign = ctx.tools.registered.find(x => x.name === 'crewbot_assign');
+  const status = ctx.tools.registered.find(x => x.name === 'crewbot_ticket_status');
+  assert.ok(assign && status, '两个工具都出线');
+  const out = await assign.execute({ goal: '整理会议纪要', bot_id: 'chief' });
+  assert.ok(out.ticketId, '交办返回工单号');
+  await until(() => { const r = crewbot.crew.get(out.ticketId); return r?.state === 'completed' && r; }, '交办工单完成');
+  await assert.rejects(() => assign.execute({ goal: '' }), /必填|goal/, '空目标明确报错');
+  await assert.rejects(() => status.execute({ ticketId: '不存在的票' }), /找不到工单/, '查无此票明确报错');
+});

@@ -5,6 +5,15 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=26" },
+  "exports": {
+    ".": "./src/cli.mjs",
+    "./dsh-component": "./src/dsh-component.mjs",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": { "patch": "./cordis.patch.yml" }
+  },
   "scripts": {
     "start": "node src/cli.mjs",
     "test": "node --test --test-timeout=60000 \"test/**/*.test.mjs\""
