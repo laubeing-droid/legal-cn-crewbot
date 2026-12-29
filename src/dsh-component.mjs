@@ -35,7 +35,7 @@ function landing(url, token) {
   const nonce = randomBytes(24).toString('base64url');
   return new Response(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>CrewBot · 我的团队</title>
-    <style nonce="${nonce}">body{font:1rem/1.65 system-ui;color:#142451;background:#f4f6fc;margin:1rem}main{max-width:32rem;margin:8vh auto;background:white;border:1px solid #dbe2f5;border-radius:1rem;padding:1.5rem}input,a,button{font:inherit;padding:.65rem;border-radius:.6rem;max-width:100%;box-sizing:border-box;border:1px solid #7487bc}a,button{display:inline-block;cursor:pointer;text-decoration:none;background:#3654bf;color:white;margin-top:.5rem}</style>
+    <style nonce="${nonce}">body{font:1rem/1.5 MiSans,"Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;color:#171717;background:#f8f8f8;margin:1rem}main{max-width:32rem;margin:8vh auto;background:white;border:1px solid #e7e7e7;border-radius:1rem;padding:1.5rem}input,a,button{font:inherit;min-height:44px;padding:.65rem;border-radius:8px;max-width:100%;box-sizing:border-box;border:1px solid #767676}a,button{display:inline-block;cursor:pointer;text-decoration:none;background:#171717;color:white;margin-top:.5rem}</style>
     <main><h1>我的 CrewBot 团队</h1><p>在运行 DSH 的电脑上，复制本次访问口令，进入工作台。</p>
     <label>访问口令 <input type="password" readonly autocomplete="off" value="${token}"></label>
     <button type="button">复制口令</button>
@@ -48,7 +48,7 @@ function landing(url, token) {
       };
     </script>
     <p><a href="${url}/" target="_blank" rel="noopener noreferrer">进入 CrewBot 工作台</a></p>
-    <p>打开「工作」查看进度和审批。卸载插件会保留本机工作数据。</p></main></html>`, {
+    <p>打开「任务」查看进度和审批。卸载插件会保留本机工作数据。</p></main></html>`, {
     headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer',
       'content-security-policy':`default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`},
   });

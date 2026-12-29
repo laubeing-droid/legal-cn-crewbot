@@ -65,8 +65,9 @@ test('旧账本默认只需文字回执，独立插件与主服务重开均幂�
 test('口头声称写入只补问一次，缺件阻塞，重启后同号续作并经审批交付',async t=>{
   const {start,path}=await fixture(t);
   const prompts=[];
-  let app=start({model:async({items})=>{
-    prompts.push(items[0].text);
+  let app=start({model:async({items,bot})=>{
+    assert.equal(items[0].text,job.goal);
+    prompts.push(bot.role);
     return {text:'已写入',usage:{input:8,output:3}};
   }});
   const {id}=app.submit(job);
@@ -75,6 +76,7 @@ test('口头声称写入只补问一次，缺件阻塞，重启后同号续作�
   assert.equal(blocked.result,null);
   assert.equal(blocked.step,2);
   assert.equal(prompts.length,2);
+  assert.match(prompts[0],/本工单必须交付文件/);
   assert.match(prompts[1],/上次回复没有文件写入回执/);
   assert.equal(app.events(id).filter(e=>e.event==='model.responded').length,2);
   assert.equal(app.recent()[0].requireArtifact,true);
@@ -165,6 +167,8 @@ test('存储型 Responses 补问仍使用原工具锚点，读取旧文件不算
   const {id}=app.submit(job);
   assert.equal((await state(app,id,'blocked')).blockReason,'artifact_missing');
   assert.equal(inputs.length,3);
+  assert.equal(inputs[0].input[0].content,job.goal);
+  assert.match(inputs[0].instructions,/本工单必须交付文件/);
   assert.equal(inputs[1].previous_response_id,'turn-1');
   assert.equal(inputs[2].previous_response_id,'turn-1');
   assert.match(inputs[2].instructions,/上次回复没有文件写入回执/);

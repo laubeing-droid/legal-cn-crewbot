@@ -1420,7 +1420,11 @@ function onVoiceControl(text) {
     return;
   }
   if (event === "ack") { addVoiceAck(msg.ticketId,msg.kind); beginWavStream("已记下，正在播报确认…"); return; }
-  if (event === "approval") { addVoiceLine("assistant",msg.text); return; }
+  if (event === "approval") {
+    if (window.crewbotDeviceToken && Crew) void reviewVoiceTask(msg.ticketId);
+    else addVoiceLine("assistant",msg.text);
+    return;
+  }
   if (event === "reply") { addVoiceLine("assistant", msg.text); beginWavStream("回执播报中…"); return; }
   if (event === "interrupted") { voiceInterruptPlayback(); return; }
   if (event === "summary") { addVoiceSummary(msg.text); beginWavStream("纪要已生成，正在播报"); return; }
@@ -1458,6 +1462,31 @@ function addVoiceLine(role, text) {
   const who = role === "user" ? "你" : botLabel(voice.botId);
   $("voice-transcript").append(make("p", "voice-line", who + "：" + text));
   $("voice-transcript").scrollTop = $("voice-transcript").scrollHeight;
+}
+
+// 壳里没有第二个标签页。在通话内复用同一张审批卡，不导航、不扩大岗位权限。
+async function reviewVoiceTask(id) {
+  const transcript=$("voice-transcript"), row=make("div","voice-line","正在读取审批…");
+  transcript.append(row);
+  try {
+    const {tasks}=await api("/api/work?task="+encodeURIComponent(id));
+    if (!row.isConnected) return;
+    const task=tasks.find(t=>t.id===id);
+    if(task?.state!=="awaiting_approval" || !task.approval){
+      row.textContent="审批状态已变化，请在任务里核对。";
+      return;
+    }
+    const {approvalId,argHash}=task.approval;
+    const decide=async(allow,reason)=>{
+      await chatApproval(task,{approvalId,argHash,allow,reason});
+      row.textContent=allow?"已允许这一次操作。":"已拒绝这一次操作。";
+    };
+    row.replaceChildren(Crew.approvalCard({...task,canManage:false,botName:botLabel(task.botId)},
+      {hostname,allow:()=>decide(true),deny:reason=>decide(false,reason)}));
+  } catch {
+    row.textContent="未能读取审批，挂断后可在任务中处理。";
+  }
+  if (row.isConnected) row.scrollIntoView({block:"start"});
 }
 
 // 语音交办提交成功的服务端确认：转写区追加一枚确认 chip。

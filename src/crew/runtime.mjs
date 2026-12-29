@@ -683,10 +683,8 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    if(needsFile){
     const tools=bot.tools.filter(name=>fileWrites.includes(name)).join(' 或 ');
     const note='\n'+(reminded?'上次回复没有文件写入回执。':'')+'本工单必须交付文件。请调用 '+tools+' 实际写入目标文件，核实成功后再报告。不要重复已执行的操作。';
-    // Stored Responses continuations only send the last tool output and instructions.
-    if((bot.store&&request.items.length>1)||request.items[0].text.length+note.length>8000)
-     request.bot={...bot,role:(bot.role||'')+note};
-    else request.items[0].text+=note;
+    // 交付约束只进入系统指令。不得把提示语拼在用户要原样写入的正文后面。
+    request.bot={...bot,role:(bot.role||'')+note};
    }
    const result=await deadline(()=>model(request),modelTimeoutMs,signal);
    if(closed)return;

@@ -126,7 +126,7 @@ dialog::backdrop{background:#090c0ce0}
 .work-key-value dt{color:var(--muted)}
 .work-key-value dd{margin:0}
 .work-code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere;word-break:break-all}
-.work-preview{margin:.45rem 0 .75rem;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:.7rem;overflow:auto;overflow-wrap:anywhere;tab-size:4;font-size:.84rem;color:var(--fg)}
+.work-preview{white-space:pre-wrap;margin:.45rem 0 .75rem;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:.7rem;overflow:auto;overflow-wrap:anywhere;tab-size:4;font-size:.84rem;color:var(--fg)}
 .work-warning{color:var(--danger);font-size:.85rem;white-space:pre-wrap}
 .work-actions{display:flex;flex-wrap:wrap;gap:.3rem .55rem;margin-top:.65rem}
 .crew-work .work-actions .quiet{margin:0}
@@ -278,6 +278,7 @@ dialog::backdrop{background:#00000055;backdrop-filter:blur(5px)}
 #voice-status,#voice-timer{text-align:center}
 #voice-timer{font-size:1.75rem;font-variant-numeric:tabular-nums}
 #voice-transcript{min-height:120px;max-height:38dvh;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:10px;display:grid;gap:8px;align-content:start}
+.voice-ack .work-link{display:flex;width:fit-content;margin-top:4px}
 .voice-ack{font-size:.875rem;background:var(--raised);padding:6px;border-radius:8px}
 .work-head{margin-bottom:16px;flex-wrap:wrap}
 .work-form{grid-template-columns:minmax(0,1fr)}
