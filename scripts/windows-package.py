@@ -45,7 +45,7 @@ with TemporaryDirectory(prefix="crewbot-win-") as tmp:
     commit = subprocess.check_output(["git","rev-parse","HEAD"], cwd=root, text=True).strip()
     # Never scan the working directory or copy its local configuration.
     subprocess.run(["git","archive","--format=zip","-o",str(base/"tree.zip"),commit,
-                    "src","public","windows","docs","relay","integrations/tobs",
+                    "src","public","windows","docs","relay","integrations/tobs","integrations/voice",
                     "config/bots.example.json","scripts/crewbot-snapshot.mjs","scripts/backup.mjs",
                     "LICENSE","README.md","package.json","package-lock.json","cordis.patch.yml"],
                    cwd=root, check=True)

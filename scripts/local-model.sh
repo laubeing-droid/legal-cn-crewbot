@@ -24,4 +24,10 @@ if [[ ! -f "$model" ]]; then
   mv "$model.part" "$model"
 fi
 echo "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a  $model" | sha256sum -c -
-exec ./llama-b13801/llama-server -m "$model" -a Qwen3-0.6B --host 127.0.0.1 --port 19891 --no-webui -c 4096 -t 3 -np 1 --temp 0 --seed 42 --reasoning off --metrics --jinja
+port=19891
+context=4096
+if [[ ${1:-} == --dsh ]]; then
+  port=19892
+  context=16384
+fi
+exec ./llama-b13801/llama-server -m "$model" -a Qwen3-0.6B --host 127.0.0.1 --port "$port" --no-webui -c "$context" -t 3 -np 1 --temp 0 --seed 42 --reasoning off --metrics --jinja

@@ -443,7 +443,10 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     // 岗位级语音通话：豆包只当耳朵（ASR+打断），每句最终转写经 core.submit 走岗位完整管线；
     // 回嘴两段（确认语+回执）与挂断纪要都由 voice.mjs 编排（DeepSeek TTS，凭据用岗位 keyEnv）。
     const voiceAccess=new Map();
-    voiceHub=createVoiceHub({core,crew,botFor:id=>clean.find(b=>b.id===id),emit:(topic,payload)=>bus.emit(topic,payload),...voiceDeps});
+    // 本机语音由管理员显式开启，加载失败时不将音频转发给云服务。
+    const speaker=process.env.CREWBOT_LOCAL_VOICE
+      ? (await import('../integrations/voice/local.mjs')).localVoice(process.env.CREWBOT_LOCAL_VOICE) : {};
+    voiceHub=createVoiceHub({core,crew,...speaker,botFor:id=>clean.find(b=>b.id===id),emit:(topic,payload)=>bus.emit(topic,payload),...voiceDeps});
     const proof=hash('Bearer '+token);
     server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
       res.setHeader('Cache-Control','no-store');
@@ -677,7 +680,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         throw err(404,'未找到');
       }catch(e){const code=e instanceof URIError?400:Number(e.status);json(code>=400&&code<500?code:500,{error:code>=400&&code<500?e.message:'本地服务出错；请核对版本和状态'});}
     });
-    // WS 升级路由 /api/voice?token=…&room=…&bot=…：浏览器 WS 无法自定义头，token 走查询参数
+    // WS 升级路由使用一次性凭证，旧客户端兼容 token
     // （鉴权同 ownerToken 口径）。host/origin 与 HTTP 面同规则，不合规直接断开；
     // token/岗位/会话校验在握手后以 JSON 错误帧回给客户端（浏览器可读），再以 1008 关闭。
     server.on('upgrade',(req,socket,head)=>{

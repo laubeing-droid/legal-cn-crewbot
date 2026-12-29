@@ -33,7 +33,7 @@ export async function deepseekTts({ key, text, voiceId = 'stella', endpoint = DE
   return wav;
 }
 
-export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = process.env, openProvider = openDoubaoVoice, tts = deepseekTts, maxActive = 8 } = {}) {
+export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = process.env, openProvider = openDoubaoVoice, tts = deepseekTts, dispose, maxActive = 8 } = {}) {
   const sessions = new Map();
 
   const fail = (conn, message) => {
@@ -128,7 +128,7 @@ export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = proc
         return sendErr('语音交办落账失败：' + String(e?.message ?? e).slice(0, 200));
       }
       send({ event: 'ack', ticketId: task.id, kind:task.kind??'chat' });
-      void speak(`已记下，工单号 ${task.id}。`);
+      void speak(dispose ? '已记下。' : `已记下，工单号 ${task.id}。`);
       pollTicket(task.id, RECEIPT_TIMEOUT_MS, result => {
         const receipt = String(result ?? '').trim().slice(0, RECEIPT_MAX);
         if (!receipt) return;
@@ -276,6 +276,7 @@ export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = proc
 
   function close() {
     for (const s of [...sessions.values()]) { try { s.end(); } catch {} }
+    dispose?.();
   }
 
   return { connect, close, size: () => sessions.size };
