@@ -28,7 +28,7 @@
 
 | # | 功能项 | 现势 | 锚 |
 |---|---|---|---|
-| B1 | Android 0.2.0-rc.6 配对、Keystore、同源下载、麦克风权限、后台服务 | ◆ | [已构建、签名验证及真机复验方法](../mobile/BUILD.md) |
+| B1 | Android 0.2.0-rc.6 配对、Keystore、同源下载、麦克风权限、后台服务 | ◆ | [Android 10 安装、休眠恢复和旧版 WebView 拒绝](DELIVERY.md#android-模拟器实测)，[签名验证及真机复验](../mobile/BUILD.md) |
 | B2 | 加密中继（X25519+ChaCha20-Poly1305、配对、限值、密封推送信箱） | ✔ | test/relay.test.mjs + relay/README.md；**公网部署 ◆** |
 | B3 | 审批独立提醒，例程和普通消息遵循岗位开关。Android 直连还可提醒私聊回复和例程受阻 | ◆ | test/notify-push.test.mjs、mobile/checks/notifications.mjs。系统通知栏待真机验证 |
 | B4 | 独立手机导航、会话、审批卡、交办和文件领取 | ✔ | [触摸视口实测](UI.md)，真机 ◆ |

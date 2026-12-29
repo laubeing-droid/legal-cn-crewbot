@@ -33,11 +33,26 @@
 - 文件走 Tobs LAN 的同一条授权加密连接。附件引用、分段读取和恢复是本仓适配，需两端新版 CrewBot。外部账号只支持文字，未把此扩展归为原版 Tobs 的跨网能力。
 - 测试模型服务在已批准写入时下线，重连后沿用原工单、原审批和已核验文件。只在 DNS 或连接建立明确失败时等 1、3、8 秒重连，仍失败则保留原单供人工续办。等待中可停手。已收到请求再断开时不会自动重发。用 `node --test test/model-reconnect.test.mjs` 在本地 HTTP 测试服务复现。
 
+## Android 模拟器实测
+
+在本机纯软件模拟的 Android 10 上安装了随包 APK。首次安装时系统服务断开，重试成功。首次启动时 Android System UI 未响应，选择等待后恢复。安装后从系统读出 base.apk。[两边的 SHA-256](evidence/android/identity.txt) 与打包清单完全相同。使用 ADB 逐步操作，自动脚本在这台设备只运行到切换中继页。以下还包含手工发出的 ADB 操作。
+
+- [打开连接页](evidence/android/00-open.png)，读取[直连](evidence/android/01-first-open.xml)和[中继](evidence/android/02-relay.xml)控件树，设备码字段具有密码属性。在[系统软键盘](evidence/android/02-native-soft-keyboard-refusal.png)输入 http 后保存，页面提示填写可信私网 HTTPS 地址。
+- 退到桌面，等候[休眠](evidence/android/04-sleep.png)，再唤醒屏幕、解除模拟器的无密码锁屏，回到[原界面](evidence/android/06-resume.png)。[系统记录](evidence/android/lifecycle.txt)中原进程一直是 3953。强制停止再打开，系统使用[新进程 4933](evidence/android/restart.txt)，[连接页](evidence/android/08-reopened.png)没有保存上次被拒绝的输入。
+- 这台 Android 10 的内置 WebView 为 74，缺少安全注入能力。应用在直连前[提示先更新](evidence/android/07-legacy-webview.png)。此机未通过配对，不能由上述现象推断后台通知能送达。主机连接和断线补发另用实际 Java 客户端、临时 HTTPS 代理和真实服务端验证。
+- 本机 Android 15 软件模拟器在启动时遇到系统 watchdog。远端先后出现模拟器目录丢失、冷启动超时、[初次打开后切换中继失败](https://github.com/laubeing-droid/legal-cn-crewbot/actions/runs/52562992394)。已固定 AVD 目录，等待实际窗口及控件，把一次性模拟器的自动熄屏延长到 30 分钟。只允许重新点未选中的单选项，保留明确休眠和唤醒检查。
+
+在一次性、空白的 Android 15 AOSP 模拟器上，按[工作流](../.github/workflows/crewbot-android-device.yml)准备 adb 和 APK。下列检查会变更模拟器的自动熄屏时间、安装并在结束后卸载本次应用，拒绝已装应用的环境。不要对个人设备运行。
+
+```sh
+ANDROID_SERIAL=emulator-5560 python3 mobile/checks/android-device.py mobile/dist/crewbot-shell-debug.apk /tmp/crewbot-phone
+```
+
 ## 实测范围
 
 | 场景 | 结果与边界 |
 | --- | --- |
-| Windows x64 | [Windows Server 2025 构建与解压检查](https://github.com/laubeing-droid/legal-cn-crewbot/actions/runs/52561444623)通过。中文路径解压后执行首次启动、停止和跨机配置。临时启动目录中的登录命令连跑两次，同一团队、同一主机身份。服务被强停后在原端口恢复，保留待审批任务。内置 Node 26.13.1 在中文路径运行，检查用户 DPAPI、匿名拒绝、复用进程、停服、待审恢复、批准、真实文件、去重、快照、错误密码、禁止覆盖、恢复后凭据更替和分岗记忆。测试岗位为合成岗位。 |
+| Windows x64 | [Windows Server 2025 构建与解压检查](https://github.com/laubeing-droid/legal-cn-crewbot/actions/runs/52565030026)通过。中文路径解压后执行首次启动、停止和跨机配置。临时启动目录中的登录命令连跑两次，同一团队、同一主机身份。服务被强停后在原端口恢复，保留待审批任务。内置 Node 26.13.1 在中文路径运行，检查用户 DPAPI、匿名拒绝、复用进程、停服、待审恢复、批准、真实文件、去重、快照、错误密码、禁止覆盖、恢复后凭据更替和分岗记忆。测试岗位为合成岗位。 |
 | 独立版真实推理 | [Qwen3-0.6B 本机模型](LOCAL-MODEL.md)运行两个岗位，群内单独点名总管。文员请求新建文件，在待审时重启，按原审批核对后放行，验证下载字节和同号去重。[实际文件](evidence/meeting.txt)与[执行记录](evidence/local-model.json)。 |
 | DSH 插件 | [官方 RC2](DSH.md) 在临时 Web 配置下实装。[包散列、工具调用和回执](evidence/dsh-rc2.json)可查。检查含登录和未授权拒绝、浏览器键盘进入、宿主工具权限、重启换令牌、标准 Agent 交办、原单审批、实物下载、原会话找回工单时没有重复审批或写入、禁用和移除。该轮模型响应和允许一次的审批人由测试脚本控制。另用真实 Qwen 经宿主模型接口走[两岗位工单和重启](evidence/dsh-required.json)。 |
 | 自主操作 | [两次动态网页任务和编辑器](DESKTOP.md)。页面变更后拒绝过时操作，模型根据最新状态改选，站点各收到一次有效点击。首次操作错误保留在回执。在独立 Linux 桌面，Qwen3-4B-Instruct-2507 读到随机值 32345，输入并保存，途中重启，最后下载 [invoice.txt](evidence/model-tools/invoice.txt)。[记录](evidence/model-tools/model-desktop.json)为 130.920 秒，输入 3,075、输出 135 词元。测试程序按目标校验后审批。0.6B 和 1.7B 在相同组合任务上出现漏步骤、错号，未通过严格验收。 |

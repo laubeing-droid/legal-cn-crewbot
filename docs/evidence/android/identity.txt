@@ -1,0 +1,7 @@
+Tue Dec 29 16:36:53 UTC 2026
+89b291ec1a16b52dfc4667b4d44be3d9133dbdc885a47e4b606ec0bb11f32c61  mobile/dist/crewbot-shell-debug.apk
+Android/sdk_phone_x86/generic_x86:10/QSR1.210820.001/7663313:userdebug/test-keys
+    versionCode=3 minSdk=29 targetSdk=34
+    versionName=0.2.0-rc.6
+89b291ec1a16b52dfc4667b4d44be3d9133dbdc885a47e4b606ec0bb11f32c61
+3953

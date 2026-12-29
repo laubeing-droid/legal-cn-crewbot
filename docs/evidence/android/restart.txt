@@ -1,0 +1,7 @@
+Tue Dec 29 16:37:57 UTC 2026
+before force-stop 3953
+Process stopped
+Starting: Intent { cmp=app.crewbot.shell/.MainActivity }
+reopened pid 4933
+  mCurrentFocus=Window{9a3d8e0 u0 app.crewbot.shell/app.crewbot.shell.MainActivity}
+Tue Dec 29 16:38:23 UTC 2026

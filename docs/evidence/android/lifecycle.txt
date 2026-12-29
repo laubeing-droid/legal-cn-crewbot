@@ -1,0 +1,17 @@
+Tue Dec 29 16:35:15 UTC 2026
+App pid before HOME 3953
+  mCurrentFocus=Window{308d9e9 u0 com.android.launcher3/com.android.launcher3.Launcher}
+OK
+Tue Dec 29 16:35:48 UTC 2026
+  mWakefulness=Asleep
+OK
+Tue Dec 29 16:36:06 UTC 2026
+  mWakefulness=Awake
+OK
+Tue Dec 29 16:36:23 UTC 2026
+Starting: Intent { cmp=app.crewbot.shell/.MainActivity }
+Warning: Activity not started, its current task has been brought to the front
+App pid after resume 3953
+  mCurrentFocus=Window{d9d8073 u0 app.crewbot.shell/app.crewbot.shell.MainActivity}
+OK
+Tue Dec 29 16:36:37 UTC 2026
