@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/crewbot-portable.yml
       - windows/**
+      - public/**
       - scripts/windows*.*
       - scripts/desktop-acceptance.mjs
       - src/**
@@ -42,6 +43,18 @@ jobs:
             & .\runtime\node.exe .\windows\verify.mjs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
+      - name: Run the first-use and stop commands from the extracted ZIP
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "便携包验证/CrewBot"
+          $output = node scripts/windows-launch.mjs $dest 2>&1
+          $status = $LASTEXITCODE
+          $output
+          if ($status -ne 0) {
+            $note = ($output | Select-String -Pattern 'Error|\.mjs:' | Select-Object -Last 8) -join " "
+            Write-Output "::error title=Launcher::$note"
+            exit $status
+          }
       - name: Verify a loopback browser task in Edge
         if: ${{ !cancelled() }}
         run: node scripts/desktop-acceptance.mjs --browser

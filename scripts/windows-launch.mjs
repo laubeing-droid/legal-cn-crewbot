@@ -1,0 +1,51 @@
+// Exercise the extracted Chinese .cmd entries in an isolated Windows CI user directory.
+import {spawn} from 'node:child_process';
+import {join,resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict';
+
+assert.equal(process.platform,'win32');
+assert.equal(process.env.GITHUB_ACTIONS,'true','只在临时 CI 账户运行');
+const cwd=resolve(process.argv[2]);
+const {vault,stop}=await import(pathToFileURL(join(cwd,'windows','vault.mjs')));
+const base=await mkdtemp(join(tmpdir(),'CrewBot CI '));
+const home=join(base,'CrewBot','demo');
+function run(file,answers){
+  return new Promise((resolve,reject)=>{
+    const env={...process.env,LOCALAPPDATA:base};
+    delete env.DEEPSEEK_API_KEY;
+    const child=spawn(process.env.ComSpec,['/d','/c',file],{cwd,env,timeout:45000});
+    let printed='';
+    child.stderr.resume();
+    child.stdin.on('error',()=>{});
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data',chunk=>{
+      printed=(printed+chunk).slice(-2000);
+      if(answers.length&&printed.includes(answers[0])){
+        answers.shift();
+        printed='';
+        child.stdin.write('\r\n');
+      }
+    });
+    if(!answers.length)child.stdin.end('\r\n');
+    child.on('error',reject);
+    child.on('close',code=>code===0&&!answers.length?resolve():reject(Error(file+' 退出码 '+code+'，未经过的提示数 '+answers.length)));
+  });
+}
+try{
+  await run('双击启动.cmd',['[1]','按 Y']);
+  const {url}=JSON.parse(await readFile(join(home,'running.json'),'utf8'));
+  assert.equal(url,'http://127.0.0.1:8766');
+  const {token}=await vault(home);
+  const response=await fetch(url+'/api/state',{headers:{Authorization:'Bearer '+token},redirect:'error'});
+  assert.equal(response.status,200);
+  assert.deepEqual((await response.json()).bots.map(b=>b.id).sort(),['chief','review']);
+  await run('停止服务.cmd',[]);
+  await assert.rejects(readFile(join(home,'running.json')),{code:'ENOENT'});
+  console.log('PASS 便携版首次回车、关闭启动器、后台两岗位鉴权与命令停服');
+}finally{
+  await stop(home);
+  await rm(base,{recursive:true,force:true,maxRetries:5});
+}
