@@ -24,10 +24,15 @@ jobs:
         working-directory: mobile
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/crew-avds" ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-35;default;x86_64'
           "$tools/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0' emulator platform-tools "$image"
           echo no | "$tools/avdmanager" create avd -n crewbot -k "$image" --device pixel_6
+          config="$ANDROID_AVD_HOME/crewbot.avd/config.ini"
+          sed -i '/^disk.dataPartition.size *=/d' "$config"
+          echo 'disk.dataPartition.size=2G' >> "$config"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           bash gradlew --no-daemon --max-workers=2 assembleDebug
           mkdir -p dist evidence
@@ -38,23 +43,43 @@ jobs:
         working-directory: mobile
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          adb start-server
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/crew-avds" ANDROID_SDK_ROOT="$ANDROID_HOME"
+          phase=environment
+          log="$RUNNER_TEMP/emulator.log"
+          finish() {
+            status=$?
+            set +e
+            if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null; fi
+            if [[ "$status" != 0 ]]; then
+              detail="$(grep -Eiv 'auth|key|secret|token|password|credential|cookie|certificate|bearer|private' "$log" | tail -16 | tr '\r\n%' '   ' | cut -c1-1800)"
+              echo "::error title=Android $phase::exit $status, $accel, free MiB $(df -Pm . | tail -1 | awk '{print $4}'). $detail"
+            fi
+            exit "$status"
+          }
+          pid=''
           accel=off
+          trap finish EXIT
+          emulator -list-avds > "$log" 2>&1
+          grep -Fxq crewbot "$log"
+          adb start-server
           if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check; then accel=on; fi
           echo "Emulator acceleration $accel" | tee evidence/acceleration.txt
           if [[ "$accel" == off ]]; then export ANDROID_I_WANT_MY_TCG=yes; fi
+          phase=boot
           emulator -avd crewbot -port 5560 -no-window -gpu swiftshader_indirect -no-boot-anim \
-            -accel "$accel" -no-audio -no-snapshot > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -accel "$accel" -no-audio -no-snapshot > "$log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
           for attempt in {1..260}; do
-            if ! kill -0 "$pid"; then tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if ! kill -0 "$pid"; then exit 1; fi
             if [[ "$(timeout 2 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
             if (( attempt % 12 == 0 )); then echo "Waiting for Android ($attempt)"; fi
             sleep 5
           done
-          if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; fi
-          python3 checks/android-device.py dist/crewbot-shell-debug.apk evidence | tee evidence/check.txt
+          if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then exit 1; fi
+          phase=device
+          log=evidence/check.txt
+          set -o pipefail
+          python3 -u checks/android-device.py dist/crewbot-shell-debug.apk evidence 2>&1 | tee "$log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
