@@ -40,6 +40,8 @@ node integrations/tobs/setup.mjs
 
 ## 在 DSH 中接收渠道消息
 
+先按[消息渠道安装、掉线恢复与测试](IM.md)核对宿主服务。
+
 按 [DSH 安装说明](DSH.md) 启动，DSH 进程也需要上述私有目录环境变量。使用宿主现有的 `dshIm` 服务及其官方「设置 → IM 机器人」登录。不要启动两个接收器争用同一账号。Tobs 官方账号支持 Slack、Discord、飞书或 Lark、QQ 和微信，内部渠道标识分别为 `slack`、`discord`、`feishu`、`qq`、`weixin`。
 
 在网络配置顶层添加 `im` 数组，每项填写实际绑定。使用渠道各自的原始标识，账号指纹来自宿主已认证账号，字段说明如下。
