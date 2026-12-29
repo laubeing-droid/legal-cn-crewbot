@@ -8,9 +8,12 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../',import.meta.url));
 const stage = mkdtempSync(join(tmpdir(),'crewbot-pack-'));
 const dist = join(root,'dist');
+const docs=['docs/TOBS.md','docs/MOBILE.md','docs/evidence/dsh-entrance.png','docs/evidence/dsh-team.png',
+  'docs/evidence/network-desktop.png','docs/evidence/network-phone.png',
+  'docs/evidence/network-desktop.txt','docs/evidence/network-phone.txt'];
 try {
   mkdirSync(dist,{recursive:true});
-  const files=execFileSync('git',['ls-files','-z','--','src','public','docs/TOBS.md','integrations/tobs','LICENSE','README.md','docs/DSH.md','cordis.patch.yml','package.json'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean);
+  const files=execFileSync('git',['ls-files','-z','--','src','public',...docs,'integrations/tobs','LICENSE','README.md','docs/DSH.md','cordis.patch.yml','package.json'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean);
   for(const file of files){
     if(!lstatSync(join(root,file)).isFile())throw Error('打包仅接受普通文件');
     mkdirSync(dirname(join(stage,file)),{recursive:true});
@@ -21,7 +24,7 @@ try {
   // stale SPDX metadata in the generated artifact.
   pkg.license='SEE LICENSE IN LICENSE';
   delete pkg.scripts;
-  pkg.files.push('integrations/tobs','docs/TOBS.md');
+  pkg.files.push('integrations/tobs',...docs);
   pkg.optionalDependencies=JSON.parse(readFileSync(join(stage,'integrations/tobs/package.json'))).dependencies;
   writeFileSync(join(stage,'package.json'),JSON.stringify(pkg,null,2)+'\n');
   const [record]=JSON.parse(execFileSync(process.execPath,[process.env.npm_execpath,'pack','--json','--ignore-scripts','--pack-destination',dist],{cwd:stage,encoding:'utf8'}));

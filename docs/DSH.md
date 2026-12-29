@@ -70,7 +70,7 @@ mkdir -p dist/dsh-check
 CREWBOT_DSH_BROWSER=/usr/bin/chromium CREWBOT_DSH_CAPTURE=dist/dsh-check node scripts/dsh-rc2-smoke.mjs
 ```
 
-云端已在 Linux x64、Node 26.13.1、pnpm 11.25.0、官方 DSH 0.4.0 RC2 上执行。安装、加载、匿名 401、登录、Chromium 键盘进入工作台、宿主 LLM 请求去重、无审批时工具拒绝、状态工具查询、标准 Agent 交办、工单审批、真实文件写入和下载核对、禁用 404 与移除均通过。模型返回使用本地 Messages SSE 测试服务。一次性批准由仅挂在测试代理的受限应答器返回，写入由脚本按审批编号和参数散列批准，未模拟真人点击。测试插件只在一次性 profile 内生成，不进入安装包。
+云端已在 Linux x64、Node 26.13.1、pnpm 11.25.0、官方 DSH 0.4.0 RC2 上执行。安装、加载、匿名 401、登录、Chromium 键盘进入工作台、包内 Tobs 回环传输启动、宿主 LLM 请求去重、无审批时工具拒绝、状态工具查询、标准 Agent 交办、等待写入审批期间退出并重启 Web、旧工作台口令拒绝、同一网络身份和审批记录读回、工单审批、真实文件写入和下载核对、禁用 404 与移除均通过。模型返回使用本地 Messages SSE 测试服务。一次性批准由仅挂在测试代理的受限应答器返回，写入由脚本按审批编号和参数散列批准，未模拟真人点击。测试插件只在一次性 profile 内生成，不进入安装包。
 
 ## 独立版的可选 Linux 文本岗位
 

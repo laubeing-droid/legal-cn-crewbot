@@ -1,7 +1,7 @@
-// Uses a disposable DSH profile. Only the model endpoint is simulated.
+// Disposable RC2 profile with a loopback model and a scoped approval responder.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -92,6 +92,9 @@ try {
   dsh('plugin','--profile','web','add',tarball);
   assert.match(dsh('web','--dump-config'),/name: crewbot\/dsh-rc2/);
   console.log('PASS install CLI 0.4.0-rc.2 + bundle');
+  env.CREWBOT_TOBS_HOME=join(home,'demo-network');
+  await mkdir(env.CREWBOT_TOBS_HOME);
+  await writeFile(join(env.CREWBOT_TOBS_HOME,'settings.json'),JSON.stringify({address:'127.0.0.1',port:0,publish:['chief']}));
   // Disposable observer executing the RC2 registry, never included in the plugin.
   await writeFile(join(home,'check.mjs'),`
     export const name='crewbot-test-client';
@@ -152,7 +155,11 @@ try {
   const state=await fetch(link+'api/state',{headers:{Authorization:'Bearer '+token}});
   assert.equal(state.status,200);
   assert.equal((await state.json()).bots[0].id,'chief');
-  console.log('PASS owner auth + UI + local team');
+  const network=await (await fetch(link+'api/network',{headers:{Authorization:'Bearer '+token}})).json();
+  assert.equal(network.enabled,true);
+  assert.deepEqual(network.directory.map(row=>row.botSlug),['chief']);
+  assert.match(network.self.origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+  console.log('PASS owner auth + UI + local team + packaged Tobs transport');
   if(process.env.CREWBOT_DSH_BROWSER){
     const {chromium}=createRequire(import.meta.url)('playwright');
     const browser=await chromium.launch({executablePath:process.env.CREWBOT_DSH_BROWSER,chromiumSandbox:true});
@@ -210,12 +217,27 @@ try {
   const {approvalId,argHash,call}=second.approval;
   assert.equal(call.name,'create_file');
   assert.deepEqual(call.args,{path:'receipt.txt',content:'RC2 smoke receipt'});
-  const action=link+'api/work/'+second.id;
-  const headers={Authorization:'Bearer '+token,'content-type':'application/json'};
+  // Interrupt a write before its approval and restart the actual host.
+  await stop();
+  const resumed=await start(join(home,'check.yml'));
+  const landing=await (await resumed('ui')).text();
+  const nextLink=landing.match(/href="(http:\/\/127\.0\.0\.1:\d+\/)"/)?.[1];
+  const nextToken=landing.match(/value="([\w-]{43})"/)?.[1];
+  assert.ok(nextLink&&nextToken&&token!==nextToken);
+  assert.equal((await fetch(nextLink+'api/state',{headers:{Authorization:'Bearer '+token}})).status,401);
+  const headers={Authorization:'Bearer '+nextToken,'content-type':'application/json'};
+  const action=nextLink+'api/work/'+second.id;
+  const pending=await (await fetch(action,{headers})).json();
+  assert.equal(pending.state,'awaiting_approval');
+  assert.equal(pending.approval.approvalId,approvalId);
+  assert.equal(pending.approval.argHash,argHash);
+  const reconnected=await (await fetch(nextLink+'api/network',{headers})).json();
+  assert.equal(reconnected.self.hostId,network.self.hostId);
+  console.log('PASS restart + stale token rejected + persistent pending approval + same network identity');
   const grant=await fetch(action+'/approval',{headers,method:'POST',body:JSON.stringify({approvalId,argHash,allow:true})});
   assert.equal(grant.status,200);
   const done=await until(async()=>{
-    const job=await (await api('ticket?id='+second.id)).json();
+    const job=await (await resumed('ticket?id='+second.id)).json();
     if(job.state==='failed')throw Error('CrewBot 回灌失败');
     return job.state==='completed'&&job;
   });
