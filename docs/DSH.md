@@ -23,8 +23,8 @@ dsh web
 1. 用 DSH 启动时给出的私人登录链接登录 Web，不要转发该链接。首次使用请在 DSH 设置里配好可用模型。
 2. 在同一浏览器、同一端口，将登录后的地址路径改成 `/api/crewbot/ui`。点「复制口令」，再点「进入 CrewBot 工作台」，粘贴口令并连接。入口只给已认证的宿主所有者使用。工作台监听本机环回端口，重启后从 DSH 入口重新进入。
 3. 初始岗位为「总管」，可在同事页增设岗位。没有单独填写接口或凭据引用的 API 岗位使用宿主模型。可以单独设该供应商支持的模型名、推理强度和输出预算。若配置了独立 API 地址或凭据引用，则使用 CrewBot 的直连 API 配置。实际费用跟随所选模型。
-4. 在 DSH 标准会话中要求「用 crewbot_assign 交办一项任务给 chief，返回工单号」。确认宿主的一次性交办请求。也可直接在工作台交办。文件写入等动作仍走 CrewBot 自身的授权和审批，建议先试写一个新文件并下载核对。
-5. 原 DSH 会话可用 `crewbot_ticket_status` 和工单号查询交付，工作台「任务」可查看全部进度。工具仅查本 DSH 会话交办的工单。重发同一任务沿用原请求号。没有审批渠道时，宿主工具拒绝新交办。
+4. 在 DSH 标准会话中要求「用 crewbot_assign 交办一项任务给 chief，返回工单号」。确认宿主的一次性交办请求。也可直接在工作台交办。文件写入等动作仍走 CrewBot 自身的授权和审批，建议先试写一个新文件并下载核对。需要文件时，指定 `requireArtifact` 为 `true`。岗位必须有新建或编辑文件权限。
+5. 原 DSH 会话可用 `crewbot_ticket_status` 和工单号查询交付，工作台「任务」可查看全部进度。工具仅查本 DSH 会话交办的工单。确认工具返回的 `verification` 为 `artifact_verified` 再领取文件。`response_only` 只表示已回复文字。要求文件但模型只回复文字时，系统提醒一次，仍未写入则暂停并标记 `artifact_missing`。重发同一任务沿用原请求号和文件要求。没有审批渠道时，宿主工具拒绝新交办。
 
 [DSH 入口](evidence/dsh-entrance.png) · [进入工作台](evidence/dsh-team.png)
 
@@ -49,7 +49,7 @@ dsh web --dump-config
 ### 技术边界
 
 - 入口 `src/dsh-rc2.mjs` 从宿主解析 `@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-llm`，使用 RC2 的 `defineTool`、`tools/pre-execute`、`agentDefaultModel.currentSelection`、`llm.prepareCall` 和 `BlockAssembler`。团队与界面由同一 `startServer` 实例提供。宿主通过 `ctx.effect` 管理实例与 HTTP 路由的卸载。
-- Web 所有者可用 `GET /api/crewbot/state`、`GET|POST /api/crewbot/tickets`、`GET /api/crewbot/ticket?id=工单号`。交办需 JSON，字段含 `goal`、可选的 `botId`、`requestId`。宿主登录和工作台令牌分别校验。勿把 DSH 所有者权限授予不受信任的远程用户。
+- Web 所有者可用 `GET /api/crewbot/state`、`GET|POST /api/crewbot/tickets`、`GET /api/crewbot/ticket?id=工单号`。交办需 JSON，字段含 `goal`、可选的 `botId`、`requestId`、布尔值 `requireArtifact`（默认 `false`）。同一请求号更改文件要求会返回 409。宿主登录和工作台令牌分别校验。勿把 DSH 所有者权限授予不受信任的远程用户。
 - DSH 标准 Agent 负责宿主工具调用及其权限。工单内的模型请求只提供当前岗位获准的 CrewBot 工具，不会给后台任务继承任意 DSH Shell。DSH IM 服务如已安装，可由可选网络适配器使用。插件模式不自动连接独立版的手机中继。
 - 仅针对 RC2 的 Web profile 验收。未验证原生 Windows、DSH Desktop、生产账户或真实付费端点。插件工作台需在运行 DSH 的设备上打开。关闭页面不会停止任务，结束 DSH 进程会停止插件。重启后由持久化账本处理续作与未知写入。
 
@@ -71,6 +71,8 @@ CREWBOT_DSH_BROWSER=/usr/bin/chromium CREWBOT_DSH_CAPTURE=dist/dsh-check node sc
 ```
 
 云端已在 Linux x64、Node 26.13.1、pnpm 11.25.0、官方 DSH 0.4.0 RC2 上执行。安装、加载、匿名 401、登录、Chromium 键盘进入工作台、包内 Tobs 回环传输启动、宿主 LLM 请求去重、无审批时工具拒绝、状态工具查询、标准 Agent 交办、等待写入审批期间退出并重启 Web、旧工作台口令拒绝、同一网络身份和审批记录读回、工单审批、真实文件写入和下载核对、禁用 404 与移除均通过。模型返回使用本地 Messages SSE 测试服务。一次性批准由仅挂在测试代理的受限应答器返回，写入由脚本按审批编号和参数散列批准，未模拟真人点击。测试插件只在一次性 profile 内生成，不进入安装包。
+
+另用本地 Qwen3-0.6B Q4_K_M 通过实际 RC2 Web 的 `llm-pi-ai/openai-completions` 接口验证。给文员交办时，在 `POST /api/crewbot/tickets` 中设置 `requireArtifact: true` 并指定文件名和内容。等待写入审批时退出并重启 DSH，放行原审批，下载 meeting.txt 后核对 57 字节的中文通知。两岗位两单共用输入 730、输出 79 个 token。仓库的 docs/LOCAL-MODEL.md 说明相同推理服务的安装与基础实测，复验文件必交时需为文员工单增加上述布尔字段。宿主标准 Agent 的交办工具路径另由本地 Messages 测试服务检验。
 
 ## 独立版的可选 Linux 文本岗位
 

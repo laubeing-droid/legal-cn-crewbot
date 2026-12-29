@@ -90,3 +90,33 @@ test('DSH 会话身份分隔，重试去重，名册保密，卸载关闭工作�
   await crewbot.close();
   await assert.rejects(fetch(crewbot.url+'/healthz'));
 });
+
+test('DSH 交办工具与宿主接口均保留文件要求，文字回执不得结案', async t => {
+  const {ctx,crewbot}=await bootComponent(t);
+  const tool=name=>ctx.tools.registered.find(row=>row.name===name);
+  const assign=tool('crewbot_assign');
+  const status=tool('crewbot_ticket_status');
+  const submit=ctx.connection.fetch.routes.find(r=>r.path==='/api/crewbot/tickets');
+  const create=data=>submit.fetch(new Request('https://example.invalid/api/crewbot/tickets',{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data),
+  }));
+  const args={goal:'交付书面报告',requestId:'requires-file',requireArtifact:true};
+  assert.equal(assign.parameters.requireArtifact.type,'boolean');
+  const toolTicket=await assign.execute(args,{agent:{id:'owner-agent'}});
+  const webTicket=await (await create(args)).json();
+  assert.notEqual(toolTicket.ticketId,webTicket.ticketId);
+  for(const ticket of [toolTicket,webTicket]){
+    assert.equal(ticket.requireArtifact,true);
+    await until(()=>crewbot.crew.get(ticket.ticketId).blockReason==='artifact_missing');
+    const job=crewbot.crew.get(ticket.ticketId);
+    assert.equal(job.step,2);
+    assert.equal(job.result,null);
+    assert.equal(job.state,'blocked');
+  }
+  const details=await status.execute(toolTicket,{agent:{id:'owner-agent'}});
+  assert.equal(details.verification,'not_completed');
+  assert.equal(details.requireArtifact,true);
+  assert.equal(details.blockReason,'artifact_missing');
+  assert.equal((await create({...args,requireArtifact:false})).status,409);
+  assert.equal((await create({...args,requireArtifact:'true'})).status,400);
+});

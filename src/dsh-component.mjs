@@ -13,6 +13,7 @@ export const inject = ['tools', 'connection'];
 
 const text = { type: 'string' };
 const required = { ...text, required: true };
+const delivery = {type:'boolean',required:true};
 const output = properties => ({
   schema: { type:'object', additionalProperties:false, properties },
   render: (_, value) => [{type:'text', text: JSON.stringify(value)}],
@@ -82,8 +83,8 @@ export async function apply(ctx, config = {}, host = {}) {
       const botId = args.botId ?? args.bot_id ?? list.find(b=>b.primary)?.id ?? list[0].id;
       exec?.signal?.throwIfAborted();
       const requestId = scope(exec) + digest(args.requestId || exec?.callId || randomUUID());
-      const job = crew.submit({botId, goal:args.goal, requestId});
-      return {ticketId: job.id, state: job.state};
+      const job = crew.submit({botId, goal:args.goal, requestId, requireArtifact:args.requireArtifact});
+      return {ticketId: job.id, state: job.state, requireArtifact:job.requireArtifact};
     };
 
     // Keep decisions from earlier policies, and let RC2 handle the approval
@@ -97,21 +98,23 @@ export async function apply(ctx, config = {}, host = {}) {
     register({
       name:'crewbot_assign', host:'independent',
       description:'将任务交给 CrewBot 岗位，并返回工单编号。交办后使用 crewbot_ticket_status 查看结果，勿重复提交。',
-      parameters:{goal:required, botId:text, requestId:{...text, description:'同一会话内的重发须沿用原请求编号。'}},
-      output:output({ticketId:required,state:required}),
+      parameters:{goal:required, botId:text, requestId:{...text, description:'同一会话内的重发须沿用原请求编号。'},
+        requireArtifact:{type:'boolean',description:'要求交付文件时设为 true。须在本单成功新建或编辑并读回文件，只有文字回复不能完成。'}},
+      output:output({ticketId:required,state:required,requireArtifact:delivery}),
       execute:submit,
       presentCall:()=>({card:'generic',title:'CrewBot 交办',kind:'action'}),
     });
     register({
       name:'crewbot_ticket_status', host:'independent',
-      description:'查询本次 DSH 会话交办的 CrewBot 工单进度、阻塞原因和已完成的结果。',
+      description:'查询本次 DSH 会话交办的 CrewBot 工单进度、阻塞原因和已完成的结果。verification 为 artifact_verified 才表示文件核验通过。',
       parameters:{ticketId:required},
-      output:output({ticketId:required,state:required,blockReason:text,error:text,result:text}),
+      output:output({ticketId:required,state:required,requireArtifact:delivery,verification:required,blockReason:text,error:text,result:text}),
       isConcurrencySafe:()=>true,
       async execute({ticketId},exec) {
         const job = crew.get(ticketId);
         if (!job?.requestId.startsWith(scope(exec))) throw Error('找不到工单');
-        return {ticketId:job.id, state:job.state, ...(job.blockReason && {blockReason:job.blockReason}),
+        return {ticketId:job.id, state:job.state, requireArtifact:job.requireArtifact, verification:job.verification.state,
+          ...(job.blockReason && {blockReason:job.blockReason}),
           ...(job.error && {error:job.error}), ...(job.result && {result:job.result.slice(0,16000)})};
       },
       presentCall:()=>({card:'generic',title:'CrewBot 进度',kind:'read'}),

@@ -34,7 +34,7 @@ const model=createServer(async(req,res)=>{
   ];
   if(input.tools?.some(t=>t.name==='crewbot_assign') && !JSON.stringify(input.messages).includes('receipt-demo-234')) {
     events[1].content_block={type:'tool_use', id:'receipt-demo-234', name:'crewbot_assign', input:{}};
-    events[2].delta={type:'input_json_delta',partial_json:JSON.stringify({goal:'由 DSH 委派工单',requestId:'agent-ticket'})};
+    events[2].delta={type:'input_json_delta',partial_json:JSON.stringify({goal:'由 DSH 委派工单',requestId:'agent-ticket',requireArtifact:true})};
     events[4].delta.stop_reason='tool_use';
   }
   if(input.tools?.some(t=>t.name==='create_file') && !input.tools.some(t=>t.name==='crewbot_assign') &&
@@ -196,6 +196,8 @@ try {
     return ticket.state==='completed'&&ticket;
   });
   assert.equal(result.result,'CREW_RC2_OK');
+  assert.equal(result.requireArtifact,false);
+  assert.equal(result.verification.state,'response_only');
   assert.equal(posts.length,1);
   assert.ok(posts[0].tools.some(t=>t.name==='create_file'));
   console.log('PASS host llm to loopback model + idempotency + ticket');
@@ -205,7 +207,21 @@ try {
   assert.equal(probe.status.error,false);
   assert.match(JSON.stringify(probe.status.content),/CREW_RC2_OK/);
   assert.equal((await (await api('tickets')).json()).tickets.length,1);
+  assert.match(JSON.stringify(probe.status.content),/response_only/);
   console.log('PASS host tools.execute + denial without approval channel + receipt');
+  const unmet={requestId:'missing-file',goal:'需要文件而非口头回执',requireArtifact:true};
+  assert.equal((await api('tickets',{...unmet,requireArtifact:'false'})).status,400);
+  const receipt=await (await api('tickets',unmet)).json();
+  assert.equal(receipt.requireArtifact,true);
+  const blocked=await until(async()=>{
+    const job=await (await api('ticket?id='+receipt.ticketId)).json();
+    return job.state==='blocked'&&job;
+  });
+  assert.equal(blocked.blockReason,'artifact_missing');
+  assert.equal(blocked.step,2);
+  assert.equal(blocked.result,null);
+  assert.equal((await api('tickets',{...unmet,requireArtifact:false})).status,409);
+  console.log('PASS host API requireArtifact + text-only result blocked + no silent downgrade');
   const approval=await (await api('test?agent=1')).json();
   assert.deepEqual(approval,{receipts:['allowed-once']});
   const second=await until(async()=>{
@@ -214,6 +230,7 @@ try {
     if(job?.state==='failed')throw Error('CrewBot 交办失败');
     return job?.state==='awaiting_approval'&&job;
   });
+  assert.equal(second.requireArtifact,true);
   const {approvalId,argHash,call}=second.approval;
   assert.equal(call.name,'create_file');
   assert.deepEqual(call.args,{path:'receipt.txt',content:'RC2 smoke receipt'});
@@ -229,6 +246,7 @@ try {
   const action=nextLink+'api/work/'+second.id;
   const pending=await (await fetch(action,{headers})).json();
   assert.equal(pending.state,'awaiting_approval');
+  assert.equal(pending.requireArtifact,true);
   assert.equal(pending.approval.approvalId,approvalId);
   assert.equal(pending.approval.argHash,argHash);
   const reconnected=await (await fetch(nextLink+'api/network',{headers})).json();
