@@ -37,6 +37,7 @@ function populate(bot, tasks, usage) {
     for(const task of selected) {
       const line=el("li","");
       line.append(link(task.goal,"/work?task="+encodeURIComponent(task.id)));
+      if(CrewUI.deliveryLabel(task))line.append(el("small"," · "+CrewUI.deliveryLabel(task)));
       list.append(line);
     }
     content.append(el("h3",title+" · "+selected.length),list);

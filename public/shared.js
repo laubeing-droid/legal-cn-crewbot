@@ -235,13 +235,34 @@
     box.append(actions, denyBox, failure);
     return box;
   }
-  const workGroup = ({state}) => {
+  // 文件交付只认服务器的读回清单，不采信模型自述。
+  const deliveryKind = task => {
+    if(task.blockReason==="artifact_changed")return "changed";
+    if(task.blockReason==="artifact_missing")return "missing";
+    if (!["complete","completed","delivered"].includes(task.state)) return "";
+    const verified=task.verification?.state;
+    if (["tool_errors","mutation_uncertain","not_completed"].includes(verified)) return "unverified";
+    if (Array.isArray(task.verification?.verifiedArtifacts) && task.verification.verifiedArtifacts.length) return "files";
+    if (task.requireArtifact) return "missing";
+    if (verified==="response_only") return "text";
+    return "receipt";
+  };
+  const deliveryLabel = task => ({
+    files:"已交付 · 文件已核验",
+    text:"仅文字回复",
+    receipt:"已完成 · 无核验文件",
+    missing:"受阻 · 未交付文件",
+    changed:"受阻 · 文件已变化",
+    unverified:"验收未通过",
+  })[deliveryKind(task)] || "";
+  const workGroup = task => {
+    const {state}=task;
     if (state === "awaiting_approval") return "review";
     if (["queued","running","stopping"].includes(state)) return "active";
-    if (["complete","completed","delivered"].includes(state)) return "done";
+    if (["files","text","receipt"].includes(deliveryKind(task))) return "done";
     return "other";
   };
-  globalThis.CrewUI = { workGroup, store, token, endpoints, downloadUrl, EFFECT, lastSeq, saveSeq, connectEvents, approvalCard };
+  globalThis.CrewUI = { workGroup, deliveryKind, deliveryLabel, store, token, endpoints, downloadUrl, EFFECT, lastSeq, saveSeq, connectEvents, approvalCard };
 })();
 
 // 站内导航共用原生控件。命令面板只跳转或聚焦，不能直接提交有副作用的请求。
@@ -301,6 +322,7 @@ if (typeof globalThis.document?.addEventListener === "function") document.addEve
   document.body.append(dialog);
   const links = [
     ["/","我的会话"], ["/work","交办任务"], ["/work?show=active","进行中的任务"], ["/work?show=review","待审批"], ["/work?show=done","已交付成果"],
+    ["/work?show=files","已核验文件"], ["/work?show=text","仅文字回复"],
     ["/bots","管理同事与工具"], ["/bots?new=1","添加机器人"], ["/bots?tab=memory","记忆与更正"], ["/bots?tab=skills","技能预设"],
     ["/routines","自动化例程"], ["/overview","总管 · 团队状态与用量"], ["/network","跨机协作与设备配对"], ["/work?tickets=1","分析工单与归档"],
   ];

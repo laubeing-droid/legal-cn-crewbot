@@ -600,9 +600,11 @@ function renderRoom(room, newRoom = false) {
   for(const task of room.crewTasks||[]){
     const card=make("article","task");
     const awaiting = task.state==="awaiting_approval" && task.approval;
-    card.append(make("p","task-status",botLabel(task.botId)+" · "+(awaiting?"需要你审批":task.state==="completed"?"已交付":statuses[task.state]??task.state)));
+    const outcome=Crew?.deliveryLabel(task);
+    card.append(make("p","task-status",botLabel(task.botId)+" · "+(awaiting?"需要你审批":outcome || statuses[task.state] || task.state)));
     if (turnLost(task)) card.append(make("p","turn-lost",TURN_LOST_TEXT));
     card.append(make("p","",task.goal));
+    if(task.requireArtifact)card.append(make("small","","必须交付文件"));
     if(awaiting && Crew){
       // C3：审批卡进聊天流（与工作台共享同一卡面片段）。
       card.append(Crew.approvalCard({...task, botName: botLabel(task.botId)}, {
@@ -614,7 +616,7 @@ function renderRoom(room, newRoom = false) {
     } else {
       if(task.result)card.append(make("p","",task.result));
       // C5：已核产物给出打开/下载链接（契约下载端点）。
-      if (Crew) for (const item of task.verification?.verifiedArtifacts || []) {
+      if (Crew && !["changed","missing"].includes(Crew.deliveryKind(task))) for (const item of task.verification?.verifiedArtifacts || []) {
         const row = make("p", "artifact-links");
         const href = Crew.downloadUrl(task.id, item.path);
         const open = make("a", "work-link", "打开 " + item.path);
@@ -626,7 +628,7 @@ function renderRoom(room, newRoom = false) {
       }
     }
     const link=make("a","work-link","查看审批、工具回执和文件证据");
-    link.setAttribute("href","/work?room="+encodeURIComponent(room.id)+"&bot="+encodeURIComponent(task.botId));
+    link.setAttribute("href","/work?room="+encodeURIComponent(room.id)+"&bot="+encodeURIComponent(task.botId)+"&task="+encodeURIComponent(task.id));
     card.append(link);taskNodes.push(card);
   }
   for(const delivery of room.teamFinals||[]){

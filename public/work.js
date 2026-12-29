@@ -101,12 +101,19 @@ async function standing(task, {approvalId, argHash}) {
 function taskContent(task) {
   const block=make("div",undefined,"work-card-body");
   const head=make("div",undefined,"work-card-head");
-  head.append(make("div",botName(task.botId),"work-bot"),make("span",stateNames[task.state] || task.state || "状态未知","work-badge"));
+  const delivery=Crew.deliveryKind(task);
+  head.append(make("div",botName(task.botId),"work-bot"),make("span",Crew.deliveryLabel(task) || stateNames[task.state] || task.state || "状态未知","work-badge"));
   if(turnLost(task))head.append(make("span","turn-lost",TURN_LOST_TEXT));
   block.append(head,make("h3",task.goal,"work-goal"));
   const meta=[stamp(task.createdAt),Number.isInteger(task.step)?task.step+" 轮模型调用":""].filter(Boolean);
+  if(task.requireArtifact)meta.push("必须交付文件");
   block.append(make("p",meta.join(" · "),"work-meta"));
-  if(task.error)block.append(make("p",task.error,"work-warning"));
+  const message={
+    text:"未核验到写入的文件，请以实际文件为准。",
+    missing:"未读回已写入的文件。请先核对工作区，再决定是否续办。",
+    changed:"文件与写入回执不符。请先核对工作区的最新内容，再决定是否续办。",
+  }[delivery];
+  if(task.error || message)block.append(make("p",task.error || message,!task.error && delivery==="text"?"work-muted":"work-warning"));
   const unknown=["interrupted","uncertain"].includes(task.state);
   if(unknown)block.append(make("p","上一步可能已经发生。先点开回执，核模型回复和实际文件；不要另派同一任务。","work-warning"));
   if(task.plan?.length){
@@ -123,11 +130,11 @@ function taskContent(task) {
   if(task.approval && task.state==="awaiting_approval")block.append(approvalCard(task));
   if(typeof task.result==="string" && task.result){
     const result=make("section",undefined,"work-result");
-    result.append(make("h4","机器人交付"),make("pre",task.result,"work-preview")); block.append(result);
+    result.append(make("h4","机器人回复"),make("pre",task.result,"work-preview")); block.append(result);
   }
   const verification=task.verification;
   if(verification){
-    const names={artifact_verified:"产物已在服务器读回核验",read_receipts:"已取得读取回执",response_only:"只有模型答复，未核实实际产物",tool_errors:"有工具错误，不能按成功验收",not_completed:"未完成验收",mutation_uncertain:"写入结果未知，需人工核对"};
+    const names={artifact_verified:"产物已在服务器读回核验",read_receipts:"已取得读取回执",trash_receipt:"已取得移至回收站的回执",response_only:"只有模型答复，未核实实际产物",tool_errors:"有工具错误，不能按成功验收",not_completed:"未完成验收",mutation_uncertain:"写入结果未知，需人工核对"};
     const check=make("details",undefined,"work-verification");
     check.open=!!verification.verifiedArtifacts?.length;
     check.append(make("summary","验收依据"),make("p",names[verification.state] || "验收状态未知","work-muted"));
@@ -144,6 +151,7 @@ function taskContent(task) {
     for(const item of verification.verifiedArtifacts || []){
       const info=make("dl",undefined,"work-fields");
       info.append(kv("文件",item.path,"work-code"),kv("字节",String(item.bytes ?? "未知")),kv("SHA-256",item.sha256,"work-code"));check.append(info);
+      if(delivery==="changed" || delivery==="missing")continue;
       // C5：产物「打开/下载」走契约下载端点。
       const links=make("p",undefined,"work-meta");
       const href=Crew.downloadUrl(task.id,item.path);
@@ -155,10 +163,12 @@ function taskContent(task) {
   }
   const actions=make("div",undefined,"work-actions");
   if(["queued","running","awaiting_approval"].includes(task.state))actions.append(button("停手",()=>void change(task,"stop",{})));
-  if(["stopped","paused","interrupted","uncertain","failed"].includes(task.state) && task.verification?.state!=="mutation_uncertain") {
-    const resume=button(unknown?"核对后续办":"续办",()=>{
-      if(unknown && !window.confirm("我已核对上一步的回执或实际文件。确认续办？未完整回执的动作不会在此处自动重放。"))return;
-      void change(task,"resume",unknown?{confirmed:true}:{});
+  const fileBlocked=task.state==="blocked" && ["changed","missing"].includes(delivery);
+  if((fileBlocked || ["stopped","paused","interrupted","uncertain","failed"].includes(task.state)) && task.verification?.state!=="mutation_uncertain" && task.blockReason!=="mutation_uncertain") {
+    const resume=button(unknown||fileBlocked?"核对后续办":"续办",()=>{
+      const prompt=delivery==="changed"?"请先恢复到回执中的文件版本。确认重新核验？不会重复写入。":"请先核对上一步回执和实际文件。确认续办？继续可能再次消耗模型额度。";
+      if(!window.confirm(prompt))return;
+      void change(task,"resume",{confirmed:true});
     });
     actions.append(resume);
   }
@@ -224,13 +234,13 @@ function initCard(task) {
 }
 const filter=$("work-filter");
 const selected=params.get("show");
-filter.value=["active","review","done","other"].includes(selected)?selected:"all";
+filter.value=["active","review","done","files","text","other"].includes(selected)?selected:"all";
 if(selected || params.has("task")) $("new-task").open=false;
 filter.addEventListener("change",()=>draw(known));
 let firstTarget=params.get("task");
 function draw(tasks) {
   known=tasks;
-  if(filter.value!=="all") tasks=tasks.filter(t=>Crew.workGroup(t)===filter.value);
+  if(filter.value!=="all") tasks=tasks.filter(t=>Crew.workGroup(t)===filter.value || Crew.deliveryKind(t)===filter.value);
   $("filter-count").textContent="当前 "+tasks.length+" 项";
   if(firstTarget && !tasks.some(t=>t.id===firstTarget)) {
     show("找不到这项任务，请检查会话或查看近期任务。");
@@ -296,21 +306,36 @@ async function change(task, suffix, body){
     if(e.uncertain){needsReadback.add(task.id);await poll();}
   }finally{active.delete(task.id);draw(known);}
 }
+const fileRequired=$("require-artifact");
+const mayWrite=id=>bots.get(id)?.tools?.some(name=>name==="create_file" || name==="edit_file")===true;
+function selectWorker(){
+  const id=$("worker").value;
+  $("work-submit").disabled=authFailed||submitting||invalidRoom||!id;
+  fileRequired.checked=false;
+  $("file-option").hidden=fileRequired.disabled=!mayWrite(id);
+}
 $("work-form").addEventListener("submit",async(e)=>{
   e.preventDefault();
   if(submitting||!token)return;
   const botId=$("worker").value, goal=$("goal").value.trim();
   if(!goal||!botId){show("请先选择同事并写下任务目标。");return;}
-  if(!window.confirm("确认将任务交给 "+botName(botId)+"？提交后可能调用模型。"))return;
+  const requireArtifact=fileRequired.checked;
+  if(requireArtifact && !mayWrite(botId)){show("请先选择可新建或修改文件的同事。");return;}
+  if(!window.confirm("确认将任务交给 "+botName(botId)+"？"+(requireArtifact?"本次必须交付文件。":"")+"提交后可能调用模型。"))return;
   $("dispatch-status").textContent="正在提交…";
-  if(draft?.goal!==goal || draft.botId!==botId)draft={botId,goal,requestId:requestId(),...(roomId?{roomId}:{} )};
+  if(draft?.goal!==goal || draft.botId!==botId || Boolean(draft.requireArtifact)!==requireArtifact){
+    draft={botId,goal,requestId:requestId(),...(roomId?{roomId}:{}),...(requireArtifact?{requireArtifact:true}:{})};
+  }
   submitting=true;$("work-submit").disabled=true;show();
   try{
     const submitted=await api("/api/work",draft);
     filter.value="all";
     $("dispatch-status").textContent="已交给"+botName(botId)+"，请在任务记录中查看进度。";
     draft=undefined;
-    if($("goal").value.trim()===goal && $("worker").value===botId)$("goal").value="";
+    if($("goal").value.trim()===goal && $("worker").value===botId && fileRequired.checked===requireArtifact){
+      $("goal").value="";
+      fileRequired.checked=false;
+    }
     if(submitted?.id){lastPoll++;draw([submitted,...known.filter(task=>task.id!==submitted.id)]);}
     await poll();
   }catch(err){
@@ -319,7 +344,7 @@ $("work-form").addEventListener("submit",async(e)=>{
   }finally{if($("dispatch-status").textContent==="正在提交…")$("dispatch-status").textContent="未收到交办回执。";submitting=false;$("work-submit").disabled=authFailed||!$("worker").value;}
 });
 $("work-refresh").addEventListener("click",()=>void poll());
-$("worker").addEventListener("change",()=>{$("work-submit").disabled=authFailed||submitting||invalidRoom||!$("worker").value;});
+$("worker").addEventListener("change",selectWorker);
 
 async function launch(){
   if(!token){status("尚未连接");bearerExpired();return;}
@@ -346,7 +371,7 @@ async function launch(){
     if(!workers.length){
       $("work-context").textContent="当前没有可执行工作任务的机器人。先配置 API 工作后端；DSH 接入的对话仍在会话页。";
     }
-    $("work-submit").disabled=!$("worker").value;
+    selectWorker();
     hostname=state.hostname || "";
     await poll();
     listen();

@@ -62,7 +62,7 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
    switch(path){
     case '/api/state':return resp({bots:[
       {id:'chief',name:'胖蹲',backend:'api'},
-      {id:'research',name:'研究员',backend:'synthetic'},
+      {id:'research',name:'研究员',backend:'synthetic',tools:['edit_file']},
       {id:'outside',name:'不在群里的机器人',backend:'api'},
      ],rooms:[{id:'room1',name:'样本群',members:['chief','research']}]});
     case '/api/work':if(!dropped){dropped=true;throw Error('offline');}return resp(task,202);
@@ -94,6 +94,15 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
  vm.runInContext(readFileSync(new URL('../public/work.js',import.meta.url),'utf8'),context);
  await tick();await tick();
  assert.equal(get('worker').value,'research');
+ assert.equal(get('file-option').hidden,false);
+ assert.equal(get('require-artifact').checked,false);
+ get('require-artifact').checked=true;
+ get('worker').value='chief';get('worker').fire('change');
+ assert.equal(get('file-option').hidden,true);
+ assert.equal(get('require-artifact').disabled,true);
+ assert.equal(get('require-artifact').checked,false,'切换到无写入权限的岗位要取消要求');
+ get('worker').value='research';get('worker').fire('change');
+ assert.equal(get('require-artifact').disabled,false);
  assert.deepEqual(get('worker').children.map(el=>el.value),['','chief','research']);
  assert.match(get('work-context').textContent,/样本群/);
  assert.match(allText(get('work-tasks')),/fixtures\/result.txt/);
@@ -111,6 +120,19 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
  assert.equal(bodies.length,2);assert.equal(bodies[0].requestId,bodies[1].requestId);
  assert.equal(bodies[1].botId,'research');
  assert.equal(bodies[1].roomId,'room1');
+ assert.equal('requireArtifact' in bodies[1],false,'默认不改变交办参数');
+ dropped=false;get('goal').value='同一份报告';
+ await get('work-form').fire('submit');
+ const old=fetches.at(-1)[1].requestId;
+ dropped=false;get('require-artifact').checked=true;
+ await get('work-form').fire('submit');
+ const revised=fetches.at(-1)[1];
+ assert.equal(revised.requireArtifact,true);
+ assert.notEqual(revised.requestId,old,'验收条件改变必须使用新请求号');
+ await get('work-form').fire('submit');
+ const retried=fetches.filter(([path])=>path==='/api/work').at(-1)[1];
+ assert.deepEqual(retried,revised);
+ assert.equal(get('require-artifact').checked,false,'已成功交办后下一个任务恢复默认');
  find(get('work-tasks'),'button','允许一次').fire('click');await tick();await tick();
  assert.equal(evidence,find(get('work-tasks'),'summary','查看证据和审批记录').parent);
  assert.ok(evidence.open);
@@ -118,6 +140,31 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
  assert.match(allText(get('work-tasks')),/上一步可能已经发生/);
  find(get('work-tasks'),'button','核对后续办').fire('click');await tick();await tick();
  assert.equal(task.state,'running');
+ task={...task,state:'completed',result:'已写入项目周报',verification:{state:'response_only',verifiedArtifacts:[]}};
+ get('work-refresh').fire('click');await tick();
+ assert.match(allText(get('work-tasks')),/仅文字回复/);
+ assert.doesNotMatch(allText(get('work-tasks')),/文件已核验|下载产物/);
+ get('work-filter').value='files';get('work-filter').fire('change');
+ assert.equal(get('filter-count').textContent,'当前 0 项');
+ get('work-filter').value='text';get('work-filter').fire('change');
+ assert.equal(get('filter-count').textContent,'当前 1 项');
+ get('work-filter').value='all';get('work-filter').fire('change');
+ task={...task,requireArtifact:true,state:'blocked',blockReason:'artifact_changed',verification:{state:'not_completed',verifiedArtifacts:[{path:'report.txt',bytes:6,sha256:hash}]}};
+ get('work-refresh').fire('click');await tick();
+ assert.match(allText(get('work-tasks')),/文件已变化/);
+ assert.doesNotMatch(allText(get('work-tasks')),/下载产物/);
+ task={...task,blockReason:'artifact_missing',verification:{state:'not_completed',verifiedArtifacts:[]}};
+ get('work-refresh').fire('click');await tick();
+ assert.match(allText(get('work-tasks')),/未交付文件/);
+ context.window.confirm=()=>false;
+ find(get('work-tasks'),'button','核对后续办').fire('click');await tick();
+ assert.equal(task.state,'blocked');
+ context.window.confirm=()=>true;
+ find(get('work-tasks'),'button','核对后续办').fire('click');await tick();await tick();
+ assert.equal(task.state,'running');
+ task={...task,state:'blocked',blockReason:'mutation_uncertain',verification:{state:'mutation_uncertain'}};
+ get('work-refresh').fire('click');await tick();
+ assert.ok(!find(get('work-tasks'),'button','核对后续办')&&!find(get('work-tasks'),'button','续办'));
  assert.equal(get('ticket-panel').hidden,false);
  get('ticket-source').value='approved-fixture';get('ticket-goal').value='合成工单';
  await get('ticket-form').fire('submit');await tick();

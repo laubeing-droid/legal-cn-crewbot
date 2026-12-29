@@ -79,13 +79,14 @@
       "view": "dispatch",
       "width": 1300,
       "height": 820,
-      "controls": 22,
+      "controls": 23,
       "roles": {
         "link": 7,
         "button": 5,
         "DisclosureTriangle": 1,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -95,13 +96,14 @@
       "view": "approval",
       "width": 1300,
       "height": 820,
-      "controls": 31,
+      "controls": 32,
       "roles": {
         "link": 7,
         "button": 9,
         "DisclosureTriangle": 6,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -111,13 +113,14 @@
       "view": "delivery",
       "width": 1300,
       "height": 820,
-      "controls": 27,
+      "controls": 28,
       "roles": {
         "link": 9,
         "button": 5,
         "DisclosureTriangle": 4,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -127,13 +130,14 @@
       "view": "ticket",
       "width": 1300,
       "height": 820,
-      "controls": 33,
+      "controls": 34,
       "roles": {
         "link": 9,
         "button": 9,
         "DisclosureTriangle": 5,
         "combobox": 6,
-        "textbox": 4
+        "textbox": 4,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -143,13 +147,14 @@
       "view": "archive",
       "width": 1300,
       "height": 820,
-      "controls": 28,
+      "controls": 29,
       "roles": {
         "link": 9,
         "button": 8,
         "DisclosureTriangle": 5,
         "combobox": 4,
-        "textbox": 2
+        "textbox": 2,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -470,13 +475,14 @@
       "view": "dispatch",
       "width": 390,
       "height": 844,
-      "controls": 21,
+      "controls": 22,
       "roles": {
         "link": 6,
         "button": 5,
         "DisclosureTriangle": 1,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -486,13 +492,14 @@
       "view": "approval",
       "width": 390,
       "height": 844,
-      "controls": 30,
+      "controls": 31,
       "roles": {
         "link": 6,
         "button": 9,
         "DisclosureTriangle": 6,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -502,13 +509,14 @@
       "view": "delivery",
       "width": 390,
       "height": 844,
-      "controls": 26,
+      "controls": 27,
       "roles": {
         "link": 8,
         "button": 5,
         "DisclosureTriangle": 4,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -518,13 +526,14 @@
       "view": "ticket",
       "width": 390,
       "height": 844,
-      "controls": 32,
+      "controls": 33,
       "roles": {
         "link": 8,
         "button": 9,
         "DisclosureTriangle": 5,
         "combobox": 6,
-        "textbox": 4
+        "textbox": 4,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -534,13 +543,14 @@
       "view": "archive",
       "width": 390,
       "height": 844,
-      "controls": 27,
+      "controls": 28,
       "roles": {
         "link": 8,
         "button": 8,
         "DisclosureTriangle": 5,
         "combobox": 4,
-        "textbox": 2
+        "textbox": 2,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -860,13 +870,14 @@
       "view": "dispatch",
       "width": 320,
       "height": 640,
-      "controls": 21,
+      "controls": 22,
       "roles": {
         "link": 6,
         "button": 5,
         "DisclosureTriangle": 1,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -876,13 +887,14 @@
       "view": "approval",
       "width": 320,
       "height": 640,
-      "controls": 30,
+      "controls": 31,
       "roles": {
         "link": 6,
         "button": 9,
         "DisclosureTriangle": 6,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -892,13 +904,14 @@
       "view": "delivery",
       "width": 320,
       "height": 640,
-      "controls": 26,
+      "controls": 27,
       "roles": {
         "link": 8,
         "button": 5,
         "DisclosureTriangle": 4,
         "combobox": 6,
-        "textbox": 3
+        "textbox": 3,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -908,13 +921,14 @@
       "view": "ticket",
       "width": 320,
       "height": 640,
-      "controls": 32,
+      "controls": 33,
       "roles": {
         "link": 8,
         "button": 9,
         "DisclosureTriangle": 5,
         "combobox": 6,
-        "textbox": 4
+        "textbox": 4,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
@@ -924,13 +938,14 @@
       "view": "archive",
       "width": 320,
       "height": 640,
-      "controls": 27,
+      "controls": 28,
       "roles": {
         "link": 8,
         "button": 8,
         "DisclosureTriangle": 5,
         "combobox": 4,
-        "textbox": 2
+        "textbox": 2,
+        "checkbox": 1
       },
       "unnamed": 0,
       "horizontalOverflow": false,
