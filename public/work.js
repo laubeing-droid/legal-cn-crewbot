@@ -366,12 +366,15 @@ function listen() {
     onEvent(event) {
       const type = event.type || event.topic || event.event || "";
       if (/^(task\.state|approval\.|bot\.)/.test(type)) void poll();
+      if (/^ticket\./.test(type)) void pollTickets();
     },
   });
 }
 
 const ticketCards=new Map(), pendingTickets=new Set(), followDrafts=new Map();
-let ticketPollActive=false,ticketSources="", initialTicketDraft, initialTicketBusy=false;
+let ticketPollActive=false,ticketPollQueued=false,ticketSources="", initialTicketDraft, initialTicketBusy=false;
+const archiveView=()=>$("ticket-view").value==="only"?"only":"excluded";
+let showTickets=params.has("tickets");
 const ticketStatus=(message="")=>{$("ticket-status").textContent=message;};
 // —— 工单管理（Grok §1.2③48）：置顶/标签/归档/排序。字段缺失（服务端未接线）时按未置顶/
 // 无标签/未归档兼容渲染，不报错。——
@@ -508,8 +511,8 @@ function renderTicket(ticket,rec){
   const status=ticket.final?.status ?? (running?"处理中":"未结案");
   const statusText={completed:"已结案",partial:"部分完成",blocked:"受阻","处理中":"处理中","未结案":"未结案"};
   head.append(make("h3",ticket.title),make("span",statusText[status]||"状态未知","work-badge"));
-  if(ticket.pinned)head.append(make("span","work-badge ticket-pinned","置顶"));
-  if(ticket.archived)head.append(make("span","work-badge ticket-archived-badge","已归档"));
+  if(ticket.pinned)head.append(make("span","置顶","work-badge ticket-pinned"));
+  if(ticket.archived)head.append(make("span","已归档","work-badge ticket-archived-badge"));
   const meta=make("div",undefined,"work-meta");
   meta.append(make("p","来源："+ticket.source),make("p","工单 "+ticket.id+" · 线程 "+ticket.thread+" · 工作员 "+ticket.worker));
   // 置顶/归档控件 + 标签 chips（点 chip 移除，输入框加新标签；上限与校验在服务端）。
@@ -531,8 +534,9 @@ function renderTicket(ticket,rec){
   controls.append(tagInput,tagBtn);
   const chips=make("div",undefined,"tag-chips");
   ticket.tags.forEach((tag,index)=>{
-    const chip=make("button","tag-chip",tag);
+    const chip=make("button",tag,"tag-chip");
     chip.type="button";chip.title="点按移除标签";
+    chip.setAttribute("aria-label","移除标签 "+tag);
     chip.addEventListener("click",()=>void ticketSet(ticket,"tags",{tags:ticket.tags.filter((_,i)=>i!==index)}));
     chips.append(chip);
   });
@@ -565,8 +569,7 @@ function renderTicket(ticket,rec){
     children.push(make("p","结案回执 "+ticket.final.messageId+" · "+ticket.final.evidence.length+" 个阶段，状态以逐项证据为准。","work-meta"));
   }
   content.replaceChildren(...children);
-  // 已归档灰化：宿主环境有 style 才置透明度（静态桩无 style 时只保留「已归档」徽标）。
-  if(rec.element.style)rec.element.style.opacity=ticket.archived?"0.6":"";
+  rec.element.dataset.archived=String(ticket.archived);
   rec.form.hidden=!!ticket.final;
   rec.finish.hidden=!!ticket.final || running || !ticket.events.length;
   rec.finish.disabled=pendingTickets.has(ticket.id);
@@ -613,8 +616,14 @@ function createTicketCard(ticket){
 function paintTickets(data){
   lastTicketData={sources:data.sources || [],tickets:(data.tickets || []).map(normalizeTicket)};
   const sources=lastTicketData.sources, tickets=sortTickets(lastTicketData.tickets);
-  $("ticket-panel").hidden=!sources.length && !tickets.length;
-  $("ticket-form").hidden=!sources.length;
+  $("ticket-panel").hidden=!sources.length && !tickets.length && archiveView()!=="only";
+  if(showTickets){
+    showTickets=false;
+    if($("ticket-panel").hidden)show("暂无工单，也未配置授权分析来源。");
+    else $("ticket-view").focus();
+  }
+  $("ticket-form").hidden=!sources.length || archiveView()==="only";
+  $("ticket-count").textContent="当前 "+tickets.length+" 份"+(archiveView()==="only"?"已归档":"未归档")+"工单";
   const key=JSON.stringify(sources);
   if(key!==ticketSources){
     const old=$("ticket-source").value;
@@ -633,12 +642,18 @@ function paintTickets(data){
   }
 }
 async function pollTickets(){
-  if(!token||ticketPollActive)return;
+  if(!token)return;
+  if(ticketPollActive){ticketPollQueued=true;return;}
+  const view=archiveView();
   ticketPollActive=true;
-  try{paintTickets(await api("/api/tickets"));}
+  try{
+    const data=await api("/api/tickets?archived="+view);
+    if(view===archiveView())paintTickets(data);
+  }
   catch(e){if(!$("ticket-panel").hidden && !($("ticket-status").textContent))ticketStatus("工单列表未刷新："+e.message);}
-  finally{ticketPollActive=false;}
+  finally{ticketPollActive=false;if(ticketPollQueued){ticketPollQueued=false;void pollTickets();}}
 }
+$("ticket-view").addEventListener("change",()=>{ticketStatus();void pollTickets();});
 $("ticket-refresh").addEventListener("click",()=>void pollTickets());
 $("ticket-form").addEventListener("submit",async(e)=>{
   e.preventDefault();if(initialTicketBusy||!token)return;

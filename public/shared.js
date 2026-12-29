@@ -33,7 +33,7 @@
     browser_open:   { required: ["url"],               target: ["网址", (a) => a.url] },
     browser_read:   { required: [],                    target: ["目标", () => null] },
     create_routine: { required: ["title", "goal"], target: ["例程", (a) => a.title] },
-    computer_use:   { required: [], target: ["电脑操作", (a) => a.action || a.instruction] },
+    computer_use:   { required: ["action"], target: ["电脑操作", (a) => a.action] },
     create_file:    { required: ["path", "content"],   target: ["对象路径", (a) => a.path] },
     edit_file:      { required: ["path", "content"],   target: ["对象路径", (a) => a.path] },
     delete_file:    { required: ["path"],              target: ["对象路径", (a) => a.path] },
@@ -114,8 +114,7 @@
   const make = (tag, cls, content) => { const node = document.createElement(tag); if (cls) node.className = cls; if (content != null) node.textContent = content; return node; };
   const kv = (label, value, cls) => { const row = make("div", "work-key-value"); row.append(make("dt", "", label), make("dd", cls, value)); return row; };
   // 审批卡：聊天流与工作台共用同一卡面（自 work.js 原 approvalCard 抽出）。
-  // 契约：没答复不执行由后端保证（卡上明示）；「始终允许（自动运行）」对所有 effect≠read
-  // 的登记动作显示，点击先弹确认文案，确认后由页面处理器打开岗位级自动运行并放行本单；
+  // 「始终允许（自动运行）」只对新建工作区文件显示，确认后由页面处理器打开该岗位文件新建免审并放行本单。
   // 「拒绝」须带原因，POST approval 附 reason。
   // 终态驻留（Grok 已证口径）：已批准／已拒绝／始终允许／已过期 四态留在消息流，
   // 终态卡不再可交互——decision 由聊天侧传入（{decision:'granted'|'denied', standing?, reason?}），
@@ -125,7 +124,10 @@
     const call = data?.call, args = call?.args, hash = data?.argHash, approvalId = data?.approvalId;
     const spec = ACTION_UI[call?.name];
     const lacking = spec ? spec.required.some((key) => typeof args?.[key] !== "string" || args[key].length === 0) : true;
-    const valid = typeof approvalId === "string" && approvalId.length > 0 && isHash(hash) && !!spec && !lacking;
+    const malformed = (call?.name==="create_routine" && (!Number.isInteger(args?.intervalMinutes) || args.intervalMinutes<15 || args.intervalMinutes>10080)) ||
+      (call?.name==="computer_use" && (!["read","save","reset","reference","program","type"].includes(args?.action) ||
+      (["program","type"].includes(args.action) && (typeof args.value!=="string" || !args.value))));
+    const valid = typeof approvalId === "string" && approvalId.length > 0 && isHash(hash) && !!spec && !lacking && !malformed;
     const decision = data?.decision;
     const badge = ["granted","denied"].includes(decision?.decision)
       ? decision.decision === "denied"
@@ -176,6 +178,14 @@
     );
     evidence.append(make("summary","","核对设备和审批编号"), identifiers);
     box.append(fields, evidence);
+    if (call?.name==="computer_use" && typeof args?.value==="string") {
+      const program=make("pre","work-preview",args.value);
+      program.tabIndex=0;
+      box.append(make("strong","","请核对电脑上将执行的内容"),program);
+    }
+    if (call?.name==="create_routine" && valid) {
+      fields.append(kv("任务目标",args.goal),kv("启用后间隔",args.intervalMinutes+" 分钟"));
+    }
     if (typeof args?.content === "string") {
       const preview = make("pre", "work-preview", args.content);
       preview.tabIndex = 0;
@@ -235,7 +245,7 @@
 })();
 
 // 站内导航共用原生控件。命令面板只跳转或聚焦，不能直接提交有副作用的请求。
-if (typeof document?.addEventListener === "function") document.addEventListener("DOMContentLoaded", () => {
+if (typeof globalThis.document?.addEventListener === "function") document.addEventListener("DOMContentLoaded", () => {
   const node = (tag, label, cls) => Object.assign(document.createElement(tag), {textContent:label, className:cls || ""});
   const id = key => document.getElementById(key);
   const routes = [
@@ -292,7 +302,7 @@ if (typeof document?.addEventListener === "function") document.addEventListener(
   const links = [
     ["/","我的会话"], ["/work","交办任务"], ["/work?show=active","进行中的任务"], ["/work?show=review","待审批"], ["/work?show=done","已交付成果"],
     ["/bots","管理同事与工具"], ["/bots?new=1","添加机器人"], ["/bots?tab=memory","记忆与更正"], ["/bots?tab=skills","技能预设"],
-    ["/routines","自动化例程"], ["/overview","总管 · 团队状态与用量"], ["/network","跨机协作"],
+    ["/routines","自动化例程"], ["/overview","总管 · 团队状态与用量"], ["/network","跨机协作与设备配对"], ["/work?tickets=1","分析工单与归档"],
   ];
   function filter() {
     const query = search.value.trim().toLowerCase();

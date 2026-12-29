@@ -33,6 +33,10 @@
 <label><input id="bot-search" type="checkbox">启用模型自带的联网搜索</label>
 </div></details>
 <label><input id="bot-primary" type="checkbox">群内无点名时由此岗位接话</label>
+<div>
+<label><input id="bot-voice" type="checkbox" aria-describedby="bot-voice-help">启用语音通话</label>
+<p class="work-muted" id="bot-voice-help">需配置主机 DOUBAO_VOICE_APP_ID 和 DOUBAO_VOICE_ACCESS_KEY，通话中说“交办”加任务内容。</p>
+</div>
 <label><input id="bot-notify" type="checkbox">有更新就通知（浏览器通知；首次开启会请求通知权限）</label>
 <button id="bot-save" class="primary" type="submit">保存岗位</button>
 </form>
@@ -90,7 +94,7 @@
 </section>
 <section id="tab-analyze" class="tab-panel" role="tabpanel" aria-label="分析" hidden>
 <h2>分析工单</h2>
-<p class="work-muted">本岗位的分析解码工单；结论按「看到／推出／不知道」三档分列，完整证据在<a class="work-link" href="/work">工单台</a>。</p>
-<div id="analyze-list"></div>
+<p class="work-muted">这里列出工作区近期的未归档分析工单。分析由独立工作员处理。可到<a class="work-link" href="/work?tickets=1">工单台</a>查看证据和归档记录。</p>
+<div id="analyze-list" role="status"></div>
 </section>
 </main></body></html>

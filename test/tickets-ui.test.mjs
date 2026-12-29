@@ -80,11 +80,13 @@ test('work.js：工单卡置顶/标签/归档控件与展示、排序下拉、�
   assert.match(work, /ticketSet\(ticket,"archive",\{\}\)/, '归档控件');
   assert.match(work, /\/api\/tickets\/"\+encodeURIComponent\(ticket\.id\)\+"\/"/, '控件走工单管理路由');
   // 展示：置顶徽标、标签 chips、已归档徽标与灰化。
-  assert.match(work, /work-badge ticket-pinned","置顶"/, '置顶图标/徽标');
-  assert.match(work, /work-badge ticket-archived-badge","已归档"/, '已归档徽标');
-  assert.match(work, /make\("button","tag-chip",tag\)/, '标签 chips');
+  assert.match(work, /make\("span","置顶","work-badge ticket-pinned"\)/, '置顶图标/徽标');
+  assert.match(work, /make\("span","已归档","work-badge ticket-archived-badge"\)/, '已归档徽标');
+  assert.match(work, /make\("button",tag,"tag-chip"\)/, '标签 chips');
   assert.match(work, /点按移除标签/, 'chips 可移除');
-  assert.match(work, /style\.opacity=ticket\.archived\?"0\.6":""/, '已归档灰化');
+  assert.match(work, /dataset\.archived=String\(ticket\.archived\)/, '已归档灰化');
+  assert.match(await source('style.css'), /\.work-card\[data-archived=true\]\{background:#f1f3f7/, '已归档灰底，文字保持对比度');
+  assert.match(work, /api\("\/api\/tickets\?archived="\+view\)/, '列表读回归档与标签状态');
   // 排序下拉：最近/已置顶/状态。
   assert.match(work, /\["recent","最近"\],\["pinned","已置顶"\],\["state","状态"\]/, '排序下拉三选项');
   assert.match(work, /aria-label","工单排序"/, '排序下拉可访问');

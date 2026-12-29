@@ -96,7 +96,7 @@ dialog::backdrop{background:#090c0ce0}
 .crew-work pre{white-space:pre-wrap;max-height:22rem;overflow:auto}
 .crew-work .quiet{margin-inline-end:.5rem}
 
-/* Work surface only; chat remains intentionally unchanged. */
+/* 任务与审批 */
 .work-brand{display:flex;align-items:center;gap:.85rem}
 .work-brand h1{margin:.1rem 0;font-size:clamp(1.45rem,5vw,2rem)}
 .work-brand p,.work-muted,.work-meta,.work-connection{color:var(--muted)}
@@ -137,6 +137,11 @@ dialog::backdrop{background:#090c0ce0}
 .ticket-entry{border-top:1px solid var(--line);padding-top:.55rem;margin-top:.65rem}
 .ticket-entry label{display:block;color:var(--muted);font-size:.8rem;margin-bottom:.25rem}
 .ticket-entry select,.ticket-entry input{width:100%;margin-bottom:.5rem}
+#ticket-count{margin:8px 0}
+.work-card[data-archived=true]{background:#f1f3f7;border-color:#c5cada}
+.ticket-archived-badge,.tag-chip{background:#e5eaf2}
+.tag-chip{margin:8px 6px 0 0}
+.tag-chip::after{content:"×"}
 @media(max-width:480px){.work-key-value{grid-template-columns:4.8rem minmax(0,1fr)}.work-head a{white-space:nowrap}.work-wrap{padding-bottom:max(1rem,env(safe-area-inset-bottom))}}
 
 /* W2：侧栏六态状态点（queued 灰/running 蓝/待审 黄/blocked 红/done 绿/交付 双勾） */
@@ -167,7 +172,7 @@ dialog::backdrop{background:#090c0ce0}
 .approval-hint:empty{display:none}
 .approval-hint{font-size:.8rem;color:var(--danger);margin:0}
 
-/* W2：岗位页四分页 */
+/* 同事详情 */
 .bot-tabs{display:flex;gap:.4rem;margin:1.2rem 0 .6rem;flex-wrap:wrap}
 .bot-tabs .tab[aria-selected="true"]{background:var(--raised);border-color:var(--line)}
 .tab-panel{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:clamp(.8rem,3vw,1.2rem);margin-bottom:1.2rem}
@@ -277,7 +282,7 @@ dialog::backdrop{background:#1321457a;backdrop-filter:blur(5px)}
 .work-form label{font-weight:570;font-size:.93rem}
 .work-form button.primary{justify-self:start;min-width:130px}
 @media(max-width:760px){
-  :root{--rail:calc(62px + env(safe-area-inset-bottom))}
+  :root{--rail:calc(62px + env(safe-area-inset-bottom));scroll-padding-bottom:calc(var(--rail) + 8px)}
   body{padding:0}
   .crew-work{padding-block:max(6px,env(safe-area-inset-top)) var(--rail)}
   .rail{inset:auto 0 0;width:auto;height:var(--rail);display:grid;grid-template-columns:repeat(6,1fr);padding:3px 4px calc(3px + env(safe-area-inset-bottom));gap:2px}

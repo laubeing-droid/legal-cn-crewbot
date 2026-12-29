@@ -48,6 +48,7 @@ function populate(id){
  if(!$('tab-analyze').hidden)void loadAnalyze();
  paintRoutines();
  $('bot-primary').checked=b?.primary===true;
+ $('bot-voice').checked=Boolean(b?.voice);
  $('bot-notify').checked=b?.notify===true;
  $('bot-auto-run').checked=b?.auto_run===true;
  paintTools(b?.tools||[]);
@@ -94,6 +95,7 @@ $('bot-form').addEventListener('submit',async e=>{
  const existing=bots.find(b=>b.id===bot.id);
  if(!existing)bot.backend='api';
  bot.primary=$('bot-primary').checked;
+ bot.voice=$('bot-voice').checked?(existing?.voice||{provider:'doubao-realtime'}):null;
  bot.notify=$('bot-notify').checked;
  bot.tools=checkedTools();
  bot.reasoningEffort=$('bot-reasoning').value||null;
@@ -401,25 +403,28 @@ else api().then(data=>{
  if(tabs.some(tab=>tab.dataset.tab===query.get('tab')))activate(query.get('tab'));
 }).catch(err=>report(err.message));
 paintSkills();
-// —— 分析页签：本岗位的分析解码工单（结论三档在工单台看全） ——
+// 分析工单由独立工作员处理，不能按聊天岗位编号筛选。
 async function loadAnalyze(){
- const list=$('analyze-list');list.textContent='';
+ const list=$('analyze-list');list.textContent='读取分析工单…';
  try{
-  const r=await fetch('/api/work',{headers:{Authorization:'Bearer '+token}});
+  const r=await fetch('/api/tickets?archived=excluded',{headers:{Authorization:'Bearer '+token}});
   if(!r.ok)throw Error('HTTP '+r.status);
-  const jobs=await r.json();
-  const mine=(jobs.tasks||[]).filter(j=>j.kind==='analysis'&&j.botId===currentBot());
-  if(!mine.length){list.textContent='本岗位暂无分析工单。';return;}
-  for(const j of mine){
+  const {tickets}=await r.json();
+  if(!tickets.length){list.textContent='暂无未归档分析工单。';return;}
+  list.replaceChildren();
+  for(const j of tickets){
    const row=document.createElement('div');row.className='bot-row';
    const t=document.createElement('strong');t.textContent=j.title||j.id;
-   const s=document.createElement('span');s.className='work-muted';s.textContent=' '+(j.state||'');
+   const s=document.createElement('span');s.className='work-muted';
+   s.textContent=' · '+(j.final?'已结案':j.events.some(e=>e.state==='queued'||e.state==='running')?'处理中':'未结案');
    row.append(t,s);list.append(row);
   }
  }catch(err){list.textContent='分析工单未刷新：'+err.message;}
 }
-// —— 模板导出/导入（Grok 口径：模板不含密钥引用；同编号覆盖前先确认） ——
+// 模板仅传递岗位基本信息、模型和工具勾选，不包括主机配置、语音凭据引用或免审授权。
 {
+ const templateFields=['id','name','role','title','avatar','visibility','model','backend','protocol','webSearch','tools','reasoningEffort','maxOutputTokens'];
+ const portable=bot=>Object.fromEntries(templateFields.filter(field=>Object.hasOwn(bot,field)).map(field=>[field,bot[field]]));
  const row=document.createElement('div');row.className='work-actions';
  const exp=document.createElement('button');exp.type='button';exp.className='quiet';exp.textContent='导出岗位模板';
  const imp=document.createElement('button');imp.type='button';imp.className='quiet';imp.textContent='导入岗位模板';
@@ -431,7 +436,7 @@ async function loadAnalyze(){
  exp.addEventListener('click',()=>{
   const bot=bots.find(b=>b.id===currentBot());
   if(!bot){status.textContent='先选择要导出的岗位。';return;}
-  const template={template:'crewbot-bot-template',exportedAt:new Date().toISOString(),bot:{...bot,keyEnv:undefined,primary:false,auto_run:false}};
+  const template={template:'crewbot-bot-template',exportedAt:new Date().toISOString(),bot:portable(bot)};
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(template,null,2)],{type:'application/json'}));
   a.download='crewbot-template-'+bot.id+'.json';a.click();URL.revokeObjectURL(a.href);
@@ -444,9 +449,9 @@ async function loadAnalyze(){
    const parsed=JSON.parse(await picked.text());
    const bot=parsed&&typeof parsed==='object'?parsed.bot:null;
    if(!bot||typeof bot.id!=='string'||!/^[a-z][a-z0-9_\-]{0,39}$/.test(bot.id))throw Error('模板里没有合法的岗位对象');
-   if(!window.confirm('导入模板「'+(bot.name||bot.id)+'」？同编号岗位会被覆盖。'))return;
+   if(!window.confirm('导入模板「'+(bot.name||bot.id)+'」？同编号岗位的职责、模型与工具勾选将被覆盖，自动新建文件将关闭。模型地址及密钥需在本机配置。'))return;
    const current=await api();
-   await api({revision:current.revision,bot:{...bot,keyEnv:undefined,primary:false},requestId:requestId()});
+   await api({revision:current.revision,bot:{...portable(bot),auto_run:false},requestId:requestId()});
    status.textContent='模板已导入：'+(bot.name||bot.id);
    await render(await api(),bot.id);
   }catch(err){status.textContent='模板导入未完成：'+err.message;}

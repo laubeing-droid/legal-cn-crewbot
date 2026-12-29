@@ -73,8 +73,8 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
      task={...task,state:'running',approval:null};return resp(task);
     case '/api/work/task-42/stop':task={...task,state:'interrupted'};return resp(task);
     case '/api/work/task-42/resume':assert.deepEqual(body,{confirmed:true});task={...task,state:'running'};return resp(task);
+    case '/api/tickets?archived=excluded':return resp({sources:['approved-fixture'],tickets});
     case '/api/tickets':
-     if(!body)return resp({sources:['approved-fixture'],tickets});
      assert.equal(body.source,'approved-fixture');
      tickets=[{id:'ticket-1',thread:'thread-1',worker:'worker-1',source:body.source,title:body.title,
        events:[{id:'evt-1',state:'completed',kind:'manual',checkpoint:cp}],final:null}];
@@ -149,7 +149,7 @@ test('审批卡通用化：只有新建工作区文件能自动运行，命令�
  const base={id:'task-cmd',goal:'跑一条命令',botId:'research',botName:'研究员',state:'awaiting_approval'};
  let allowed=0,standing=0,denied=0;
  const handlers={hostname:'本机',allow:()=>{allowed++;},standing:()=>{standing++;},deny:()=>{denied++;}};
- // run_command：卡面显示命令原文（多行 pre 保留换行）、有「查看命令」入口、允许一次/始终允许（自动运行）都在。
+ // run_command：卡面显示命令原文（多行 pre 保留换行）、有「查看命令」入口、只能允许一次。
  const cmdTask={...base,approval:{approvalId:'approval-cmd',argHash:hash,call:{id:'call-cmd',name:'run_command',args:{command:'node scripts/build.mjs\necho done'}}}};
  const cmdCard=Crew.approvalCard(cmdTask,handlers);
  assert.match(allText(cmdCard),/node scripts\/build\.mjs/);
@@ -186,6 +186,20 @@ test('审批卡通用化：只有新建工作区文件能自动运行，命令�
  find(hookCard,'button','允许一次').fire('click');await tick();
  assert.equal(allowed,2);
  assert.ok(find(hookCard,'summary','查看完整输入'));
+ // 电脑程序内容和例程目标在批准前可核对，必要输入缺失时无法批准。
+ const approval=(name,args)=>Crew.approvalCard({...cmdTask,approval:{...cmdTask.approval,call:{name,args}}},handlers);
+ const program=approval('computer_use',{action:'program',value:'show synthetic receipt'});
+ assert.match(allText(program),/show synthetic receipt/);
+ assert.ok(find(program,'button','允许一次'));
+ assert.ok(!find(program,'button','始终允许（自动运行）'));
+ assert.ok(!find(approval('computer_use',{action:'program'}),'button','允许一次'));
+ const routine={title:'周报',goal:'整理工作清单'};
+ assert.ok(!find(approval('create_routine',routine),'button','允许一次'));
+ const routineCard=approval('create_routine',{...routine,intervalMinutes:1440});
+ assert.match(allText(routineCard),/整理工作清单/);
+ assert.match(allText(routineCard),/1440 分钟/);
+ assert.ok(find(routineCard,'button','允许一次'));
+ assert.ok(!find(routineCard,'button','始终允许（自动运行）'));
  // 纯读动作不给自动运行入口（effect=read 不在审批开关语义内）。
  const readCard=Crew.approvalCard({...base,approval:{approvalId:'approval-read',argHash:hash,call:{id:'call-read',name:'read_file',args:{path:'a.txt'}}}},handlers);
  assert.ok(!find(readCard,'button','始终允许（自动运行）'),'读动作不显示自动运行按钮');

@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { startServer } from '../src/server.mjs';
 
 const ownerToken = 'static-pages-local-owner-token-0123456789abcdef';
-const PAGES = ['/', '/work', '/bots', '/team'];
-const REGISTERED_ASSETS = ['/style.css', '/app.js', '/work.js', '/bots.js', '/team.js'];
-const PAGE_SCRIPTS = ['app.js', 'work.js', 'bots.js', 'team.js', 'shared.js'];
+const PAGES = ['/', '/work', '/bots', '/team', '/routines', '/overview', '/network'];
+const PAGE_SCRIPTS = ['app.js', 'work.js', 'bots.js', 'team.js', 'shared.js', 'routines.js', 'overview.js'];
+const ALL_SCRIPTS = [...PAGE_SCRIPTS, 'network.js', 'devices.js'];
+const REGISTERED_ASSETS = ['/style.css', ...ALL_SCRIPTS.map(name => '/' + name)];
 const pub = name => new URL('../public/' + name, import.meta.url);
 const source = async name => readFile(pub(name), 'utf8');
 
@@ -26,14 +27,16 @@ test('静态页面：起服后各页面与已登记静态资源 200', async t =>
     const response = await fetch(new URL(path, server.url), { headers: { authorization: 'Bearer ' + ownerToken }, signal: AbortSignal.timeout(2500) });
     assert.equal(response.status, 200, path + ' 应可访问');
   }
-  // /shared.js 已是三个页面的前置脚本；服务器静态表登记它属联调项，
-  // 未登记时此测试不判红，但在此明示给修复轮。
-  const shared = await fetch(new URL('/shared.js', server.url), { signal: AbortSignal.timeout(2500) });
-  if (shared.status !== 200) console.warn('待修复轮：src/server.mjs assets 表需登记 [\'/shared.js\', [\'shared.js\', \'text/javascript; charset=utf-8\']]，否则三个页面拿不到共享审批卡与 SSE 客户端。');
+  for (const path of PAGES) {
+    const html = await (await fetch(new URL(path, server.url))).text();
+    assert.match(html, /lang="zh-CN"/, path + ' 标记中文');
+    assert.match(html, /src="\/shared\.js"/, path + ' 载入共享导航和命令查找');
+    assert.match(html, /name="viewport"/, path + ' 适配窄屏');
+  }
 });
 
 test('静态页面：页面引用的全部 JS 通过 node --check', async () => {
-  for (const name of PAGE_SCRIPTS) {
+  for (const name of ALL_SCRIPTS) {
     await new Promise((resolve, reject) => {
       const child = spawn(process.execPath, ['--check', fileURLToPath(pub(name))], { stdio: 'pipe', windowsHide: true });
       let err = '';
@@ -106,12 +109,20 @@ test('静态页面：SSE 客户端与轮询移除的落点', async () => {
   assert.doesNotMatch(team, /2400\)/, 'team.js 2.4s 轮询已删');
 });
 
-test('静态页面：岗位页四分页与既有 API 消费端', async () => {
+test('静态页面：岗位管理页签、记忆历史、语音与工具', async () => {
   const bots = await source('bots.html');
   for (const hook of ['data-tab="tools"', 'data-tab="skills"', 'data-tab="memory"', 'data-tab="routines"', 'id="tool-registry"', 'id="skill-list"', 'id="memory-form"', 'id="memory-list"', 'id="routine-form"', 'id="routine-list"', 'id="bot-notify"']) {
     assert.match(bots, new RegExp(hook.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'bots.html 缺少 ' + hook);
   }
   const code = await source('bots.js');
+  assert.match(bots, /id="bot-voice" type="checkbox"/);
+  assert.match(bots, /DOUBAO_VOICE_APP_ID 和 DOUBAO_VOICE_ACCESS_KEY/);
+  assert.match(code, /existing\?\.voice\|\|\{provider:'doubao-realtime'\}\):null/);
+  assert.match(code, /'\/history'/);
+  assert.match(code, /'\/correct'/);
+  assert.match(code, /version:entry\.version/);
+  assert.match(code, /'computer_use'/);
+  assert.match(code, /'create_routine'/);
   assert.match(code, /\/api\/memory\//, '记忆分页接既有记忆 API');
   assert.match(code, /\/api\/routines/, '自动化分页接既有例程 API');
   assert.match(code, /\/enabled/, '例程启停');
