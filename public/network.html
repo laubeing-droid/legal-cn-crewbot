@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrewBot · 跨机协作</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/shared.js"></script>
+<script type="module" src="/devices.js"></script>
+<script type="module" src="/network.js"></script>
+</head>
+<body class="crew-work">
+<main class="work-wrap">
+<header class="work-head"><h1>跨机协作</h1><a href="/">回会话</a><button id="refresh" type="button">刷新</button></header>
+<section class="work-panel">
+<h2>手机与其他设备</h2>
+<p class="work-muted">在可信设备上授权访问聊天、文件和任务。异地连接请使用私网 HTTPS。</p>
+<div id="owner" hidden>
+<div class="work-actions">
+<button class="primary" type="button" id="generate">生成一次性配对码</button>
+<button type="button" id="reload-devices">刷新设备</button>
+</div>
+<div id="offer-panel" class="work-form" hidden>
+<label for="offer">仅使用一次，请通过可信渠道交给本人</label>
+<input id="offer" type="password" autocomplete="off" readonly>
+<div class="work-actions">
+<button type="button" id="reveal">显示配对码</button>
+<button type="button" id="copy-offer">复制配对码</button>
+<button type="button" id="cancel-offer">作废配对码</button>
+</div>
+</div>
+<div id="devices" class="work-task-list"></div>
+</div>
+<form id="redeem" class="work-form" hidden>
+<label for="phone-name">这台设备的名称</label>
+<input id="phone-name" maxlength="60" required autocomplete="off" placeholder="例如 我的手机">
+<label for="phone-code">主机生成的一次性配对码</label>
+<input id="phone-code" type="password" autocomplete="one-time-code" required maxlength="32" autocapitalize="none" spellcheck="false">
+<div><button type="submit" class="primary">绑定并进入会话</button></div>
+</form>
+<p id="device-status" role="status" class="work-muted"></p>
+<p id="device-error" role="alert" class="work-warning"></p>
+</section>
+<p id="notice" role="status" class="work-muted">正在读取配对状态…</p>
+<p id="problem" role="alert" class="work-warning"></p>
+<section id="setup" class="work-panel" hidden>
+<h2>把家里和办公室的同事连起来</h2>
+<p>双方各自选择可见的岗位，核对设备后互相批准，就能给对方留言、交办和收取结果。私人记忆和工作区留在各自电脑。</p>
+<p>本机尚未启用跨机服务。请在两台电脑的 CrewBot 安装目录内运行一次以下命令。</p>
+<pre class="work-preview">npm ci --prefix integrations/tobs --omit=dev --ignore-scripts
+node integrations/tobs/setup.mjs</pre>
+<p class="work-muted">按提示选择私网地址和岗位，依照提示重启主机。使用外部聊天渠道时，还需在宿主中启用已授权的消息账号。详见安装包的 docs/TOBS.md。</p>
+</section>
+<div id="live" hidden>
+<section class="work-panel">
+<h2 id="name">本机</h2>
+<p id="status" class="work-muted"></p>
+<details id="pair" class="work-evidence">
+<summary>添加电脑 · 双方分别批准</summary>
+<p>请通过可信渠道交换下方配对信息，逐项核对主机和公钥。配对信息不含私钥，也不能登录管理页面。</p>
+<label for="own">本机配对信息</label>
+<textarea id="own" readonly rows="5" spellcheck="false"></textarea>
+<button id="copy" type="button">复制配对信息</button>
+<form id="pair-form" class="work-form">
+<label for="invitation">另一台电脑的配对信息</label>
+<textarea id="invitation" rows="4" required spellcheck="false"></textarea>
+<div><button type="submit" class="primary">核对并批准</button></div>
+</form>
+<div id="nearby" class="work-task-list"></div>
+</details>
+<div id="paired" class="work-task-list"></div>
+</section>
+<section id="composer" hidden>
+<div class="work-section-head"><h2>发给另一台电脑</h2></div>
+<form id="send" class="work-form work-panel">
+<label for="from">本机发件岗位</label><select id="from" required></select>
+<label for="to">对方收件岗位</label><select id="to" required></select>
+<label for="body">消息或交付要求</label>
+<textarea id="body" rows="3" maxlength="8000" required></textarea>
+<div class="work-submit-row"><p class="work-muted">对方接单后才会执行。</p><button type="submit" class="primary">发送</button></div>
+</form>
+</section>
+<div class="work-section-head"><h2>往来与工单</h2><a href="/work">处理审批</a></div>
+<p id="empty" class="work-muted">还没有消息。双方配对后刷新，即可选择在线岗位。</p>
+<div id="mail" class="work-task-list"></div>
+</div>
+</main></body></html>

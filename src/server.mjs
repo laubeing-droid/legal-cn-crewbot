@@ -27,9 +27,11 @@ import { webhookPost } from './crew/outbound.mjs';
 import { mcpCall } from './crew/mcp.mjs';
 import { browserAction, closeBrowser } from './crew/browser.mjs';
 import { accept as wsAccept } from './crew/ws.mjs';
+import { openDevices } from './devices.mjs';
 import { createVoiceHub } from './crew/voice.mjs';
 
 const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/shared.js',['shared.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']], ['/routines',['routines.html','text/html; charset=utf-8']], ['/routines.js',['routines.js','text/javascript; charset=utf-8']]]);
+assets.set('/devices.js',['devices.js','text/javascript; charset=utf-8']);
 for(const page of ['overview','network']){
   assets.set('/'+page,[page+'.html','text/html; charset=utf-8']);
   assets.set('/'+page+'.js',[page+'.js','text/javascript; charset=utf-8']);
@@ -302,12 +304,12 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
   }
   await mkdir(dataDir,{recursive:true,mode:0o700});
   const limit=createConcurrencyGate(modelConcurrency);
-  let core, server, network, crew, router, memory, team, routines, bus, dbPath, relay, voiceHub;
+  let core, server, network, devices, crew, router, memory, team, routines, bus, dbPath, relay, voiceHub;
   let closed=false;
   let ticketsDb=null;
   const close=async()=>{
     if(closed)return; closed=true;
-    voiceHub?.close();
+    voiceHub?.close();devices?.close();
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
     await writer;
     try{relay?.close();await network?.close();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();try{ticketsDb?.close();}catch{}await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
@@ -356,6 +358,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     bus=openEvents({dbPath});
     const runDispatch=run||(input=>dispatch(input,(topic,payload)=>bus.emit(topic,payload)));
     core=createCore({dbPath,commitAttachments:(stage,id)=>commit(dataDir,stage,id),bots:clean,emit:bus.emit,run:input=>limit(()=>runDispatch(input),input.signal)});
+    devices=openDevices(dbPath);
     // B3 通知闭环：三类紧急事件 → 中继密封推。出口按加密中继工人契约（src/relay-client.mjs：
     // openRelayClient(...) 返回的 client.pushSealed({kind,title,body,deepLink}) → Promise<boolean>，
     // 未连接即刻 false）；优先用注入实现（壳内/测试），CREWBOT_RELAY_URL 配置后（监听成功、
@@ -454,11 +457,25 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         }
         if(req.method==='GET'&&p==='/healthz')return json(200,{state:'ok'});
         if (!p.startsWith('/api/')) throw err(404,'未找到');
-        if (!safeEqual(req.headers.authorization,proof)) throw err(401,'先输入控制口令');
+        if(p==='/api/devices/redeem'&&req.method==='POST')return json(200,devices.redeem(await body(req)));
+        const owner=safeEqual(req.headers.authorization,proof);
+        if(!owner&&!devices.admit(req.headers.authorization,res))throw err(401,'先输入控制口令');
+        // 手机可以交办、逐单审批和下载。设备签发、岗位权限和常驻设置只能由主机修改。
+        if(p==='/api/devices'&&['GET','POST'].includes(req.method)){
+          if(!owner)throw err(403,'请在主机管理设备');
+          return json(200,devices.manage(req.method==='POST'?await body(req):null));
+        }
+        if(!owner&&req.method!=='GET'&&/^\/api\/(bots|routines|memory)(?:\/|$)/.test(p))
+          throw err(403,'请在主机修改岗位、记忆和自动化设置');
         if(p==='/api/network'&&['GET','POST'].includes(req.method)){
           if(!network)return json(200,{enabled:false});
-          return json(200,req.method==='GET'?network.state():await network.act(await body(req)));
+          if(req.method==='GET')return json(200,network.state());
+          const action=await body(req);
+          if(!owner&&!['refresh','send','accept','dismiss','reply'].includes(action.action))throw err(403,'请在主机管理网络授权');
+          return json(200,await network.act(action));
         }
+        const visibleBots=()=>owner?viewBots():viewBots().map(({id,name,backend,model,primary,notify,tools,voice})=>
+          ({id,name,backend,model,primary,notify,tools,...(voice?{voice:{provider:voice.provider}}:{})}));
         const noteRoute=/^\/api\/memory\/([a-z][a-z0-9_-]{0,39})\/([a-f0-9-]{36})\/(correct|history)$/.exec(p);
         if(noteRoute){
           const [,botId,id,action]=noteRoute;
@@ -489,7 +506,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
             return json(201,memory.groupAdd(groupId,entry.botId,entry));
           }
         }
-        if(req.method==='GET'&&p==='/api/bots')return json(200,{revision,bots:clean});
+        if(req.method==='GET'&&p==='/api/bots')return json(200,{revision,bots:owner?clean:visibleBots()});
         if(req.method==='POST'&&p==='/api/bots'){
           if(!crew.replaceRoster)throw err(503,'运行时尚未启用岗位热更新');
           return json(200,await editRoster(await body(req)));
@@ -584,7 +601,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           if(since!==null&&!/^\d{1,15}$/.test(since))throw err(400,'since 须为非负整数序号');
           return json(200,{rows:core.outboxList(room,since===null?0:Number(since))});
         }
-        if(req.method==='GET'&&p==='/api/state')return json(200,{hostname:hostname(),bots:viewBots(),rooms:core.listRooms().map(viewRoom)});
+        if(req.method==='GET'&&p==='/api/state')return json(200,{hostname:hostname(),bots:visibleBots(),rooms:core.listRooms().map(viewRoom)});
         if(req.method==='GET'&&p==='/api/metrics')return json(200,metricsSnapshot());
         if(req.method==='POST'&&p==='/api/groups')return json(201,viewRoom(core.createGroup(await body(req))));
         let m=/^\/api\/rooms\/([^/]+)(\/messages)?$/.exec(p);
@@ -658,7 +675,8 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         const conn=wsAccept({req,socket,head});
         if(!conn)return;
         const fail=message=>{conn.sendText(JSON.stringify({event:'error',message}));conn.close(1008,'rejected');};
-        if(!safeEqual('Bearer '+(u.searchParams.get('token')??''),proof))return fail('先输入控制口令');
+        const auth='Bearer '+(u.searchParams.get('token')??'');
+        if(!safeEqual(auth,proof)&&!devices.admit(auth,socket))return fail('先输入控制口令');
         voiceHub.connect({conn,roomId:u.searchParams.get('room'),botId:u.searchParams.get('bot')});
       }catch{socket.destroy();}
     });

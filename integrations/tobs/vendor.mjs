@@ -42,3 +42,19 @@ export {messagingPlatformIds} from './kernel/messaging-platform-ids.ts';
 const code=result.outputFiles[0].text.replace(/^\/\/ .*?\/packages\//gm,'// packages/');
 writeFileSync('upstream.mjs',code);
 console.log(createHash('sha256').update(code).digest('hex'));
+
+// Plain HTTPS pairing is independent of the optional Bot Network. Exclude private-relay
+// token derivation; none of its third-party dependencies are needed by a local install.
+const pairingSource=resolve(root,'packages/core/src/devices/pairing.ts');
+const ts=readFileSync(pairingSource,'utf8').replace(
+  /import \{ storedDeviceRelayToken \} [^;]+;/,''
+).replace(/    relayTokens\(origin\) \{[\s\S]*?(?=    unpair\(deviceId, close\))/,'');
+assert(!ts.includes('storedDeviceRelayToken'));
+const pairing=await build({
+  stdin:{contents:ts,loader:'ts',sourcefile:'pairing.ts',resolveDir:resolve(root,'packages/core/src/devices')},
+  format:'esm',target:'node26',platform:'node',write:false,bundle:true,
+  banner:{js:'// Adapted for CrewBot from BotHarness/DeepSeekBot '+rev+' pairing.ts. Regenerate in integrations/tobs.\n/*\n'+readFileSync('BOT-HARNESS-LICENSE','utf8')+'*/'},
+});
+const deviceCode=pairing.outputFiles[0].text.replace(/^\/\/ .*?\/packages\//gm,'// packages/');
+writeFileSync('../../src/tobs-pairing.mjs',deviceCode);
+console.log(createHash('sha256').update(deviceCode).digest('hex'));
