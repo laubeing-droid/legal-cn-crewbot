@@ -68,7 +68,7 @@ def wait_system_dialog(root):
     focus = next((v.strip() for v in shell('dumpsys','window').splitlines() if 'mCurrentFocus=' in v), '')
     print('Android dialog:',focus,flush=True)
     assert not (package in focus and 'Responding' in focus), 'CrewBot ANR'
-    os_process = re.search(r'Not Responding: com\.android\.(systemui|launcher3|inputmethod\.latin)([} ]|$)', focus)
+    os_process = re.search(r'Not Responding: (?:system|com\.android\.(?:systemui|launcher3|inputmethod\.latin))([} ]|$)', focus)
     if button is None or not os_process:
         print('System window controls:', [n.get('resource-id','').split('/')[-1]
               for n in root.iter('node') if n.get('resource-id')], flush=True)
