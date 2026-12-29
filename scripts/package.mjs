@@ -21,7 +21,7 @@ const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: '
 // 数据目录（data/、logs/、backups/、*.sqlite，见 .gitignore）、dist/、config/bots.local.json、
 // config/*.private.json、.env、node_modules、测试临时物、原始竞品材料均不在白名单 → 不入包。
 const WHITELIST = [
-  'README.md', 'LICENSE', '.github/workflows/crewbot-portable.yml', 'Dockerfile', 'compose.yaml', '.dockerignore', '.gitignore',
+  'README.md', 'LICENSE', '.github/workflows/crewbot-portable.yml', '.github/workflows/crewbot-android-device.yml', 'Dockerfile', 'compose.yaml', '.dockerignore', '.gitignore',
   'package.json', 'package-lock.json',
   'src', 'public', 'scripts', 'test', 'docs',
   'config/bots.example.json', 'relay', 'mobile', 'windows', 'integrations', 'cordis.patch.yml',
@@ -88,7 +88,7 @@ ${missingApk}
 ## 上手
 
 1. Windows 10/11 x64 用户解压便携包，双击“验证安装.cmd”，再双击“双击启动.cmd”。内含 Node 26.13.1。第一次可离线体验，正式团队请配置自己的模型。验收和停服备份见 docs/WINDOWS.md。
-2. Android 10 以上可自装 ${version} 调试签名 APK。在电脑生成一次性配对码，手机使用私网 HTTPS 地址与配对码连接。主机不开放公网。见 docs/MOBILE.md。
+2. Android 10 以上可自装 ${version} 调试签名 APK。先部署私网 HTTPS，Windows 双击“配置手机访问.cmd”，再从工作台生成一次性配对码。手机使用私网 HTTPS 地址与配对码连接。主机不开放公网。见 docs/MOBILE.md。
 3. DSH 0.4.0 RC2 用户在 tgz 所在目录运行以下命令，按 docs/DSH.md 登录后打开 /api/crewbot/ui。
 
        dsh plugin --profile web add ./crewbot-${version}.tgz

@@ -1,47 +1,75 @@
 {
   "node": "v26.13.1",
   "median": {
-    "startupMs": 123.313,
-    "stateP50": 0.851,
-    "stateP95": 2.677,
-    "fortyMs": 709.887,
-    "rssMiB": 106.039
+    "startupMs": 93.004,
+    "stateP50": 0.657,
+    "stateP95": 1.182,
+    "fortyMs": 533.883,
+    "rssMiB": 107.207
   },
   "records": [
     {
-      "startupMs": 131.852,
-      "stateP50": 1.437,
-      "stateP95": 13.066,
-      "fortyMs": 696.393,
-      "rssMiB": 104.434
+      "startupMs": 144.352,
+      "stateP50": 0.996,
+      "stateP95": 3.458,
+      "fortyMs": 1312.728,
+      "rssMiB": 108.598
     },
     {
-      "startupMs": 98.072,
-      "stateP50": 0.848,
-      "stateP95": 3.003,
-      "fortyMs": 577.796,
-      "rssMiB": 105.613
+      "startupMs": 93.004,
+      "stateP50": 0.671,
+      "stateP95": 1.049,
+      "fortyMs": 499.111,
+      "rssMiB": 107.387
     },
     {
-      "startupMs": 160.222,
-      "stateP50": 0.851,
-      "stateP95": 2.557,
-      "fortyMs": 728.101,
-      "rssMiB": 106.039
+      "startupMs": 118.828,
+      "stateP50": 0.703,
+      "stateP95": 5.405,
+      "fortyMs": 533.883,
+      "rssMiB": 103.918
     },
     {
-      "startupMs": 103.543,
-      "stateP50": 1.006,
-      "stateP95": 2.677,
-      "fortyMs": 1233.196,
-      "rssMiB": 106.516
+      "startupMs": 79.639,
+      "stateP50": 0.628,
+      "stateP95": 2,
+      "fortyMs": 452.127,
+      "rssMiB": 107.207
     },
     {
-      "startupMs": 123.313,
-      "stateP50": 0.796,
-      "stateP95": 2.438,
-      "fortyMs": 709.887,
-      "rssMiB": 106.277
+      "startupMs": 81.986,
+      "stateP50": 0.626,
+      "stateP95": 1.17,
+      "fortyMs": 568.409,
+      "rssMiB": 106.77
+    },
+    {
+      "startupMs": 230.455,
+      "stateP50": 0.638,
+      "stateP95": 1.316,
+      "fortyMs": 454.971,
+      "rssMiB": 105.82
+    },
+    {
+      "startupMs": 88.932,
+      "stateP50": 0.638,
+      "stateP95": 1.15,
+      "fortyMs": 410.987,
+      "rssMiB": 107.242
+    },
+    {
+      "startupMs": 130.34,
+      "stateP50": 0.657,
+      "stateP95": 1.095,
+      "fortyMs": 1113.524,
+      "rssMiB": 105.406
+    },
+    {
+      "startupMs": 89.781,
+      "stateP50": 0.726,
+      "stateP95": 1.182,
+      "fortyMs": 1273.754,
+      "rssMiB": 108.039
     }
   ]
 }

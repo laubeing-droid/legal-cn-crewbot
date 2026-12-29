@@ -2,11 +2,11 @@
   "host": "DSH Web 0.4.0-rc.2",
   "node": "v26.13.1",
   "platform": "linux",
-  "packageSha256": "961ede13e94234d5f1977f0c1161506e16c90f1c92511686e347036477eed188",
+  "packageSha256": "5202cb3e419f9a56b36d20fa82e011f3cbcbc8765c94e205b945b4c7d96568fd",
   "model": "Loopback Messages test server",
   "approval": "Test responder for one matching assignment",
   "browserLogin": true,
-  "ticketId": "98fca80c-73f6-4459-bce0-b4da5525b5d8",
+  "ticketId": "a5eb8ef1-ca88-4b7c-91f4-ab98ca75c67f",
   "agentDecisions": [
     "allowed-once"
   ],

@@ -8,13 +8,24 @@ import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 const quantile=(list,p)=>list.sort((a,b)=>a-b)[Math.ceil(list.length*p)-1];
 if(process.argv[2]!=='--sample'){
- const records=[];
- for(let i=0;i<5;i++){
-  records.push(JSON.parse(execFileSync(process.execPath,[fileURLToPath(import.meta.url),'--sample',process.argv[2]||'.'],
-    {encoding:'utf8',env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}})));
+ const pair=process.argv[2]==='--compare';
+ if(pair&&!process.argv[3])throw Error('请指定基线检出目录');
+ const sources=pair?[process.argv[3],'.']:[process.argv[2]||'.'];
+ const samples=sources.map(()=>[]);
+ for(let i=0;i<(pair?9:5);i++){
+  // Alternate order so one revision doesn't get all the warm or busy samples.
+  for(let j=0;j<sources.length;j++){
+   const index=(i+j)%sources.length;
+   samples[index].push(JSON.parse(execFileSync(process.execPath,[fileURLToPath(import.meta.url),'--sample',sources[index]],
+     {encoding:'utf8',env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot}})));
+  }
  }
- const median=Object.fromEntries(Object.keys(records[0]).map(k=>[k,quantile(records.map(r=>r[k]),0.5)]));
- console.log(JSON.stringify({node:process.version,median,records},null,2));
+ const reports=samples.map(records=>({
+   node:process.version,
+   median:Object.fromEntries(Object.keys(records[0]).map(k=>[k,quantile(records.map(r=>r[k]),0.5)])),
+   records
+ }));
+ console.log(JSON.stringify(pair?{before:reports[0],after:reports[1]}:reports[0],null,2));
 }else{
  const token=randomUUID(),dataDir=await mkdtemp(join(tmpdir(),'crewbot-bench-'));
  const start=performance.now();
