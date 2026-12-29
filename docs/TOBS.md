@@ -72,6 +72,6 @@ python3 integrations/tobs/browser-check.py
 ```
 
 - 在同一 Linux 云机实跑两个独立 CLI 进程和两份数据库，使用合成岗位和真实 Tobs LAN 传输，检查双向准入、去重、重启、逐单审批、实际落盘、结果回传和撤权。用环回代理断开已送达消息的应答，再重启发件机，获回原工单结果后恢复送达状态。接单后改写工作区副本，工单存档和收件方主机、配对设备请求下载的 34 字节文件散列一致。另用临时 SQLite 触发器打断接单记账，重启后找回原工单。Tailnet 复验使用官方路由、环回监听与模拟成员身份。见[运行记录与版本散列](../integrations/tobs/verification.txt)。
-- 真实 HTTP、事件流和 WebSocket 验证设备访问与撤销。Chromium 的独立浏览器上下文以键盘和触摸完成配对、接单、下载和回传。见 [桌面](evidence/network-desktop.png)、[移动视口](evidence/network-phone.png) 和对应的 [桌面辅助功能树](evidence/network-desktop.txt)、[移动辅助功能树](evidence/network-phone.txt)。
+- 真实 HTTP、事件流和 WebSocket 验证设备访问与撤销。Chromium 的独立浏览器上下文以键盘和触摸完成配对、接单、下载和回传。见 [桌面](evidence/network-desktop.png)、[移动视口](evidence/network-phone.png)、[回传正文](evidence/return-phone.png)、[回传辅助树](evidence/return-phone.txt) 和对应的 [桌面辅助功能树](evidence/network-desktop.txt)、[移动辅助功能树](evidence/network-phone.txt)。
 - 五渠道通过了 Tobs 官方适配器的受控消息验证，额外使用发行包的 DeliveryService 接入模拟平台传输。可在独立目录运行 `npm pack @botharness/im-provider@4.32.0-botharness.31 --ignore-scripts`，核对上方散列后解包，安装其所需的 `qrcode@1.5.4`。把 `CREWBOT_IM_PROVIDER` 指向解包后的 package 绝对路径，再运行 `npm test --prefix integrations/tobs`。该检查不登录外部账号。
 - 未验证不同物理主机间的路由、真实 Tailscale 或 Connect 账号、真实渠道和手机硬件。现场按上述步骤让第二台独立设备完成来信、交办、回传和撤权，检查同一工单与双方收件箱。不要在真实用户群试发，不要向陌生人分享配对码。

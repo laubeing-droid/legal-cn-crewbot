@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/crewbot-portable.yml
       - windows/**
+      - docs/**
+      - README.md
       - public/**
       - scripts/windows*.*
       - scripts/desktop-acceptance.mjs

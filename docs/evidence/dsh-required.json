@@ -1,7 +1,7 @@
 {
-  "started": "2026-12-29T14:25:16.644Z",
+  "started": "2026-12-29T15:28:15.266Z",
   "llm": "http://127.0.0.1:19892",
-  "sha256": "96774133670cb2d459f797615d285d2197a3371ad3ec6e402cda3bfbe2e19bc1",
+  "sha256": "961ede13e94234d5f1977f0c1161506e16c90f1c92511686e347036477eed188",
   "serving": {
     "id": "Qwen3-0.6B",
     "aliases": [
@@ -17,7 +17,7 @@
         "text"
       ]
     },
-    "created": 1798554316,
+    "created": 1798558095,
     "owned_by": "llamacpp",
     "meta": {
       "vocab_type": 2,
@@ -33,19 +33,19 @@
   "version": "0.4.0-rc.2",
   "provider": "llm-pi-ai/openai-completions",
   "first": {
-    "id": "8b5445bc-e0e3-47a9-ba15-37f41e74dd7d",
+    "id": "da6ad490-fed7-4463-aeb0-17dacd19a15d",
     "result": "一共有 5 × 2 = 10 本书。",
     "state": "completed",
     "error": null
   },
   "before": {
     "requireArtifact": true,
-    "id": "9353200a-8e14-415f-b7b4-a505dfd900be",
+    "id": "47af6ac4-1dae-49d8-a35f-52980324c947",
     "result": null,
     "state": "awaiting_approval",
     "error": null,
     "call": {
-      "id": "a57E796jAZx8mSWqmJdDXdwhu5MYbt4z",
+      "id": "nLoUGwe2AWfvnsl1yVtYnDDje3DIPIjs",
       "name": "create_file",
       "args": {
         "path": "meeting.txt",
@@ -55,7 +55,7 @@
   },
   "restored": true,
   "after": {
-    "id": "9353200a-8e14-415f-b7b4-a505dfd900be",
+    "id": "47af6ac4-1dae-49d8-a35f-52980324c947",
     "result": "文件 \"meeting.txt\" 已成功创建，内容为：\"周五下午三点，请到二楼会议室参加例会。\"。",
     "state": "completed",
     "error": null,
@@ -73,6 +73,16 @@
     }
   },
   "downloaded": true,
+  "tools": [
+    {
+      "event": "tool.call",
+      "name": "create_file"
+    },
+    {
+      "event": "tool.result",
+      "name": "create_file"
+    }
+  ],
   "metrics": {
     "bots": [
       {
@@ -93,12 +103,12 @@
       {
         "botId": "clerk",
         "tokens": {
-          "input": 657,
+          "input": 656,
           "output": 64
         },
         "elapsedMs": {
-          "avg": 39,
-          "max": 39,
+          "avg": 15,
+          "max": 15,
           "toolResults": 1
         },
         "failures": 0,

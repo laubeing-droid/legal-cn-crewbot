@@ -28,7 +28,7 @@
   - heading "家里" [level=2]
   - paragraph: 仅本机连接 · 开放岗位 胖蹲、数学研究员 · 在线联系人 2
   - group: 添加电脑 · 双方分别批准
-  - paragraph: 办公室 · http://127.0.0.1:45713 · 在线
+  - paragraph: 办公室 · http://127.0.0.1:46747 · 在线
   - button "撤销对 办公室 的许可"
   - heading "发给另一台电脑" [level=2]
   - text: 本机发件岗位
@@ -49,10 +49,25 @@
   - article:
     - text: 已收到结果
     - heading "办公室 / 数学研究员 → 胖蹲" [level=3]
-    - time: 2026/12/29 13:44:33
-    - paragraph: 合成任务：已写入文件并取得工具回执。
+    - time: 2026/12/29 15:14:58
+    - paragraph: 这是一份合成验收交付。
+    - link "保存回传正文":
+      - /url: /api/network/receipts/6caee2df08f971f829271da65880912a55895655cfb54f6c83bed2877a3b4dd0
+    - status: 已请求保存文件
   - article:
     - text: 已送达
     - heading "胖蹲 → 办公室 / 数学研究员" [level=3]
-    - time: 2026/12/29 13:44:31
+    - time: 2026/12/29 15:14:54
+    - paragraph: 请另外交付一份可保存的文字记录
+  - article:
+    - text: 已收到结果
+    - heading "办公室 / 数学研究员 → 胖蹲" [level=3]
+    - time: 2026/12/29 15:14:53
+    - paragraph: 合成任务：已写入文件并取得工具回执。
+    - link "保存回传正文":
+      - /url: /api/network/receipts/7201601da5a22921e16559ddd0cb669bba8267277f09ce7e8caf5aed01e20d51
+  - article:
+    - text: 已送达
+    - heading "胖蹲 → 办公室 / 数学研究员" [level=3]
+    - time: 2026/12/29 15:14:49
     - paragraph: 请整理一份验收报告

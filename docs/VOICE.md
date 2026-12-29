@@ -1,6 +1,6 @@
 # 语音交办
 
-在“同事”页启用语音，进入私聊，点“通话”并允许麦克风。电脑本机用回环地址，远程手机用私网 HTTPS。普通说话按聊天处理。要交办时说“安排任务，今天的工作是检查设备，请写一份日报”。也可用“交办”或“执行任务”开头。停顿约一秒，核对转写和编号再挂断。没看到工单号时先查任务列表。不要用语音传递口令。
+在“同事”页启用语音，进入私聊，点“通话”并允许麦克风。电脑本机用回环地址，远程手机用私网 HTTPS。普通说话按聊天处理。要交办时说“安排任务，今天的工作是检查设备，请写一份日报”。也可用“交办”或“执行任务”开头。需要文件时说“安排文件任务，新建文件，内容是设备正常”。请先给岗位授予新建文件工具。停顿约一秒，核对转写和编号再挂断。没看到工单号时先查任务列表。不要用语音传递口令。
 
 说话可打断当前播放。已收到的工单保留，点任务里的停手才能取消。需要审批的动作仍然等待本人确认，挂断后能处理。超过 90 秒才完成的任务请在任务页查回执。纪要由该岗位模型整理，不能代替原始回执。
 
@@ -35,8 +35,20 @@ node integrations/voice/check.mjs --doubao order.pcm
 
 ## 实际检查
 
-Linux 云机用 MeloTTS 合成输入，经 20 ms PCM 帧、WebSocket、Tobs 断句、Paraformer、Qwen3-0.6B、工单和纪要返回。工单 959448a5-a61f-4651-a9e1-0c6abc73c183，识别为“安排任务今天的工作是检查设备仅写一份日报”，其中“请”误作“仅”。回执与原工单内容一致，纪要 18 字，收取三段 WAV，分别为 56364、275500、260760 字节。首次测试另有“请交办”识成“新交办”而进入普通聊天，保留明确前缀规则以免误操作。未测试真人麦克风、物理扬声器或真实豆包账号。带审批写文件的协议测试用模拟豆包和合成岗位，命令为 `node --test test/voice*.test.mjs`。
+Linux 云机使用 MeloTTS 合成中文音频，经 20 ms PCM 帧、WebSocket、Tobs 断句、Paraformer、Qwen3-0.6B、工单和纪要返回。工单 6a9b7382-52ae-4b59-bac7-e68154903580 实测打断播报后工单保留，收到三段 WAV，纪要 17 字。未测试真人麦克风、物理扬声器或真实豆包账号。带审批写文件的豆包协议检查用模拟服务和合成岗位，命令为 `node --test test/voice*.test.mjs`。
 
-### 浏览器采集实测
+### 浏览器采集和文件交办
 
-已安装 Node Playwright 和 Chromium，且启动了上述本机模型时，还可运行 `CREWBOT_BROWSER=/usr/bin/chromium node integrations/voice/browser-check.mjs`。脚本将合成 WAV 接入 Chromium 的模拟麦克风，走网页实际采集、重采样、一次性鉴权和后台工单，按 Esc 挂断，等播报结束再关闭弹窗。通过后截图在 dist/voice-mobile.png。[触摸视口实际截图](evidence/voice-mobile.png)记录了本次工单 d89d5d71-5b5f-4fb9-97b8-1b1f483c49db。转写将“工作是”误作“工作室”，小模型也可能只复述任务。重要内容请核对后再授权。
+需 Node Playwright、Chromium、上述语音资源和本机模型。脚本把合成 WAV 送入 Chromium 的模拟麦克风，经过实际网页采集、重采样、一次性鉴权和后台工单，按 Esc 挂断，等待播报和纪要。截图保存在 dist 目录。
+
+```sh
+export CREWBOT_BROWSER=/usr/bin/chromium
+node integrations/voice/browser-check.mjs
+node integrations/voice/browser-check.mjs --file
+node integrations/voice/browser-check.mjs --paired
+```
+
+- [普通交办](evidence/voice-mobile.png)的工单号为 31cb7720-d17d-467b-8752-06cfc5979541。识别把“工作是”听成“工作室”，把“请”听成“引”。也曾把“请交办”听成“新交办”而进入普通聊天。没有拿到工单号时，先核对转写和任务列表。
+- [网页工单](evidence/voice-file.png) 95d85a92-09d1-4fc8-bd73-f6e288b5c002 从通话转到审批窗口，允许一次创建 report.txt。下载的 12 字节 UTF-8 内容恰好是“设备正常”，一次工具调用。
+- 设备模式用主机签发的一次性配对码领取独立凭据，在 Chromium 模拟原生壳的凭据注入。工单 9852fb63-80ea-4b29-a3a2-4a74a3880715 直接在[通话中核对全文并审批](evidence/voice-review.png)，没有常驻授权入口。[回复和挂断纪要](evidence/voice-paired.png)仍在同一个窗口，随后在同一页领取文件，内容逐字相符。此项不验证 Android 麦克风或系统下载服务。
+- 早期测试中一句误听的指令让模型把工单要求写进了待审正文。交付要求已移至系统指令，任务目标保留原文。模型仍可能理解错误。保存前请核对路径和正文，有误可拒绝并说明原因。

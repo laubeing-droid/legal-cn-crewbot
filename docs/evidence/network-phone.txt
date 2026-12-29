@@ -43,14 +43,14 @@
   - article:
     - text: 已送达
     - heading "数学研究员 → 家里 / 胖蹲" [level=3]
-    - time: 2026/12/29 13:44:33
+    - time: 2026/12/29 15:14:53
     - paragraph: 合成任务：已写入文件并取得工具回执。
   - article:
     - text: 已完成
     - heading "家里 / 胖蹲 → 数学研究员" [level=3]
-    - time: 2026/12/29 13:44:31
+    - time: 2026/12/29 15:14:49
     - paragraph: 请整理一份验收报告
     - paragraph: 合成任务：已写入文件并取得工具回执。
-    - link "查看工单 d1e2c1bd":
-      - /url: /work?task=d1e2c1bd-16bf-48dc-aed9-3b81f39a1d65
+    - link "查看工单 fdf6403d":
+      - /url: /work?task=fdf6403d-5e5d-4907-9406-14e1fd7e0653
     - text: 回传已送达

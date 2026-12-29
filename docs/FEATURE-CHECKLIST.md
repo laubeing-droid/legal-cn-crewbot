@@ -19,7 +19,7 @@
 | A9 | 记忆（岗位记忆 CRUD+加密封存+sendToModel 闸；群共享记忆路由；长对话压缩+纪要注入） | ✔ | test/crew-collab.test.mjs + src/crew/memory.mjs（W3 起） |
 | A10 | 审计与观测（crew_events 事件链、/api/tickets 分析面、metrics 页、诊断包导出） | ✔ | test/metrics.test.mjs + public/work 页 |
 | A11 | 看门狗（心跳 60s 超时回收、runtime_owner 锁、双进程只一活、伴生心跳表） | ✔ | test/watchdog-standalone.test.mjs + restart-acceptance 情形4 |
-| A12 | 读回核验，必须交文件的工单缺件时不得结案，下载最大 64 MiB | ✔ | test/crew-artifact.test.mjs、test/artifact-download.test.mjs、[实物](evidence/meeting.txt) |
+| A12 | 读回核验，必须交文件的工单缺件时不得结案，下载最大 64 MiB | ✔ | test/crew-artifact.test.mjs、test/artifact-download.test.mjs、[实物](evidence/meeting.txt)、[丢失受理响应后原单找回与覆盖后下载](evidence/overnight/result.json) |
 | A13 | 备份恢复（snapshot backup/restore 全实例+确认闸；恢复不重跑） | ✔ | test/crewbot-snapshot.test.mjs + http-smoke |
 | A14 | DS Bot 搬家导入（dry-run 默认+冲突留人零覆盖） | ✔ | test 内导入器用例 + docs/IMPORT-DSBOT.md；**真实数据导入 ◆** |
 | A15 | 无 DSH 可独立启动。可选 RC2 Web 插件及隔离 Linux 文本岗位 | ✔ | test/dsh-optional.test.mjs、[宿主实测](DSH.md) |
@@ -30,7 +30,7 @@
 |---|---|---|---|
 | B1 | Android 0.2.0 配对、Keystore、同源下载、麦克风权限、后台服务 | ◆ | [已构建、签名验证及真机复验方法](../mobile/BUILD.md) |
 | B2 | 加密中继（X25519+ChaCha20-Poly1305、配对、限值、密封推送信箱） | ✔ | test/relay.test.mjs + relay/README.md；**公网部署 ◆** |
-| B3 | 审批独立提醒，例程和普通消息遵循岗位开关。Android 原生后台提醒仅覆盖审批 | ◆ | test/notify-push.test.mjs、mobile/checks/notifications.mjs。系统通知栏待真机验证 |
+| B3 | 审批独立提醒，例程和普通消息遵循岗位开关。Android 直连还可提醒私聊回复和例程受阻 | ◆ | test/notify-push.test.mjs、mobile/checks/notifications.mjs。系统通知栏待真机验证 |
 | B4 | 独立手机导航、会话、审批卡、交办和文件领取 | ✔ | [触摸视口实测](UI.md)，真机 ◆ |
 | B5 | 断线（自动重连退避 1–60s、45s 停滞看门狗、未送达退回+同编号重发、重启找回会话/草稿/发送账/上次会话） | ✔ | test/sse.test.mjs + test/outbox-ledger.test.mjs（rc.3/4） |
 | B6 | 发送记账（四步账 prepared→queued→sent→delivered；no_ack/失败分态；重发同编号幂等） | ✔ | test/outbox-ledger.test.mjs |
@@ -46,7 +46,7 @@
 | C4 | 活动标记按动作细分+typing+8 秒结算+受阻起始时刻+侧栏圆点+每 Bot 通知开关 | ✔ | test/ui-fixture.test.mjs（rc.3/4） |
 | C5 | 结果同线程流式+附件下载+通知展开已读 | ✔ | test/sse.test.mjs + test/notify-push.test.mjs |
 | C6 | 岗位页五分页（工具/技能/记忆/自动化/分析） | ✔ | test/static-pages.test.mjs（rc.4） |
-| C7 | 桌面和移动布局、命令面板、键盘及辅助树 | ✔ | [26 个视图与 78 张截图](UI.md)。Grok 手机原版逐屏比对未验 |
+| C7 | 桌面和移动布局、命令面板、键盘及辅助树 | ✔ | [27 个视图与 81 张截图](UI.md)。Grok 手机原版逐屏比对未验 |
 
 ## D. 传输与通道
 
@@ -80,7 +80,7 @@
 | T1 | 按岗位隔离，加密版本、来源、纠正和恢复。设备连原主机访问同一本账 | ◆ | test/crew-collab.test.mjs、[记忆操作](UI.md)。不同主机不自动复制个人记忆 |
 | T2 | 自然语言创建暂停例程，检查并批准后由用户另行启用 | ✔ | test/crew-collab.test.mjs T2、test/routine-runs.test.mjs |
 | T3 | Tobs 与宿主 IM 接口接入 Slack、Discord、飞书、QQ、微信 | ◆ | [实际来源和绑定流程](TOBS.md)。已运行受控传输，未登录平台 |
-| T4 | Tobs Bot Network 信任、接单、回传、去重和撤权 | ◆ | integrations/tobs/network.test.mjs。同一云机双进程已验，物理双机、Tailnet 和 Connect 未验 |
+| T4 | Tobs Bot Network 信任、接单、核对后回传纯文本文件或摘要、去重和撤权 | ◆ | integrations/tobs/network.test.mjs。同一云机双进程已验，物理双机、Tailnet 和 Connect 未验 |
 | T5 | 总管查看全员状态、用量和任务，区分文字与文件 | ✔ | public/overview.js、[浏览器实测](UI.md) |
-| T6 | 名称、称谓、可见性和自选头像。未引入像素体系 | ◆ | public/bots.js。未实现头像描述生成，未取得 Juscite 设计资产 |
+| T6 | 名称、称谓、可见性和自选头像。未引入像素体系 | ◆ | public/bots.js。未实现头像描述生成。已参考 Juscite 浅色规范，未分发其素材 |
 | T7 | DSH RC2 Web 安装、具名注册、鉴权、交办、查单、禁用和移除 | ✔ | [宿主测试](DSH.md)、[本地模型](LOCAL-MODEL.md)。未改动 Juscite |

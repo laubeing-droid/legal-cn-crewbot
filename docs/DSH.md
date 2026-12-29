@@ -76,7 +76,7 @@ CREWBOT_DSH_BROWSER=/usr/bin/chromium CREWBOT_DSH_CAPTURE=dist/dsh-check node sc
 
 断线复验还通过 RC2 的 `ctx.agents.resume` 在待审批和已完成两个时点打开原会话，凭请求号找回同一工单，重发时没有再次请求批准。篡改文件要求被拒绝。脚本核验账本中只有一次创建和一次对应回执，模型续写时收到真实文件散列。指定 `CREWBOT_DSH_CAPTURE` 后，本地会保存 `dsh-rc2.json` 记录。
 
-另用本地 Qwen3-0.6B Q4_K_M 通过实际 RC2 Web 的 `llm-pi-ai/openai-completions` 接口验证。给文员交办时，在 `POST /api/crewbot/tickets` 中设置 `requireArtifact: true` 并指定文件名和内容。等待写入审批时退出并重启 DSH，放行原审批，下载 meeting.txt 后核对 57 字节的中文通知。两岗位两单共用输入 730、输出 79 个 token。仓库的 docs/LOCAL-MODEL.md 说明相同推理服务的安装与基础实测，运行 `node scripts/dsh-local-model.mjs` 时已指定文员必须交付文件，并在重启后用原请求号找回待审批工单。宿主标准 Agent 的交办工具路径另由本地 Messages 测试服务检验。
+另用本地 Qwen3-0.6B Q4_K_M 通过实际 RC2 Web 的 `llm-pi-ai/openai-completions` 接口验证。给文员交办时，在 `POST /api/crewbot/tickets` 中设置 `requireArtifact: true` 并指定文件名和内容。等待写入审批时退出并重启 DSH，放行原审批，下载 meeting.txt 后核对 57 字节的中文通知。两岗位两单共用输入 729、输出 79 个 token。仓库的 docs/LOCAL-MODEL.md 说明相同推理服务的安装与基础实测，运行 `node scripts/dsh-local-model.mjs` 时已指定文员必须交付文件，并在重启后用原请求号找回待审批工单。宿主标准 Agent 的交办工具路径另由本地 Messages 测试服务检验。
 
 ## 独立版的可选 Linux 文本岗位
 

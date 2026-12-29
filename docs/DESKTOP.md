@@ -10,7 +10,7 @@ DSH RC2 的 Playwright MCP、Chrome DevTools MCP 和 Stagehand 均在官方 pack
 CREWBOT_BROWSER=/usr/bin/chromium node scripts/desktop-acceptance.mjs --browser
 ```
 
-本次使用真实 Chromium 与环回测试网页，工单 9c4b9be6-df02-4b3d-a354-880db099d624 的 4 次工具调用含 2 次测试驱动审批。填入 6，点击合计，读回 42 items。动作序列来自脚本。导航改为核对文档及加载状态，两个浏览器用例在同一台云机上从约 17.7 秒降至 1.3 秒，单次观测，实际速度取决于网页。
+本次使用真实 Chromium 与环回测试网页，工单 b3d32b0e-fa85-45e2-b30e-1c64701a3efa 的 4 次工具调用含 2 次测试驱动审批。填入 6，点击合计，读回 42 items。动作序列来自脚本。导航改为核对文档及加载状态，两个浏览器用例在同一台云机上从约 17.7 秒降至 1.3 秒，单次观测，实际速度取决于网页。
 
 ## DSH 官方桌面
 
@@ -28,7 +28,7 @@ node scripts/desktop-acceptance.mjs --dsh
 
 ## Windows 隔离桌面实测
 
-[Windows Server 2025 的独立检查](https://github.com/laubeing-droid/legal-cn-crewbot/actions/runs/52540064852/job/162555270826)中，Edge 与 DSH 原生桌面两个步骤通过。Edge 通过 CrewBot 的工单审批与 CDP 执行网页任务。桌面脚本调用 CrewBot 的 computerUse 与官方 RC2 cua-mcp，不经过模型或工单审批。脚本创建自己专属的 Windows Forms 应用，确认会话已解锁，按随机窗名选中应用，从 UI Automation 辅助树读到 Count 41，调用按钮默认动作，从辅助树和应用写出的文件分别核实 Count 42，最后执行重置。第一次匹配遗漏聚焦标记而失败，修复后通过。
+[Windows Server 2025 隔离桌面](https://github.com/laubeing-droid/legal-cn-crewbot/actions/runs/52550355264/job/162590760624)上实跑 Edge 与官方 RC2 原生桌面。脚本在已解锁的临时账户创建专用 Windows Forms 窗口，使用预定的模型响应和审批处理器驱动真实工单。先读接口说明，用 UI Automation 读 Count 41，调用按钮默认动作。第三步后关闭 CrewBot，重新打开同一工单，建立新的桌面连接，重新定位窗口，读到 Count 42，再执行重置。共 6 次单项审批。窗口独立写出的文件也必须是 Count 42。最早匹配遗漏了聚焦标记，另一次窗体启动未赶上等待期限。修正匹配、路径和就绪检查后通过。
 
 仅在不含私人内容的独立测试账户中复验。按上文安装 RC2 并指定 CREWBOT_DSH_CLI。先在普通桌面运行 Edge 测试，确认隔离桌面可授权后再在新建的临时 PowerShell 中执行桌面测试。
 
