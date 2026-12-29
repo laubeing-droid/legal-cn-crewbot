@@ -31,7 +31,7 @@ def key(name):
     shell('input', 'keyevent', 'KEYCODE_' + name)
 
 
-def wait(check, timeout=50):
+def wait(check, timeout=145):
     end = time.monotonic() + timeout
     while not check():
         if time.monotonic() > end:
@@ -42,7 +42,7 @@ def wait(check, timeout=50):
 def tree():
     file = '/data/local/tmp/crewbot-ui.xml'
     shell('rm', '-f', file)
-    shell('uiautomator', 'dump', file)
+    adb('shell', 'uiautomator', 'dump', file, timeout=140)
     return ET.fromstring(shell('cat', file))
 
 
@@ -56,19 +56,20 @@ def capture(label, name, contains=''):
         global last
         try:
             last = tree()
-        except (ET.ParseError, subprocess.CalledProcessError):
+        except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             return False
         element = node(last, name)
         return element is not None and contains in element.get('text', '')
 
     try:
-        wait(ready)
+        wait(ready, 220)
     except TimeoutError:
         if 'last' in globals():
             reason = node(last,'config_status')
             if reason is not None:
                 print('Current state:', reason.get('text',''), flush=True)
         raise AssertionError('Expected Android control: ' + label + ' / ' + name) from None
+    assert shell('pidof',package).isdigit(), 'activity process missing: ' + label
     # All input is synthetic. Never export the secret field, even when masked.
     snapshot = deepcopy(last)
     secret = node(snapshot, 'secret_input')
@@ -89,8 +90,15 @@ def tap(name):
 
 
 def launch(*args):
-    result = shell('am', 'start', '-W', '-n', package+'/.MainActivity', *args)
-    assert 'Status: ok' in result, result
+    # am start -W has a short framework deadline. Use the visible app window,
+    # exact Android controls and a live process to verify readiness instead.
+    result = adb('shell', 'am', 'start', '-n', package+'/.MainActivity', *args, timeout=160)
+    assert 'Error:' not in result and 'Exception' not in result, result
+    def visible():
+        focus = next((line for line in shell('dumpsys','window').splitlines()
+                      if 'mCurrentFocus=' in line), '')
+        return package+'/' in focus and 'MainActivity' in focus
+    wait(visible, 220)
 
 
 def check_tls(folder):
@@ -128,6 +136,11 @@ def check_tls(folder):
 assert shell('getprop', 'ro.kernel.qemu') == '1'
 assert not shell('pm', 'list', 'packages', package), 'requires a fresh emulator'
 print(serial, shell('getprop','ro.build.fingerprint'), flush=True)
+webview = re.search(r'versionName=([\d.]+)', shell('dumpsys','package','com.android.webview'))
+legacy29 = (shell('getprop','ro.build.version.sdk') == '29' and webview
+            and webview[1] == '74.0.3729.185')
+if webview:
+    print('AOSP WebView', webview[1], flush=True)
 assert 'Success' in adb('install', str(APK), timeout=150)
 installed = shell('dumpsys', 'package', package)
 assert 'versionName=0.2.0-rc.6' in installed
@@ -157,20 +170,32 @@ time.sleep(2)
 if 'mInputShown=true' in shell('dumpsys','input_method'):
     key('BACK')
 capture('04-masked','save_button')
-with tempfile.TemporaryDirectory() as tmp:
-    check_tls(tmp)
+# Google AOSP's x86 API 29 r08 image has WebView 74 without document-start code.
+# It must reject the obsolete WebView before trying to pair. API 35 must test TLS.
+if legacy29:
+    refusal = '更新 Android System WebView'
+    tap('save_button')
+    capture('05-legacy-webview-blocked', 'config_status', refusal)
+    print('TLS test not run on WebView 74. Use the API 35 image for TLS refusal.')
+else:
+    refusal = '连接失败'
+    with tempfile.TemporaryDirectory() as tmp:
+        check_tls(tmp)
 
 pid = shell('pidof',package)
 key('HOME')
-wait(lambda: package not in next((line for line in shell('dumpsys','window').splitlines()
-                                 if 'mCurrentFocus=' in line), package))
+def background():
+    focus = next((line for line in shell('dumpsys','window').splitlines()
+                  if 'mCurrentFocus=' in line), '')
+    return 'Window{' in focus and package+'/' not in focus
+wait(background)
 key('SLEEP')
 wait(lambda: 'mWakefulness=Asleep' in shell('dumpsys','power') or 'mWakefulness=Dozing' in shell('dumpsys','power'))
 key('WAKEUP')
 wait(lambda: 'mWakefulness=Awake' in shell('dumpsys','power'))
 shell('wm','dismiss-keyguard')
 launch()
-capture('06-resumed','config_status','连接失败')
+capture('06-resumed','config_status',refusal)
 assert pid == shell('pidof',package)
 print('PASS HOME, sleep, wake and resume same process')
 shell('am','force-stop',package)

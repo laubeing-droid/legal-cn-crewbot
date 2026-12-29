@@ -31,8 +31,9 @@ jobs:
           "$tools/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0' emulator platform-tools "$image"
           echo no | "$tools/avdmanager" create avd -n crewbot -k "$image" --device pixel_6
           config="$ANDROID_AVD_HOME/crewbot.avd/config.ini"
-          sed -i '/^disk.dataPartition.size *=/d' "$config"
-          echo 'disk.dataPartition.size=2G' >> "$config"
+          sed -i -E '/^(disk.dataPartition.size|hw.lcd.(height|width|density)|hw.cpu.ncore|hw.keyboard|skin.name|skin.path) *=/d' "$config"
+          printf '%s\n' disk.dataPartition.size=2G hw.lcd.width=416 hw.lcd.height=896 hw.lcd.density=160 \
+            hw.cpu.ncore=2 hw.keyboard=yes skin.name=416x896 skin.path=416x896 >> "$config"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           bash gradlew --no-daemon --max-workers=2 assembleDebug
           mkdir -p dist evidence
