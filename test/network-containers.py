@@ -65,6 +65,21 @@ def host(stack,bridge,name):
         return result['result']
     return api
 
+def boundary():
+    data=b'order id,invoice,quantity,notes\n'
+    record=b'402,121450,100,hello\n'
+    limit=20*1024**2
+    data+=record*((limit-len(data))//len(record))
+    data+=b' '*(limit-len(data))
+    assert len(data)==limit
+    # boundary+1 must fail on the server before the peer sees any mail
+    right_before=right()['messages']
+    left(dict(action='send',host=office['hostId'],bot='chief',peer='math',body='over limit',requestId=uuid.uuid4().hex),
+       file=dict(name='extra.csv',data=base64.b64encode(data+b'X').decode()),expect=400)
+    assert right()['messages']==right_before
+    print('PASS server rejected 20MiB + 1 byte without delivery')
+    yield '边界清单.csv',data
+
 def samples():
     png=io.BytesIO()
     Image.frombytes('RGB',(960,640),secrets.token_bytes(960*640*3)).save(png,'PNG')
@@ -139,7 +154,9 @@ with ExitStack() as stack:
         assert final==dict(hash='sha256:'+hashlib.sha256(code.encode()).hexdigest(),size=5)
         print('PASS: input',repr(data),'output receipt.txt',code,final['hash'])
         sys.exit(0)
-    for index,(name,data) in enumerate(samples()):
+    full_size='--boundary' in sys.argv
+    now=time.monotonic()
+    for index,(name,data) in enumerate(boundary() if full_size else samples()):
         sent,msg=send(name,data)
         file=msg['attachment']
         action=dict(action='accept',id=msg['id'],acceptHash=file['hash'],requireArtifact=True)
@@ -173,6 +190,10 @@ with ExitStack() as stack:
         final=left(path=url(arrived),download=True,asDevice=True)
         assert final==dict(hash='sha256:'+hashlib.sha256(data).hexdigest(),size=len(data))
         print('PASS',name,final['size'],final['hash'],flush=True)
+    if full_size:
+        assert len(right(path='/api/work')['tasks'])==1
+        print('Seconds including upload, invalid-file rejection, restart, review & downloads',round(time.monotonic()-now,3))
+        sys.exit(0)
     sent,m=send('校验.txt',b'integrity')
     left(corrupt=sent['id'])
     assert '散列' in right(dict(action='collect',id=m['id']),expect=409)['error']

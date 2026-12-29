@@ -1,0 +1,12 @@
+Private LAN, separate storage, no mounts: http://172.18.0.2:8767 http://172.18.0.3:8767
+PASS server rejected 20MiB + 1 byte without delivery
+Receiver killed, restarted with 86016 of 20971520 bytes
+PASS 边界清单.csv 20971520 sha256:b2ad44601020ab37ffdd50c7e701c911414faa9cc5cdf43f6fb8317cc033cc7f
+Seconds including upload, invalid-file rejection, restart, review & downloads 36.767
+
+Standalone --boundary reproduction on the same host
+Private LAN, separate storage, no mounts: http://172.18.0.2:8767 http://172.18.0.3:8767
+PASS server rejected 20MiB + 1 byte without delivery
+Receiver killed, restarted with 86016 of 20971520 bytes
+PASS 边界清单.csv 20971520 sha256:b2ad44601020ab37ffdd50c7e701c911414faa9cc5cdf43f6fb8317cc033cc7f
+Seconds including upload, invalid-file rejection, restart, review & downloads 53.349
