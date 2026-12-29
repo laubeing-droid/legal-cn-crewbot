@@ -23,6 +23,7 @@ export const ACTIONS = {
   web_search:     { effect: 'read',         redo: 'rerunnable',  idempotent: true },
   browser_open:   { effect: 'read',         redo: 'rerunnable',  idempotent: true },
   browser_read:   { effect: 'read',         redo: 'rerunnable',  idempotent: true },
+  create_routine: { effect: 'local_write',  redo: 'verify_first', idempotent: true },
   create_file:    { effect: 'local_write',  redo: 'verify_first', idempotent: false },
   edit_file:      { effect: 'local_write',  redo: 'verify_first', idempotent: false },
   delete_file:    { effect: 'destructive',  redo: 'never_auto',   idempotent: false },

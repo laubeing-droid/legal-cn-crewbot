@@ -130,6 +130,8 @@ function pauseUnfinished(root) {
   const changes={};
   const db=new DatabaseSync(join(root,'pangdun.sqlite'));
   try{
+    if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paired_devices'").get())
+      db.exec('UPDATE paired_devices SET revoked_at=CURRENT_TIMESTAMP WHERE revoked_at IS NULL');
     const specs=[
       // 已开始的任务不自动重跑：在途项转为 blocked，由「核实后续办」的
       // 人工路径接手；写入结果不明的标 mutation_uncertain；尚未开始的

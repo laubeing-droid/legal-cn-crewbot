@@ -119,7 +119,7 @@ test('自动运行：写入免审批直接完成（tool.call 留痕 autoRun）�
   } finally { raw.close(); }
 });
 
-test('自动运行覆盖命令类；逐次路径命令类 TTL 约 5 分钟新鲜授权', async t => {
+test('自动运行不能跳过命令确认；逐次路径命令类 TTL 约 5 分钟新鲜授权', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'approval-auto-cmd-'));
   const apps = [];
   t.after(async () => { for (const a of apps) await a.close(); await rm(dir, { recursive: true, force: true }); });
@@ -136,11 +136,11 @@ test('自动运行覆盖命令类；逐次路径命令类 TTL 约 5 分钟新鲜
       : useTool(params),
   });
   apps.push(c);
-  // 命令类在自动运行下同样免审批直接执行（不再有按命令绑定的常设授权）。
-  const j = c.submit({ botId: 'chief', goal: '命令自动运行', requestId: 'cmd-auto-1' });
-  await state(c, j.id, 'completed');
-  assert.ok(!c.events(j.id).some(e => e.event === 'approval.required'), '命令免审批直接执行');
-  // 关掉自动运行 → 命令类回到逐次审批，TTL 固定约 5 分钟新鲜授权（不随可配 TTL 放大）。
+  const j = c.submit({ botId:'chief',goal:'命令确认',requestId:'cmd-auto-1' });
+  const review=await state(c,j.id,'awaiting_approval');
+  assert.ok(!c.events(j.id).some(e=>e.event==='tool.call'));
+  c.approve(j.id,{...review.approval,allow:true});
+  await state(c,j.id,'completed');
   c.replaceRoster([{ ...chief, auto_run: false }]);
   next = () => ({ call: mk('run_command', { command: 'echo manual' }) });
   const manual = c.submit({ botId: 'chief', goal: '命令逐次', requestId: 'cmd-manual-1' });
@@ -148,7 +148,7 @@ test('自动运行覆盖命令类；逐次路径命令类 TTL 约 5 分钟新鲜
   const raw = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const rows = raw.prepare('SELECT action, created_at, expires_at FROM approvals').all();
-    assert.equal(rows.length, 1, '只有逐次那一单产生审批行');
+    assert.equal(rows.length, 2, '两张命令单各需审批');
     assert.equal(rows[0].action, 'run_command');
     const span = Date.parse(rows[0].expires_at) - Date.parse(rows[0].created_at);
     assert.ok(Math.abs(span - 5 * 60_000) <= 10_000, 'run_command 审批约 5 分钟，实际 ' + span);

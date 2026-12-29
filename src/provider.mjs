@@ -178,7 +178,9 @@ export async function runApi({ bot, text, messages, signal, env = process.env, f
   const stream = bot.stream === true;
   const headers = { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' };
   if (key) headers.Authorization = 'Bearer ' + key;
-  const body = JSON.stringify({ model: bot.model.trim(), messages: payloadMessages(bot, text, messages), stream });
+  const body = JSON.stringify({ model: bot.model.trim(), messages: payloadMessages(bot, text, messages), stream,
+    ...(bot.maxOutputTokens ? {[bot.chatTokenField||'max_tokens']:bot.maxOutputTokens} : {}),
+    ...(bot.reasoningEffort ? {reasoning_effort:bot.reasoningEffort} : {}) });
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) {
     throw new ProviderError('configuration', '模型请求超时配置不正确。');
   }

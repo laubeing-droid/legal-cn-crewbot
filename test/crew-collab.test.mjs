@@ -171,3 +171,23 @@ test('PIT-12 通过 HTTP 暂存并随消息提交附件，跨重启下载逐字�
  assert.equal(result.status,200);
  assert.deepEqual(Buffer.from(await result.arrayBuffer()),bytes);
 });
+
+test('T2 一句话安排例程须审批，提交后仍暂停，重启同号不重复',async t=>{
+ const f=await setup(t,{bots:[{...bots[0],tools:['create_routine'],auto_run:true}],
+  crewModel:async({items})=>items.at(-1).kind==='result'?{text:'已创建，待开启'}:
+   {call:{id:'plan1',name:'create_routine',args:{title:'日报',goal:'汇总进度',intervalMinutes:1440}}}});
+ const input={botId:'a7',requestId:randomUUID(),goal:'每天汇总进度'};
+ const [,job]=await f.req('/api/work',input);
+ let approval;
+ for(let i=0;i<80&&!approval;i++){await nap(20);approval=(await f.req('/api/work/'+job.id))[1].approval;}
+ assert.ok(approval);
+ assert.deepEqual((await f.req('/api/routines'))[1].routines,[]);
+ const {approvalId,argHash}=approval;
+ const [code]=await f.req('/api/work/'+job.id+'/approval',{approvalId,argHash,allow:true});
+ assert.equal(code,200);
+ for(let i=0;i<80&&(await f.req('/api/work/'+job.id))[1].state!=='completed';i++)await nap(20);
+ await f.restart();
+ assert.equal((await f.req('/api/work',input))[1].id,job.id);
+ const rows=(await f.req('/api/routines'))[1].routines;
+ assert.deepEqual(rows.map(r=>[r.title,r.intervalMinutes,r.botId,r.enabled]),[['日报',1440,'a7',false]]);
+});

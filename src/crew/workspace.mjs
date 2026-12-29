@@ -8,6 +8,9 @@ export const sha256 = v => createHash('sha256').update(v).digest('hex');
 const MAX = 65536;
 const textArg = { type: 'string' };
 export const toolDefinitions = [
+  { name:'create_routine', description:'为本岗位新建暂停的例程。本人另行开启才会定期执行和产生费用。', parameters:{
+    type:'object',properties:{title:textArg,goal:textArg,intervalMinutes:{type:'integer',minimum:15,maximum:10080}},
+    required:['title','goal','intervalMinutes'],additionalProperties:false} },
   { name: 'read_file', description: '读取当前 Bot 工作区已有的 UTF-8 文件', parameters: { type: 'object', properties: { path: textArg }, required: ['path'], additionalProperties: false } },
   { name: 'create_file', description: '在当前 Bot 工作区新建 UTF-8 文件。必须经本人审批，永不覆盖。', parameters: { type: 'object', properties: { path: textArg, content: textArg }, required: ['path', 'content'], additionalProperties: false } },
   { name: 'edit_file', description: '整文替换当前 Bot 工作区内已有的 UTF-8 文件。必须经本人审批，写后读回。', parameters: { type: 'object', properties: { path: textArg, content: textArg }, required: ['path', 'content'], additionalProperties: false } },
@@ -53,6 +56,12 @@ export function describeCall(call) {
     if (args.content !== undefined && (typeof args.content !== 'string' || Buffer.byteLength(args.content) > MAX)) throw Error('写入内容或参数无效');
   } else if (call.name === 'web_fetch' || call.name === 'browser_open') {
     expect('url'); cleanUrl(args.url);
+  } else if (call.name === 'create_routine') {
+    expect('title','goal','intervalMinutes');
+    if(typeof args.title!=='string'||!args.title.trim()||args.title.length>120||
+       typeof args.goal!=='string'||!args.goal.trim()||args.goal.length>4000||
+       !Number.isInteger(args.intervalMinutes)||args.intervalMinutes<15||args.intervalMinutes>10080)
+      throw Error('例程需要标题、任务与 15–10080 分钟间隔');
   } else if (call.name === 'web_search') {
     expect('query');
     if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 400) throw Error('检索词无效');
@@ -76,7 +85,7 @@ export function describeCall(call) {
         (args.value !== undefined && (typeof args.value !== 'string' || args.value.length > 8000))) throw Error('页面操作参数无效');
   }
   const decision = policy.effect === 'read' ? 'allow' : 'require_approval';
-  const reason = decision === 'allow'
+  const reason = call.name==='create_routine' ? '只新建暂停的例程。另行确认开启后才会定期消耗额度。' : decision === 'allow'
     ? '仅读取，不改变工作区或外部状态。'
     : { local_write: '写入会改变工作区，须由当前用户确认实际路径和内容。',
         command: '命令与页面操作影响面大，须由当前用户逐次确认。',

@@ -34,7 +34,7 @@ for(const page of ['overview','network']){
   assets.set('/'+page,[page+'.html','text/html; charset=utf-8']);
   assets.set('/'+page+'.js',[page+'.js','text/javascript; charset=utf-8']);
 }
-const privateKeys = ['baseUrl','keyEnv','protocol','store','stream','maxOutputTokens','chatTokenField'];
+const privateKeys = ['reasoningEffort','baseUrl','keyEnv','protocol','store','stream','maxOutputTokens','chatTokenField'];
 const originsFor = () => (process.env.PANGDUN_ALLOWED_ORIGINS || '').split(',').map(s=>s.trim()).filter(Boolean);
 const TOOL_NAMES = Object.keys(ACTIONS);
 const cleanWebhook = u => {
@@ -54,6 +54,7 @@ export function validateBots(bots, synthetic = false) {
     for (const [field, max, required] of [['name',64,true],['role',2400,false],['model',120,false],['baseUrl',800,false],['keyEnv',100,false]]) {
       if ((b[field] !== undefined || required) && (typeof b[field] !== 'string' || b[field].length > max || required && !b[field].trim())) throw new Error('机器人配置字段无效：' + field);
     }
+    if(b.reasoningEffort!==undefined&&!['low','medium','high'].includes(b.reasoningEffort))throw Error('推理强度无效');
     if(b.maxOutputTokens!==undefined&&(!Number.isSafeInteger(b.maxOutputTokens)||b.maxOutputTokens<64||b.maxOutputTokens>8192))throw Error('maxOutputTokens 需介于 64 和 8192');
     if(b.chatTokenField!==undefined&&!['max_tokens','max_completion_tokens'].includes(b.chatTokenField))throw Error('chatTokenField 配置无效');
     if(b.primary!==undefined&&typeof b.primary!=='boolean')throw Error('primary 只能是布尔值');
@@ -228,7 +229,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     if(!Number.isInteger(record.revision)||record.revision<1)throw Error('岗位配置版本无效');
     clean=validateBots(record.bots,synthetic||!!run);revision=record.revision;
   }catch(e){if(e.code!=='ENOENT')throw e;}
-  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,notify,tools,commands,webhooks,mcp,browser,voice})=>({id,name,role,backend,model,primary,notify,tools,
+  const viewBots=()=>clean.map(({id,name,role,backend,model,primary,notify,title,avatar,visibility,tools,commands,webhooks,mcp,browser,voice})=>({id,name,role,backend,model,primary,notify,title,avatar,visibility,tools,
     ...(commands!==undefined?{commands}:{}),...(webhooks!==undefined?{webhooks}:{}),...(mcp!==undefined?{mcp}:{}),...(browser!==undefined?{browser}:{}),...(voice!==undefined?{voice}:{})}));
   // 岗位编辑：支持 {id,deleted:true} 删岗——primary 不可删（400）；删最后一个岗位、
   // 被删岗位有未完成（queued/running/awaiting_approval）工单拒删（409）；未完成 chat 工单
@@ -267,6 +268,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         next=validateBots(clean.filter(x=>x.id!==bot.id),synthetic||!!run);
       }else{
         const patch={...previous,...bot};
+        for(const k of ['maxOutputTokens','reasoningEffort'])if(patch[k]===null)delete patch[k];
         if(patch.backend==='api'&&patch.baseUrl){
           let u;
           try{u=new URL(patch.baseUrl);}catch{throw err(400,'API 地址无效');}
@@ -391,6 +393,11 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       const bot=clean.find(b=>b.id===params.botId);
       switch(call.name){
         case 'read_file': case 'create_file': case 'edit_file': case 'delete_file': return useTool(params);
+        case 'create_routine': {
+          const requestId='schedule:'+createHash('sha256').update(JSON.stringify([params.taskId,call.id])).digest('hex');
+          const routine=routines.create({...call.args,requestId,botId:params.botId});
+          return {id:routine.id,title:routine.title,enabled:routine.enabled,intervalMinutes:routine.intervalMinutes};
+        }
         case 'web_fetch': return webFetch(params);
         case 'web_search': return webSearch(params);
         case 'run_command': return runCommand({...params,bot});

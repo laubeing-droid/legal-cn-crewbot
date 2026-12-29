@@ -246,11 +246,13 @@ export async function nextModel({bot,items,previousResponseId,env=process.env,fe
   const spec = responses ? {
     model:bot.model.trim(),instructions:instructions(bot),input:formatInput(continued ? items.slice(-1) : items),
     store,stream,max_output_tokens:outputLimit,
+    ...(bot.reasoningEffort?{reasoning:{effort:bot.reasoningEffort}}:{}),
     ...(tools.length && !store && url.origin === 'https://api.deepseek.com' ? {reasoning:{effort:'none'}} : {}),
     ...(tools.length ? {tools:tools.map(t => ({type:'function',...t})),parallel_tool_calls:false} : {}),
     ...(continued ? {previous_response_id:previousResponseId} : {}),
   } : {
     model:bot.model.trim(),messages:formatChat(bot,items),stream:false,[chatTokenField]:outputLimit,
+    ...(bot.reasoningEffort&&!(tools.length&&url.origin==='https://api.deepseek.com')?{reasoning_effort:bot.reasoningEffort}:{}),
     ...((tools.length || nativeSearch) ? {tools:[
       ...tools.map(t => ({type:'function',function:t})),
       ...(nativeSearch ? [{type:'deepseek_web_search'},{type:'deepseek_read_url'}] : []),

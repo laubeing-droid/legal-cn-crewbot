@@ -21,13 +21,14 @@ const FRESH_APPROVAL_MS=5*60*1000;
 const approvalTtlFor=(effect,configured)=>effect==='local_write'?configured:FRESH_APPROVAL_MS;
 const readPending=r=>r?.pending?decode(r.pending):null;
 // 接受工具名或完整 pending 对象两种入参，统一查注册表。
+const mayAutoRun=(bot,call)=>bot?.auto_run===true&&call.name==='create_file';
 const policyOf=p=>classify(typeof p==='string'?p:p?.call?.name);
 const time=()=>new Date().toISOString();
 const decode=x=>JSON.parse(x);
 const enc=x=>JSON.stringify(x);
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
 const PROFILE_VERSION=3;
-const profile=b=>sha256(enc([PROFILE_VERSION,b.id,b.name,b.role,b.backend,b.protocol,b.baseUrl,b.model,b.keyEnv,b.store,b.stream,b.tools,b.maxOutputTokens,b.chatTokenField,b.commands??null,b.webhooks??null,b.mcp??null,b.browser??null]));
+const profile=b=>sha256(enc([PROFILE_VERSION,b.id,b.name,b.role,b.backend,b.protocol,b.baseUrl,b.model,b.keyEnv,b.store,b.stream,b.tools,b.maxOutputTokens,b.chatTokenField,b.commands??null,b.webhooks??null,b.mcp??null,b.browser??null,...(b.reasoningEffort?[b.reasoningEffort]:[])]));
 
 function verification(r){
  const pending=readPending(r);
@@ -358,9 +359,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   if(!stillConfigured(id,bot))return false;
   const policy=policyOf(p.call.name);
   const isMutation=policy.effect!=='read';
-  // 岗位级总开关 bot.auto_run：ON＝登记动作免逐次审批直接执行（白名单与 describeCall
-  // 校验已在更早处生效）；结果不明的冻结在下方 catch 路径，不随开关放行。
-  const autoRun=isMutation&&bot.auto_run===true;
+  const autoRun=p.autoRun===true&&mayAutoRun(roster.get(bot.id),p.call);
   if(isMutation&&!autoRun){
    if(!p.approval?.allow){settle(id,'blocked','approval_missing','未见批准记录；未执行写入。');return false;}
    if(p.attemptedAt){settle(id,'blocked','mutation_uncertain',uncertainNote);return false;}
@@ -382,9 +381,9 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   try{
    // Don't abandon an approved write on user stop: the filesystem operation
    // may already be committed. Bound the wait, then leave the intent unresolved.
-   output=await deadline(()=>tool({root,botId:bot.id,call,approvedHash:autoRun||p.approval?.allow?p.argHash:null}),toolTimeoutMs,isMutation?undefined:signal);
+   output=await deadline(()=>tool({root,botId:bot.id,taskId:id,call,approvedHash:autoRun||p.approval?.allow?p.argHash:null}),toolTimeoutMs,isMutation?undefined:signal);
    const verified=await verifyOutput(id,bot,call,policy,output,signal);
-   if(verified.evidence===false)throw new Error('写入回执无法核对');
+   if(!verified||verified.evidence===false)throw new Error('写入回执无法核对');
    output=verified.output; evidence=verified.evidence;
   }catch(error){
    if(closed)return false;
@@ -418,7 +417,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    db.prepare('UPDATE tickets SET items=?,pending=NULL,updated_at=? WHERE id=?').run(enc(items),time(),id);
    // 一次性动作成功交付即用掉该批准。
    if(p.approvalId&&!approvalRow(p.approvalId)?.used_at)markApproval(p.approvalId,{used_at:time()});
-   const {content,...logged}=output;
+   const logged=Object.fromEntries(['path','bytes','sha256','created','edited','deleted','verified','exitCode','status','action','isError','truncated','delivered','id','enabled'].filter(k=>output[k]!==undefined).map(k=>[k,output[k]]));
    append(id,'tool.result',{name:call.name,callId:call.id,output:logged,verification:evidence??null,outputHash:sha256(enc(output)),elapsedMs:Date.now()-ms});
   });
   emit('task.phase',{taskId:id,botId:bot.id,roomId:row(id).room_id??null,phase:'idle'});
@@ -550,9 +549,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    const validated={id:call.id,name:call.name,args:{...call.args}};
    items.push({kind:'call',call:validated});
    if(Buffer.byteLength(enc(items))>MAX_CONTEXT){tx(()=>finishStep(id,'done'));settle(id,'blocked','context_full','拟执行输入会超出任务上下文上限，未调用工具。');return;}
-   // 执行闸：auto_run=岗位级总开关，ON 时登记动作免审批直接进执行；
-   // 白名单（上一行 try 块）与 describeCall 校验先于此生效，边界不变。
-   const autoRun=bot.auto_run===true;
+   const autoRun=mayAutoRun(roster.get(bot.id),call);
    const needsApproval=policy.decision==='require_approval'&&!autoRun;
    const pending={...policy,call:validated,...(policy.decision==='require_approval'&&autoRun?{autoRun:true}:{}),...(needsApproval?{approvalId:randomUUID()}: {})};
    tx(()=>{

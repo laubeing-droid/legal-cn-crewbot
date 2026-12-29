@@ -12,6 +12,7 @@ test('注册表逐工具归类：每个登记项都有 effect/redo，且与裁�
     web_search: { effect: 'read', redo: 'rerunnable' },
     browser_open: { effect: 'read', redo: 'rerunnable' },
     browser_read: { effect: 'read', redo: 'rerunnable' },
+    create_routine: { effect: 'local_write', redo: 'verify_first' },
     create_file: { effect: 'local_write', redo: 'verify_first' },
     edit_file: { effect: 'local_write', redo: 'verify_first' },
     delete_file: { effect: 'destructive', redo: 'never_auto' },
