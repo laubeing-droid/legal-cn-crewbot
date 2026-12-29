@@ -3,7 +3,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {nextModel} from './model.mjs';
 import {describeCall,sha256,useTool} from './workspace.mjs';
 import {classify,isWriteAction} from './actions.mjs';
-import {LEDGER_DDL} from '../ledger.mjs';
+import {LEDGER_DDL,ensureArtifactFlag} from '../ledger.mjs';
 
 const STAGES=8, CONCURRENCY=3, MAX_CONTEXT=256*1024;
 // A9 工单自动压缩：items 超 COMPACT_AT（MAX_CONTEXT 一半）先压缩，证据行与 goal 原文永不丢弃。
@@ -14,6 +14,7 @@ const pausedNote='已停在持久化断点；只有本人明确继续才会运�
 const timeoutNote='执行等待超时。未自动重试，请检查回执后手动继续。';
 const unverifiedNote='模型调用或本地动作未完整回验；不会自动重试。';
 const deniedNote='本人拒绝这份输入。';
+const fileWrites=['create_file','edit_file'];
 // 审批 TTL 按效果分档（照 Grok 口径）：local_write 默认 1 小时（approvalTtlMs 可配）；
 // command/outbound/destructive 固定 5 分钟新鲜授权（照 Grok 设备工具口径），不随可配 TTL 放大。
 const approvalTtlDefault=3600*1000;
@@ -33,8 +34,10 @@ const profile=b=>sha256(enc([PROFILE_VERSION,b.id,b.name,b.role,b.backend,b.prot
 function verification(r){
  const pending=readPending(r);
  const results=decode(r.items).filter(i=>i.kind==='result');
- const verifiedArtifacts=results.flatMap(i=>i.verification==='artifact_readback'
+ const receipts=results.flatMap(i=>i.verification==='artifact_readback'
   ? [{path:i.output.path,bytes:i.output.bytes,sha256:i.output.sha256}] : []);
+ // A file edited multiple times is delivered once, at its last verified revision.
+ const verifiedArtifacts=r.require_artifact?[...new Map(receipts.map(f=>[f.path,f])).values()]:receipts;
  const trashReceipts=results.filter(i=>i.verification==='trash_receipt').length;
  const readCount=results.filter(i=>i.verification==='read_receipt').length;
  const failedTools=results.filter(i=>!!i.output?.error).length;
@@ -47,6 +50,7 @@ function verification(r){
 
 const statusRow=r=>r?{
  id:r.id,requestId:r.request_id,botId:r.bot_id,roomId:r.room_id??null,goal:r.goal,state:r.state,
+ requireArtifact:r.require_artifact===1,
  blockReason:r.block_reason??null,kind:r.kind,plan:r.plan?decode(r.plan):null,step:r.step,
  result:r.final,error:r.error,verification:verification(r),
  approval:r.state==='awaiting_approval'&&r.pending?decode(r.pending):null,
@@ -61,6 +65,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
  const db=new DatabaseSync(dbPath,{timeout:5000});
  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
  db.exec(LEDGER_DDL);
+ ensureArtifactFlag(db);
  let roster=new Map(availableBots(bots));
  function availableBots(list){
   return list.filter(b=>['api','synthetic'].includes(b.backend)).map(b=>[b.id,{...b,tools:b.tools?.slice()}]);
@@ -138,21 +143,28 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
  });
  for(const [topic,payload] of startup)emit(topic,payload);
  const kindOf=requestId=>requestId.startsWith('team:')?'team':requestId.startsWith('routine:')?'routine':'work';
- function submit({botId,goal,requestId,roomId=null}){
+ function submit({botId,goal,requestId,roomId=null,requireArtifact=false}){
   if(!roster.has(botId))fail(400,'此 Bot 尚未配置可用的工作流后端');
+  if(typeof requireArtifact!=='boolean')fail(400,'是否必须交付文件只能填布尔值');
   if(typeof goal!=='string'||!goal.trim()||goal.length>8000||typeof requestId!=='string'||!/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId))fail(400,'任务或请求编号无效');
   goal=goal.trim();
   const noteIds=recall?.(botId,null,roomId)?.slice(0,10).map(x=>x.id)??[];
   let fresh=false;
   const out=tx(()=>{
    const prev=db.prepare('SELECT * FROM tickets WHERE request_id=?').get(requestId);
-   if(prev){if(prev.bot_id!==botId||prev.goal!==goal||prev.room_id!==roomId)fail(409,'此请求号已用于不同任务');return statusRow(prev);}
+   if(prev){
+    if(prev.bot_id!==botId||prev.goal!==goal||prev.room_id!==roomId||prev.require_artifact!==+requireArtifact||
+       prev.kind!==kindOf(requestId))fail(409,'此请求号已用于不同任务');
+    return statusRow(prev);
+   }
+   if(requireArtifact&&!roster.get(botId).tools?.some(name=>fileWrites.includes(name)))
+    fail(400,'此岗位没有创建或编辑文件的权限，请选择具备相应权限的岗位。');
    if(db.prepare(`SELECT count(*) AS n FROM tickets WHERE kind IN ('work','routine','team') AND state IN (${activeState})`).get().n>=100)fail(409,'待办已满');
    const id=randomUUID(),stamp=time();
-   db.prepare(`INSERT INTO tickets(id,request_id,kind,bot_id,room_id,goal,state,items,config_hash,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,'queued',?,?,?,?)`).run(id,requestId,kindOf(requestId),botId,roomId,goal,enc([{kind:'goal',text:goal}]),profile(roster.get(botId)),stamp,stamp);
+   db.prepare(`INSERT INTO tickets(id,request_id,kind,bot_id,room_id,goal,require_artifact,state,items,config_hash,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,'queued',?,?,?,?)`).run(id,requestId,kindOf(requestId),botId,roomId,goal,+requireArtifact,enc([{kind:'goal',text:goal}]),profile(roster.get(botId)),stamp,stamp);
    if(noteIds.length)db.prepare('UPDATE tickets SET recall=? WHERE id=?').run(enc(noteIds),id);
-   append(id,'bot.message',{from:'owner',goalHash:sha256(goal)});
+   append(id,'bot.message',{from:'owner',goalHash:sha256(goal),requireArtifact});
    fresh=true;
    return statusRow(row(id));
   });
@@ -295,7 +307,8 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    }).finally(()=>{live.delete(r.id);liveBots.delete(r.bot_id);schedule();});
   }
  }
- function settle(id,state,blockReason,error){tx(()=>{
+ function settle(id,state,blockReason,error,before){tx(()=>{
+  before?.();
   db.prepare('UPDATE tickets SET state=?,block_reason=?,error=?,updated_at=? WHERE id=?').run(state,blockReason??null,error??null,time(),id);
   append(id,'task.'+state,{error:error??null,blockReason:blockReason??null});
  });
@@ -323,18 +336,16 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    if(call.name==='read_file')return {output,evidence:validRead(output,call.args.path)?'read_receipt':null};
    return {output,evidence:output&&!output.error?'read_receipt':null};
   }
-  if(policy.effect==='local_write'&&call.name==='create_file'){
+  if(policy.effect==='local_write'&&fileWrites.includes(call.name)){
+   const action=call.name==='create_file'?'created':'edited';
    const expected=sha256(call.args.content);
-   if(!output?.created||output.path!==call.args.path||output.sha256!==expected||output.bytes!==Buffer.byteLength(call.args.content))return false;
+   if(!output?.[action]||output.path!==call.args.path||output.sha256!==expected||output.bytes!==Buffer.byteLength(call.args.content))return false;
    // 写后逐字节读回：只有读回一致才算已核实交付。
    // 读回走原始 useTool：写后逐字节读回是运行时自身的核验，不经模型侧工具封装。
    const read=await deadline(()=>useTool({root,botId:bot.id,call:{id:call.id,name:'read_file',args:{path:call.args.path}}}),toolTimeoutMs);
    if(!validRead(read,call.args.path)||read.content!==call.args.content)return {output,evidence:false};
-   return {output:{path:read.path,created:true,bytes:read.bytes,sha256:read.sha256,verified:true},evidence:'artifact_readback'};
-  }
-  if(policy.effect==='local_write'&&call.name==='edit_file'){
-   if(!output?.edited||output.path!==call.args.path||output.sha256!==sha256(call.args.content))return {output,evidence:false};
-   return {output,evidence:'artifact_readback'};
+   return {output:{path:read.path,[action]:true,bytes:read.bytes,sha256:read.sha256,verified:true,
+    ...(action==='edited'&&output.previous?{previous:output.previous}:{})},evidence:'artifact_readback'};
   }
   if(policy.effect==='destructive')return output?.deleted&&output.trash?{output,evidence:'trash_receipt'}:false;
   // command/outbound：本地能确认的只有「指令已发出」；送达与远端效果不可知。
@@ -489,14 +500,48 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   });
   return true;
  }
+ function complete(id,bot,text,save){
+  tx(()=>{
+   save?.();
+   db.prepare("UPDATE tickets SET state='completed',final=?,error=NULL,block_reason=NULL,checkpoint=NULL,updated_at=? WHERE id=?").run(text,time(),id);
+   append(id,'task.completed',{resultHash:sha256(text),verification:verification(row(id)).state});
+  });
+  emit('task.state',{taskId:id,botId:bot.id,roomId:row(id).room_id??null,state:'completed'});
+  emit('task.phase',{taskId:id,botId:bot.id,roomId:row(id).room_id??null,phase:'idle'});
+ }
+ // Model output is only a draft until the latest receipt for every delivered path
+ // still matches the actual file. Resuming this checkpoint never replays a write.
+ async function finishDelivery(id,bot,text,signal){
+  const files=verification(row(id)).verifiedArtifacts;
+  try{
+   if(!files.length)throw Error('无文件回执');
+   for(const file of files){
+    const {path}=file;
+    const call={id:'verify-delivery',name:'read_file',args:{path}};
+    const read=await deadline(()=>useTool({root,botId:bot.id,call}),toolTimeoutMs,signal);
+    if(!validRead(read,path)||read.bytes!==file.bytes||read.sha256!==file.sha256)throw Error('文件与回执不符');
+   }
+  }catch(error){
+   if(signal.aborted||closed)throw error;
+   settle(id,'blocked','artifact_changed','交付文件已变化或无法读回。请恢复到工具回执中的版本后继续，续办只重新核验文件，不会重复写入。');
+   return;
+  }
+  signal.throwIfAborted();
+  if(!closed&&stillConfigured(id,bot))complete(id,bot,text);
+ }
  async function run(id,bot,signal){
   if(!row(id).plan){
    const plan=[{kind:'goal',deps:[],state:'done'}];
    tx(()=>{db.prepare('UPDATE tickets SET plan=? WHERE id=?').run(enc(plan),id);
      append(id,'plan.created',{kind:'execution_outline',modelGenerated:false,maxModelTurns:STAGES});});
   }
-  if(row(id).pending){
-   const pending=readPending(row(id));
+  const initial=row(id);
+  if(initial.require_artifact&&initial.checkpoint){
+   const {artifactFinal}=decode(initial.checkpoint);
+   if(artifactFinal)return finishDelivery(id,bot,artifactFinal,signal);
+  }
+  if(initial.pending){
+   const pending=readPending(initial);
    if(isWriteAction(pending.call?.name)&&!pending.approval?.allow&&!pending.autoRun){settle(id,'blocked','approval_missing','未见批准记录；未执行写入。');return;}
    if(!await execute(id,bot,pending,signal))return;
   }
@@ -513,28 +558,55 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    tx(()=>{addStep(id,'model','running');append(id,'model.requested',{model:bot.model??null,protocol:bot.protocol??'responses',step:r.step+1});});
    // 活动事件：bot 开始一轮（在输入）。
    emit('task.phase',{taskId:id,botId:bot.id,roomId:r.room_id??null,phase:'generating'});
-   const result=await deadline(()=>model({bot,items:withRecall(bot.id,id,modelItems(items)),previousResponseId:r.previous_response_id,signal}),modelTimeoutMs,signal);
+   const needsFile=r.require_artifact&&!items.some(i=>i.kind==='result'&&i.verification==='artifact_readback');
+   const reminded=needsFile&&r.checkpoint&&decode(r.checkpoint).artifactReminder;
+   const request={bot,items:withRecall(bot.id,id,modelItems(items)),previousResponseId:r.previous_response_id,signal};
+   if(needsFile){
+    const tools=bot.tools.filter(name=>fileWrites.includes(name)).join(' 或 ');
+    const note='\n'+(reminded?'上次回复没有文件写入回执。':'')+'本工单必须交付文件。请调用 '+tools+' 实际写入目标文件，核实成功后再报告。不要重复已执行的操作。';
+    // Stored Responses continuations only send the last tool output and instructions.
+    if((bot.store&&request.items.length>1)||request.items[0].text.length+note.length>8000)
+     request.bot={...bot,role:(bot.role||'')+note};
+    else request.items[0].text+=note;
+   }
+   const result=await deadline(()=>model(request),modelTimeoutMs,signal);
    if(closed)return;
    signal.throwIfAborted();
    if(!result||typeof result!=='object')throw new Error('模型无结果');
    const call=result.call;
    const responseId=typeof result.responseId==='string'&&result.responseId.length<=300?result.responseId:null;
    const usage=result.usage?{input:Number.isFinite(result.usage.input)?result.usage.input:0,output:Number.isFinite(result.usage.output)?result.usage.output:0}:null;
-   const saveResponse=()=>{
+   const saveResponse=(nextId=responseId)=>{
     finishStep(id,'done');
-    db.prepare('UPDATE tickets SET step=step+1,previous_response_id=?,updated_at=? WHERE id=?').run(responseId,time(),id);
+    db.prepare('UPDATE tickets SET step=step+1,previous_response_id=?,updated_at=? WHERE id=?').run(nextId,time(),id);
     append(id,'model.responded',{responseId,usage});
    };
    if(!call){
     if(typeof result.text!=='string'||!result.text.trim()||result.text.length>32000){tx(()=>finishStep(id,'done'));settle(id,'blocked','no_result','无有效结果');return;}
+    if(needsFile){
+     // Keep the previous tool-call anchor, never attach tool output to a text-only reply.
+     const record=()=>saveResponse(r.previous_response_id);
+     if(r.step+1>=STAGES){
+      settle(id,'blocked','stage_limit','达到模型轮数上限，仍未核验到交付文件。已停止调用模型。',record);
+      return;
+     }
+     if(reminded){
+      settle(id,'blocked','artifact_missing','未收到本工单创建或编辑文件的读回凭据，不能确认交付。请检查工作区和岗位能力后再继续。',record);
+      return;
+     }
+     tx(()=>{
+      record();
+      db.prepare('UPDATE tickets SET checkpoint=? WHERE id=?').run(enc({artifactReminder:true}),id);
+      append(id,'artifact.reminded',{step:r.step+1,reason:'artifact_missing'});
+     });
+     continue;
+    }
+    if(!r.require_artifact)return complete(id,bot,result.text,saveResponse);
     tx(()=>{
      saveResponse();
-     db.prepare("UPDATE tickets SET state='completed',final=?,error=NULL,block_reason=NULL,updated_at=? WHERE id=?").run(result.text,time(),id);
-     append(id,'task.completed',{resultHash:sha256(result.text),verification:verification(row(id)).state});
+     db.prepare('UPDATE tickets SET checkpoint=? WHERE id=?').run(enc({artifactFinal:result.text}),id);
     });
-    emit('task.state',{taskId:id,botId:bot.id,roomId:r.room_id??null,state:'completed'});
-    emit('task.phase',{taskId:id,botId:bot.id,roomId:r.room_id??null,phase:'idle'});
-    return;
+    return finishDelivery(id,bot,result.text,signal);
    }
    let policy;
    try{

@@ -7,6 +7,13 @@ export const LEDGER_FILE = 'pangdun.sqlite';
 export const TICKET_STATES = Object.freeze(['queued', 'running', 'awaiting_approval', 'blocked', 'completed', 'failed']);
 export const TICKET_KINDS = Object.freeze(['chat', 'work', 'analysis', 'routine', 'team']);
 export const LINK_RELATIONS = Object.freeze(['followup', 'handoff', 'batch', 'previous', 'bot_followup']);
+const artifactFlag = 'INTEGER NOT NULL DEFAULT 0 CHECK(require_artifact IN (0,1))';
+
+// openCrew also supports opening the work ledger directly without openLedger.
+export function ensureArtifactFlag(db) {
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('tickets') WHERE name='require_artifact'").get())
+    db.exec('ALTER TABLE tickets ADD COLUMN require_artifact ' + artifactFlag);
+}
 
 export const TICKETS_DDL = `
 CREATE TABLE IF NOT EXISTS tickets(
@@ -19,6 +26,7 @@ CREATE TABLE IF NOT EXISTS tickets(
  attempt INTEGER NOT NULL DEFAULT 0, recall TEXT, previous_response_id TEXT,
  worker TEXT, source TEXT, scope_hash TEXT, title TEXT, thread TEXT, artifact TEXT,
  pinned INTEGER, tags TEXT, archived INTEGER,
+ require_artifact ${artifactFlag},
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ticket_room ON tickets(room_id);
@@ -279,6 +287,7 @@ export async function openLedger({ dataDir }) {
   const now = new Date().toISOString();
   try {
     await migrateLegacy(db, dataDir, now);
+    ensureArtifactFlag(db);
     // 工单管理面（W4）守卫式补列：ALTER 前查 pragma_table_info（W3 chat_summaries 先例）。
     // 新库由上方 DDL 直接建齐；这里只为老库补：tickets 置顶/标签/归档，messages 回复引用/分叉/附件。
     const ensureColumns = (table, columns) => {
