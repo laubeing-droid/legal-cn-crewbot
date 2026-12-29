@@ -9,41 +9,55 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {startServer} from '../src/server.mjs';
 import {cuaCall,closeMcpSessions} from '../src/crew/mcp.mjs';
 
-async function run(steps, expected, check){
+async function run(steps, expected, check, restartAt){
   const dataDir=await mkdtemp(join(tmpdir(),'crewbot-app-'));
   const token=randomUUID();
-  const receipts=[];
   const tools=[...new Set(steps.map(([name])=>name))];
-  let app;
+  let app,validationError;
   try{
-    app=await startServer({dataDir,token,synthetic:true,
+    const launch=()=>startServer({dataDir,token,synthetic:true,
       bots:[{id:'tester',name:'复核',backend:'synthetic',tools,auto_run:true}],
       crewModel:async({items})=>{
-        if(items.at(-1).kind==='result')receipts.push(items.at(-1).output);
-        if(receipts.length===steps.length)return {text:check(receipts)};
+        const receipts=items.filter(i=>i.kind==='result').map(i=>i.output);
+        if(receipts.length===steps.length){
+          try{return {text:check(receipts)};}catch(error){validationError=error;throw error;}
+        }
         const [name,args]=steps[receipts.length];
         return {call:{id:'op'+receipts.length,name,args}};
       }});
-    const {crew}=app;
-    const {id}=crew.submit({botId:'tester',goal:'执行并核实合成日报',requestId:randomUUID()});
+    app=await launch();
+    const {id}=app.crew.submit({botId:'tester',goal:'执行并核实合成日报',requestId:randomUUID()});
     const end=Date.now()+60000;
-    let approvals=0;
+    let approvals=0,restarted=false;
     while(Date.now()<end){
-      const row=crew.get(id);
+      const row=app.crew.get(id);
       if(row.state==='awaiting_approval'){
         const {approvalId,argHash,call}=row.approval;
         // 只批准当前本地测试脚本明列、逐字匹配的动作。
-        assert.deepEqual([call.name,call.args],steps[receipts.length]);
-        crew.approve(id,{approvalId,argHash,allow:true});
+        const finished=app.crew.events(id).filter(e=>e.event==='tool.result').length;
+        assert.deepEqual([call.name,call.args],steps[finished]);
+        if(!restarted&&finished===restartAt){
+          await app.close();
+          app=await launch();
+          const restored=app.crew.get(id);
+          assert.equal(restored.state,'awaiting_approval');
+          assert.deepEqual(restored.approval,row.approval);
+          restarted=true;
+        }
+        app.crew.approve(id,{approvalId,argHash,allow:true});
         approvals++;
-      }else if(row.state==='completed')break;
+      }else if(validationError)throw validationError;
+      else if(row.state==='completed')break;
       else assert.ok(['running','queued'].includes(row.state),row.error);
       await wait(40);
     }
+    const {crew}=app;
     assert.equal(crew.get(id).state,'completed');
     assert.equal(approvals,expected);
-    assert.equal(crew.events(id).filter(e=>e.event==='tool.result').length,steps.length);
-    console.log(JSON.stringify({id,approvals,steps:steps.length,result:crew.get(id).result}));
+    assert.equal(restarted,restartAt!==undefined);
+    for(const event of ['tool.call','tool.result'])
+      assert.deepEqual(crew.events(id).filter(e=>e.event===event).map(e=>e.payload.callId),steps.map((_,i)=>'op'+i));
+    console.log(JSON.stringify({id,approvals,restarted,steps:steps.length,result:crew.get(id).result}));
   }finally{await app?.close();await rm(dataDir,{recursive:true,force:true});}
 }
 
@@ -82,14 +96,15 @@ if(process.argv.includes('--mousepad')){
   assert.ok(process.env.CREWBOT_X11_WINDOW);
   assert.ok(process.env.CREWBOT_TEST_DOCUMENT);
   const before=await readFile(process.env.CREWBOT_TEST_DOCUMENT,'utf8');
+  assert.equal(before.length,0,'仅支持专用空白文档');
   const value=' Review 73';
   const actions=[{action:'read'},{action:'type',value:'!'}, {action:'type',value},{action:'save'},{action:'read'}];
   await run(actions.map(args=>['computer_use',args]),5,rows=>{
     assert.match(rows[0].window,/mousepad/i);
     assert.match(rows[1].error,/仅支持/);
     assert.match(rows.at(-1).text,/Review 73/i);
-    return 'Mousepad 输入限制已反馈，更正后保存并读屏确认 Review 73';
-  });
+    return 'Mousepad 输入限制已反馈，更正后重启服务，继续保存并读屏确认 Review 73';
+  },3);
   assert.equal(await readFile(process.env.CREWBOT_TEST_DOCUMENT,'utf8'),before+value);
   console.log('PASS 文件实读与预期一致');
 }

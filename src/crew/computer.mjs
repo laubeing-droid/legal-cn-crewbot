@@ -2,13 +2,13 @@ import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {cuaCall} from './mcp.mjs';
 
-export async function computerUse({botId,call}){
+export async function computerUse({botId,taskId,call}){
   const {action,value}=call.args;
-  if(action==='reference')return cuaCall(botId,'cua_get_api_reference',{});
-  if(action==='reset')return cuaCall(botId,'cua_reset',{});
+  if(action==='reference')return cuaCall(botId,'cua_get_api_reference',{},taskId);
+  if(action==='reset')return cuaCall(botId,'cua_reset',{},taskId);
   if(action==='program'){
     if(process.env.DSH_CUA_CONSENT!=='allow')return {error:'未启用 DSH 桌面程序授权，未执行'};
-    return cuaCall(botId,'cua_run_code',{code:value,description:'已审批的 CrewBot 桌面操作'});
+    return cuaCall(botId,'cua_run_code',{code:value,description:'已审批的 CrewBot 桌面操作'},taskId);
   }
   if(process.platform!=='linux'||!process.env.CREWBOT_X11_WINDOW||!process.env.DISPLAY)
     return {error:'未指定隔离 X11 桌面窗口，不执行输入'};

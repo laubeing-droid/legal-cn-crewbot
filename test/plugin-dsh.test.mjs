@@ -120,3 +120,39 @@ test('DSH 交办工具与宿主接口均保留文件要求，文字回执不得�
   assert.equal((await create({...args,requireArtifact:false})).status,409);
   assert.equal((await create({...args,requireArtifact:'true'})).status,400);
 });
+
+test('RC2 断线重发只读回原工单；换会话、改参数与上游拒绝均不能免审', async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'crewbot-replay-'));
+  const ctx=mockCtx();
+  let policy;
+  ctx.on=(event,handler)=>{if(event==='tools/pre-execute')policy=handler;};
+  const app=await crewbotApply(ctx,{synthetic:true,dataDir:dir,bots:syntheticBots});
+  t.after(async()=>{await app.close();await rm(dir,{recursive:true,force:true});});
+  const [assign,status]=ctx.tools.registered;
+  const args={goal:'只交办一次',requestId:'recover',botId:'chief'};
+  const invocation=(id,overrides={})=>({agent:{id},arguments:{...args,...overrides},name:assign.name,callId:'next',token:Symbol()});
+  const allow=async()=>({kind:'allow'});
+  const first=invocation('session');
+  assert.equal((await policy(first,allow)).kind,'ask');
+  const original=await assign.execute(args,first);
+  const replay=invocation('session');
+  assert.equal((await policy(replay,allow)).kind,'allow');
+  assert.equal((await assign.execute(args,replay)).ticketId,original.ticketId);
+  assert.equal((await status.execute({requestId:'recover'},replay)).ticketId,original.ticketId);
+  assert.equal((await policy(replay,async()=>({kind:'deny'}))).kind,'deny');
+  assert.equal((await policy(replay,async()=>({kind:'ask'}))).kind,'ask');
+  for(const overrides of [{goal:'不同'},{botId:'other'},{requireArtifact:true}]){
+    const changed=invocation('session',overrides);
+    assert.equal((await policy(changed,allow)).kind,'deny');
+    await assert.rejects(assign.execute(changed.arguments,changed),/不同任务/);
+  }
+  const other=invocation('other');
+  assert.equal((await policy(other,allow)).kind,'ask');
+  await assert.rejects(status.execute({requestId:'recover'},other),/找不到工单/);
+  await assert.rejects(status.execute({...original,requestId:'recover'},replay),/一个/);
+  // An execution that was authorized solely to read must never create work.
+  await assert.rejects(assign.execute({...args,requestId:'another'},replay),/原工单不可用/);
+  const owner=await assign.execute(args);
+  await assert.rejects(status.execute(owner,invocation('owner')),/找不到工单/);
+  assert.equal(app.crew.recent().length,2);
+});

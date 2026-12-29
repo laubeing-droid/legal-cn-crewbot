@@ -19,7 +19,13 @@ const output = properties => ({
   render: (_, value) => [{type:'text', text: JSON.stringify(value)}],
 });
 const digest = input => createHash('sha256').update(input).digest('hex').slice(0, 32);
-const scope = exec => 'dsh:' + digest(exec?.agent?.id ?? 'owner') + ':';
+// Agent ids are persisted session ids. Keep the legacy Web owner namespace
+// distinct even when a host explicitly names a session "owner".
+const scope = exec => (exec?.agent?.id==='owner'?'dsh-agent:':'dsh:') + digest(exec?.agent?.id ?? 'owner') + ':';
+function scopedRequest(requestId,exec){
+  if(typeof requestId!=='string'||!requestId.trim()||requestId.length>512)throw Error('请求编号无效');
+  return scope(exec)+digest(requestId);
+}
 const json = (value, status=200) => Response.json(value,{status, headers:{'cache-control':'no-store'}});
 
 // Only the authenticated owner of this DSH web profile can reach this page.
@@ -77,14 +83,32 @@ export async function apply(ctx, config = {}, host = {}) {
       if (!response.ok) throw Error('无法读取团队名册');
       return (await response.json()).bots;
     };
+    // A retransmission can read an existing receipt without creating a new
+    // delegation. RC2 retains the opaque execution token through dispatch.
+    const replays=new WeakMap();
+    const receipt=job=>({ticketId:job.id,state:job.state,requireArtifact:job.requireArtifact});
+    const existing=(args,requestId)=>{
+      if(args.requireArtifact!==undefined&&typeof args.requireArtifact!=='boolean')throw Error('是否必须交付文件只能填布尔值');
+      const job=crew.findRequest(requestId);
+      if(!job)return null;
+      const target=args.botId??args.bot_id??job.botId;
+      if(job.kind!=='work'||job.roomId!==null||job.botId!==target||job.goal!==args.goal.trim()||
+         job.requireArtifact!==(args.requireArtifact===undefined?false:args.requireArtifact))
+        throw Object.assign(Error('此请求号已用于不同任务'),{status:409});
+      return job;
+    };
     const submit = async (args, exec) => {
-      if (typeof args.goal!=='string' || !args.goal.trim()) throw Error('交办目标（goal）不能为空');
-      const list = await roster();
-      const botId = args.botId ?? args.bot_id ?? list.find(b=>b.primary)?.id ?? list[0].id;
+      if(typeof args.goal!=='string'||!args.goal.trim())throw Error('交办目标（goal）不能为空');
       exec?.signal?.throwIfAborted();
-      const requestId = scope(exec) + digest(args.requestId || exec?.callId || randomUUID());
-      const job = crew.submit({botId, goal:args.goal, requestId, requireArtifact:args.requireArtifact});
-      return {ticketId: job.id, state: job.state, requireArtifact:job.requireArtifact};
+      const requestId=scopedRequest(args.requestId??exec?.callId??randomUUID(),exec);
+      const job=existing(args,requestId);
+      const replay=replays.get(exec?.token);
+      if(replay&&job?.id!==replay)throw Error('原工单不可用，请重新核对');
+      if(job)return receipt(job);
+      const list=await roster();
+      const botId=args.botId??args.bot_id??list.find(b=>b.primary)?.id??list[0].id;
+      exec?.signal?.throwIfAborted();
+      return receipt(crew.submit({botId,goal:args.goal,requestId,requireArtifact:args.requireArtifact}));
     };
 
     // Keep decisions from earlier policies, and let RC2 handle the approval
@@ -92,13 +116,21 @@ export async function apply(ctx, config = {}, host = {}) {
     ctx.on?.('tools/pre-execute', async (exec,next) => {
       const decision = await next();
       if (exec.name !== 'crewbot_assign' || decision.kind !== 'allow') return decision;
+      try {
+        const args=exec.arguments;
+        const job=existing(args,scopedRequest(args.requestId??exec.callId,exec));
+        if(job&&typeof exec.token==='symbol'){
+          replays.set(exec.token,job.id);
+          return decision;
+        }
+      } catch {return {kind:'deny',reason:'请求编号无效或已用于不同任务，请查询原工单。'};}
       return {kind:'ask',reason:'向 CrewBot 交办持久任务，可能调用模型并产生费用。'};
     }, {prepend:true});
     const register = tool => ctx.tools.register(host.defineTool ? host.defineTool(tool) : tool);
     register({
       name:'crewbot_assign', host:'independent',
       description:'将任务交给 CrewBot 岗位，并返回工单编号。交办后使用 crewbot_ticket_status 查看结果，勿重复提交。',
-      parameters:{goal:required, botId:text, requestId:{...text, description:'同一会话内的重发须沿用原请求编号。'},
+      parameters:{goal:required, botId:text, requestId:{...text, description:'填入一项任务的唯一编号。重发须沿用原编号，断线可凭此编号查询。'},
         requireArtifact:{type:'boolean',description:'要求交付文件时设为 true。须在本单成功新建或编辑并读回文件，只有文字回复不能完成。'}},
       output:output({ticketId:required,state:required,requireArtifact:delivery}),
       execute:submit,
@@ -106,14 +138,17 @@ export async function apply(ctx, config = {}, host = {}) {
     });
     register({
       name:'crewbot_ticket_status', host:'independent',
-      description:'查询本次 DSH 会话交办的 CrewBot 工单进度、阻塞原因和已完成的结果。verification 为 artifact_verified 才表示文件核验通过。',
-      parameters:{ticketId:required},
-      output:output({ticketId:required,state:required,requireArtifact:delivery,verification:required,blockReason:text,error:text,result:text}),
+      description:'查询本次 DSH 会话交办的工单进度、阻塞原因和结果。填 ticketId 或原交办 requestId 二选一。verification 为 artifact_verified 才表示文件核验通过。',
+      parameters:{ticketId:text,requestId:text},
+      output:output({ticketId:required,state:required,requireArtifact:delivery,verification:required,blockReason:text,error:text,result:text,
+        artifacts:{type:'array',items:{type:'object',additionalProperties:false,properties:{path:required,bytes:{type:'integer',required:true},sha256:required}}}}),
       isConcurrencySafe:()=>true,
-      async execute({ticketId},exec) {
-        const job = crew.get(ticketId);
-        if (!job?.requestId.startsWith(scope(exec))) throw Error('找不到工单');
-        return {ticketId:job.id, state:job.state, requireArtifact:job.requireArtifact, verification:job.verification.state,
+      async execute({ticketId,requestId},exec) {
+        if((ticketId===undefined)===(requestId===undefined))throw Error('请填写一个工单号或原请求编号');
+        const job=ticketId===undefined?crew.findRequest(scopedRequest(requestId,exec)):crew.get(ticketId);
+        if(!job?.requestId.startsWith(scope(exec)))throw Error('找不到工单');
+        return {...receipt(job),verification:job.verification.state,
+          ...(job.verification.state==='artifact_verified'&&{artifacts:job.verification.verifiedArtifacts}),
           ...(job.blockReason && {blockReason:job.blockReason}),
           ...(job.error && {error:job.error}), ...(job.result && {result:job.result.slice(0,16000)})};
       },
@@ -141,7 +176,9 @@ export async function apply(ctx, config = {}, host = {}) {
     });
     // DSH fetch routes are exact. A ":id" suffix is not a path matcher.
     route('ticket',['GET'],request=>{
-      const job=crew.get(new URL(request.url).searchParams.get('id'));
+      const query=new URL(request.url).searchParams;
+      if(query.has('id')===query.has('requestId'))return json({error:'请填写一个工单号或原请求编号'},400);
+      const job=query.has('id')?crew.get(query.get('id')):crew.findRequest(scopedRequest(query.get('requestId')));
       return job?json({ok:true,...job}):json({error:'找不到工单'},404);
     });
     return server;

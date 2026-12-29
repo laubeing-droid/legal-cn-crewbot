@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const version=JSON.parse(await readFile(new URL('../package.json',import.meta.url))).version;
@@ -103,18 +103,39 @@ try {
       ctx.effect(()=>ctx.connection.fetch.register({
         path:'/api/crewbot/test',methods:['GET'],requestBody:'buffered',
         async fetch(req){
-          if(new URL(req.url).searchParams.has('agent')){
+          const query=new URL(req.url).searchParams;
+          if(query.has('agent')||query.has('resume')){
             try{
               const preset=await ctx.agentPresets.resolve('standard');
               const active=await ctx.agentPresets.acquireScope(preset.id);
-              const handle=await ctx.agents.create({
-                sessionId:'crewbot-test',meta:{cwd:process.cwd(),agentPreset:preset.id},
+              const options={
                 agentOptions:ctx.agentDefaultModel.currentSelection(),
-                setup: async child=>{await ctx.agentPresets.mount(child,preset.id)},
-              });
+                setup:async child=>{await ctx.agentPresets.mount(child,preset.id)},
+              };
+              const handle=query.has('resume')
+                ?await ctx.agents.resume({...options,resumeSessionId:'crewbot-test'})
+                :await ctx.agents.create({...options,sessionId:'crewbot-test',meta:{cwd:process.cwd(),agentPreset:preset.id}});
               const {agent}=handle;
               const receipts=[];
               try{
+                if(query.has('resume')){
+                  // Do not authorize anything after reconnect. An existing
+                  // request may only be looked up in its original session.
+                  agent.ctx.on('approval/request',async()=>{receipts.push('unexpected');return 'rejected';},{prepend:true});
+                  const invoke=async(name,args)=>{
+                    const calls=[{name,id:'restored-'+name+'-'+query.get('resume'),type:'tool-call',arguments:JSON.stringify(args)}];
+                    const {results}=await agent.ctx.tools.execute({agent,calls,signal:AbortSignal.timeout(5000)});
+                    const {result}=results[0];
+                    return result.isError?{error:true}:result.value;
+                  };
+                  const args={requestId:'agent-ticket',goal:'由 DSH 委派工单',requireArtifact:true};
+                  return Response.json({
+                    status:await invoke('crewbot_ticket_status',{requestId:args.requestId}),
+                    duplicate:await invoke('crewbot_assign',args),
+                    conflict:await invoke('crewbot_assign',{...args,requireArtifact:false}),
+                    receipts,
+                  });
+                }
                 agent.ctx.on('approval/request',async(req,next)=>{
                   if(req.toolName!=='crewbot_assign'||req.callId!=='receipt-demo-234')return 'rejected';
                   return 'allowed-once';
@@ -198,6 +219,7 @@ try {
   assert.equal(result.result,'CREW_RC2_OK');
   assert.equal(result.requireArtifact,false);
   assert.equal(result.verification.state,'response_only');
+  assert.equal((await (await api('ticket?requestId=receipt-1')).json()).id,ticketId);
   assert.equal(posts.length,1);
   assert.ok(posts[0].tools.some(t=>t.name==='create_file'));
   console.log('PASS host llm to loopback model + idempotency + ticket');
@@ -252,6 +274,19 @@ try {
   const reconnected=await (await fetch(nextLink+'api/network',{headers})).json();
   assert.equal(reconnected.self.hostId,network.self.hostId);
   console.log('PASS restart + stale token rejected + persistent pending approval + same network identity');
+  const reconnect=async state=>{
+    const check=await (await resumed('test?resume='+state)).json();
+    assert.deepEqual(check.receipts,[],check.reason);
+    assert.equal(check.status.ticketId,second.id);
+    assert.equal(check.status.state,state);
+    assert.deepEqual(check.duplicate,{ticketId:second.id,state,requireArtifact:true});
+    assert.equal(check.conflict.error,true);
+    return check.status;
+  };
+  assert.equal((await resumed('ticket?requestId=agent-ticket')).status,404);
+  const before=posts.length;
+  await reconnect('awaiting_approval');
+  assert.equal(posts.length,before);
   const grant=await fetch(action+'/approval',{headers,method:'POST',body:JSON.stringify({approvalId,argHash,allow:true})});
   assert.equal(grant.status,200);
   const done=await until(async()=>{
@@ -264,7 +299,23 @@ try {
   const artifact=await fetch(action+'/artifacts/receipt.txt',{headers});
   assert.equal(artifact.status,200);
   assert.equal(await artifact.text(),'RC2 smoke receipt');
+  const restored=await reconnect('completed');
+  assert.deepEqual(restored.artifacts,done.verification.verifiedArtifacts);
+  assert.equal(restored.artifacts[0].path,'receipt.txt');
+  assert.equal(posts.length,before+1);
+  assert.equal((await (await resumed('tickets')).json()).tickets.length,3);
+  const history=JSON.stringify(posts.at(-1).messages);
+  assert.match(history,/write-321/);
+  assert.match(history,new RegExp(restored.artifacts[0].sha256));
+  const bytes=Buffer.from('RC2 smoke receipt');
+  assert.equal(restored.artifacts[0].bytes,bytes.length);
+  assert.equal(restored.artifacts[0].sha256,createHash('sha256').update(bytes).digest('hex'));
+  const timeline=(await (await fetch(action+'/events',{headers})).text()).trim().split('\n').map(line=>JSON.parse(line));
+  const actions=timeline.filter(row=>['tool.call','tool.result'].includes(row.event))
+    .map(({event,payload:{name,callId}})=>({event,name,callId}));
+  assert.deepEqual(actions,['tool.call','tool.result'].map(event=>({event,name:'create_file',callId:'write-321'})));
   console.log('PASS DSH standard agent + allowed-once responder + owner-approved file + verified download');
+  console.log('PASS resumed DSH session + requestId recovery before and after delivery + no second approval, write or model call');
   await stop();
   await writeFile(join(home,'disabled.yml'),'- id: crewbot\n  disabled: true\n');
   const disabled=await start(join(home,'disabled.yml'));
@@ -273,6 +324,17 @@ try {
   dsh('plugin','--profile','web','remove','crewbot');
   assert.doesNotMatch(dsh('web','--dump-config'),/name: crewbot\/dsh-rc2/);
   console.log('PASS disable + remove');
+  if(process.env.CREWBOT_DSH_CAPTURE){
+    const receipt={
+      host:'DSH Web 0.4.0-rc.2',node:process.version,platform:process.platform,
+      packageSha256:createHash('sha256').update(await readFile(tarball)).digest('hex'),
+      model:'Loopback Messages test server',approval:'Test responder for one matching assignment',
+      browserLogin:!!process.env.CREWBOT_DSH_BROWSER,ticketId:second.id,
+      agentDecisions:approval.receipts,recovered:['awaiting_approval','completed'],actions,artifacts:restored.artifacts,
+      disabled:true,uninstalled:true,
+    };
+    await writeFile(join(process.env.CREWBOT_DSH_CAPTURE,'dsh-rc2.json'),JSON.stringify(receipt,null,2)+'\n');
+  }
 } finally {
   await stop();
   model.closeAllConnections();

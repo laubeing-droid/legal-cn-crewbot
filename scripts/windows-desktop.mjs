@@ -15,6 +15,7 @@ const directory=await mkdtemp(join(tmpdir(),'crewbot-cua-'));
 const exe=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
 const title='CrewBot QA '+randomUUID(),botId='test-window';
 const script=`
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $form=New-Object System.Windows.Forms.Form
 $form.Text=$env:CREW_TITLE
@@ -26,19 +27,23 @@ $label.Top=60
 $label.Text='Count 41'
 $button.Add_Click({
   $label.Text='Count 42'
-  [IO.File]::WriteAllText('result.txt',$label.Text)
+  [IO.File]::WriteAllText([IO.Path]::Combine($env:CREW_FIXTURE,'result.txt'),$label.Text)
 })
 $form.Controls.Add($label)
 $form.Controls.Add($button)
-$form.Add_Shown({[IO.File]::WriteAllText('ready.txt','ready')})
+$form.Add_Shown({[IO.File]::WriteAllText([IO.Path]::Combine($env:CREW_FIXTURE,'ready.txt'),'ready')})
 [Windows.Forms.Application]::Run($form)
 `;
 const app=spawn(exe,['-NoLogo','-NoProfile','-STA','-Command',script],
- {env:{...process.env,CREW_TITLE:title},cwd:directory,stdio:'ignore'});
+ {env:{...process.env,CREW_TITLE:title,CREW_FIXTURE:directory},cwd:directory,stdio:['ignore','ignore','pipe']});
+let failure='';
+app.stderr.on('data',chunk=>{failure=(failure+chunk.toString()).slice(-500);});
+app.on('error',error=>{failure=error.code;});
 const read=async name=>readFile(join(directory,name+'.txt'),'utf8').catch(()=>'');
 try{
- for(let i=0;i<100&&!(await read('ready'));i++)await wait(100);
- assert.equal(await read('ready'),'ready','Windows 窗口未能启动');
+ const end=Date.now()+45000;
+ while(Date.now()<end&&app.exitCode===null&&(await read('ready'))!=='ready')await wait(100);
+ assert.equal(await read('ready'),'ready','Windows 窗口未能启动，退出码 '+app.exitCode+' '+failure);
  const ref=await cuaCall(botId,'cua_get_api_reference',{});
  assert.equal(ref.provider?.version,'0.4.0-rc.2');
  assert.ok(ref.tools.includes('cua_run_code'),'Windows provider unavailable');

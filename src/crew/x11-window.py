@@ -46,7 +46,7 @@ def act(request):
     time.sleep(0.35)
     verify()
     image=subprocess.check_output(['import','-window',str(window.id),'png:-'],timeout=3)
-    text=subprocess.check_output(['tesseract','stdin','stdout','--psm','6'],input=image,timeout=5)
+    text=subprocess.check_output(['tesseract','stdin','stdout','--psm','11'],input=image,timeout=5)
     return {'action':request['action'],'window':window.get_wm_class()[-1],
             'text':text.decode().strip()[:4000]}
 

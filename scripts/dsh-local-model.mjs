@@ -101,7 +101,11 @@ try{
  const link=body.match(/href="(http:\/\/127\.0\.0\.1:\d+\/)"/)?.[1];
  const token=body.match(/value="([\w-]{43})"/)?.[1];
  assert.ok(link&&token);
- const restored=await run('ticket?id='+task.ticketId);
+ // A disconnected caller may only have the request it sent. Recover the
+ // durable job first, then confirm a retry cannot create a second one.
+ const restored=await run('ticket?requestId='+encodeURIComponent(request.requestId));
+ assert.equal(restored.id,task.ticketId);
+ assert.equal((await api('tickets',request)).ticketId,task.ticketId);
  assert.equal(restored.approval.approvalId,approvalId);
  assert.equal(restored.approval.argHash,argHash);
  record.restored=true;
@@ -117,6 +121,14 @@ try{
  assert.equal(receipt.status,200);assert.equal(await receipt.text(),call.args.content);
  record.downloaded=true;
  assert.equal((await api('tickets',request)).ticketId,task.ticketId);
+ const recovered=await api('ticket?requestId='+encodeURIComponent(request.requestId));
+ assert.equal(recovered.id,task.ticketId);
+ assert.deepEqual(recovered.verification,done.verification);
+ const history=await (await fetch(action+'/events',{headers})).text();
+ const events=history.trim().split('\n').map(line=>JSON.parse(line));
+ record.tools=events.filter(row=>['tool.call','tool.result'].includes(row.event)).map(row=>({event:row.event,name:row.payload.name}));
+ assert.deepEqual(record.tools,[{event:'tool.call',name:'create_file'},{event:'tool.result',name:'create_file'}]);
+ assert.equal((await api('tickets')).tickets.length,2);
  record.metrics=await (await fetch(link+'api/metrics',{headers})).json();
  await stop();
  dsh('plugin','--profile','web','remove','crewbot');
