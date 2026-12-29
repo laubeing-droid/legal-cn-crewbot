@@ -15,6 +15,9 @@ unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY XDG_CONFIG_HOME XDG_CACHE_HOME XD
 export HOME="$dir" XAUTHORITY="$dir/auth" DISPLAY=":$((200+RANDOM%4000))" GDK_BACKEND=x11
 export CREWBOT_TEST_DOCUMENT="$dir/daily-report.txt"
 touch "$XAUTHORITY" "$CREWBOT_TEST_DOCUMENT"
+if [[ ${1:-} == --model || ${1:-} == --entry ]]; then
+  printf '\nInvoice %d\n' "$((10000+RANDOM))" > "$CREWBOT_TEST_DOCUMENT"
+fi
 xauth -q -f "$XAUTHORITY" add "$DISPLAY" . "$(mcookie)"
 if command -v Xvfb >/dev/null; then
   Xvfb "$DISPLAY" -screen 0 1280x800x24 -nolisten tcp -auth "$XAUTHORITY" >"$dir/xlog" 2>&1 &
@@ -43,7 +46,13 @@ done
 export CREWBOT_X11_WINDOW="$window"
 sleep 0.5
 status=0
-node scripts/desktop-acceptance.mjs --mousepad || status=$?
+if [[ ${1:-} == --model || ${1:-} == --entry ]]; then
+  mode=--desktop
+  if [[ $1 == --entry ]]; then mode=--entry; fi
+  node scripts/model-operations.mjs "$mode" || status=$?
+else
+  node scripts/desktop-acceptance.mjs --mousepad || status=$?
+fi
 if [[ -n ${CREWBOT_DESKTOP_CAPTURE:-} ]]; then
   import -window "$window" "$CREWBOT_DESKTOP_CAPTURE"
 fi

@@ -1,0 +1,177 @@
+{
+  "bot": {
+    "id": "reviewer",
+    "name": "Alex",
+    "backend": "api",
+    "baseUrl": "http://127.0.0.1:19896/v1",
+    "protocol": "chat",
+    "model": "Qwen3-4B-Instruct-2507",
+    "maxOutputTokens": 256,
+    "tools": [
+      "computer_use",
+      "create_file"
+    ],
+    "role": "You are a Linux desktop operator. Available computer_use actions here are read, type and save. Do not use reference, program or reset. Only type takes a value. Do not guess data."
+  },
+  "goal": "Read the text editor. Copy the invoice number (digits only) to the current cursor and save the document. Then deliver a separate file invoice.txt containing only that number.",
+  "approvals": [
+    {
+      "callId": "1bmr0MKmFKlCUTshEFVQCy2yZtQkQxH6",
+      "name": "computer_use",
+      "argHash": "eede7a409cdb4a0c9b137035f3ef96b232c0793ffb198b961534c1384fbc8698"
+    },
+    {
+      "callId": "qwNbEKOSDuB8RS3QS19qhQNkXxRuKUR1",
+      "name": "computer_use",
+      "argHash": "d5df68ee94dd0d31ba10f87cd7ad6cd65d7855fe258a87f7ab42a161cc463b08"
+    },
+    {
+      "callId": "TSQmtg2Vb3jB0Nx2xyox9rkCAvmZ0z88",
+      "name": "computer_use",
+      "argHash": "88df93c39896ddfc443b58f4145c4ba6b33b54e709399fb2c3d1030465c8c1e7"
+    },
+    {
+      "callId": "SZpbz9MEIHBaSxkuOyXriBYwC5hMu4eC",
+      "name": "create_file",
+      "argHash": "e03e65b2cc1ae559903bb6889a55b1a29de26ce85bbfedf66eee4eee9099cef5"
+    }
+  ],
+  "decisions": [
+    {
+      "call": {
+        "id": "1bmr0MKmFKlCUTshEFVQCy2yZtQkQxH6",
+        "name": "computer_use",
+        "args": {
+          "action": "read"
+        }
+      },
+      "text": null,
+      "tokens": 478
+    },
+    {
+      "call": {
+        "id": "qwNbEKOSDuB8RS3QS19qhQNkXxRuKUR1",
+        "name": "computer_use",
+        "args": {
+          "action": "type",
+          "value": "32345"
+        }
+      },
+      "text": null,
+      "tokens": 553
+    },
+    {
+      "call": {
+        "id": "TSQmtg2Vb3jB0Nx2xyox9rkCAvmZ0z88",
+        "name": "computer_use",
+        "args": {
+          "action": "save"
+        }
+      },
+      "text": null,
+      "tokens": 633
+    },
+    {
+      "call": {
+        "id": "SZpbz9MEIHBaSxkuOyXriBYwC5hMu4eC",
+        "name": "create_file",
+        "args": {
+          "path": "invoice.txt",
+          "content": "32345"
+        }
+      },
+      "text": null,
+      "tokens": 724
+    },
+    {
+      "text": "The invoice number has been successfully copied and saved. A separate file named `invoice.txt` containing only the number `32345` has been created.",
+      "tokens": 822
+    }
+  ],
+  "observations": [
+    {
+      "kind": "result",
+      "callId": "1bmr0MKmFKlCUTshEFVQCy2yZtQkQxH6",
+      "output": {
+        "action": "read",
+        "window": "Mousepad",
+        "text": "File\n\nEdit Search View Document Help\n\n|\n\nInvoice 32345"
+      },
+      "verification": "dispatch_receipt"
+    },
+    {
+      "kind": "result",
+      "callId": "qwNbEKOSDuB8RS3QS19qhQNkXxRuKUR1",
+      "output": {
+        "action": "type",
+        "window": "Mousepad",
+        "text": "File\n\nEdit Search View Document Help\n\n32345]\n\nInvoice 32345",
+        "key": "text input",
+        "persisted": "unknown"
+      },
+      "verification": "dispatch_receipt"
+    },
+    {
+      "kind": "result",
+      "callId": "TSQmtg2Vb3jB0Nx2xyox9rkCAvmZ0z88",
+      "output": {
+        "action": "save",
+        "window": "Mousepad",
+        "text": "File\n\nEdit Search View Document Help\n\n32345]\n\nInvoice 32345",
+        "key": "Ctrl+S",
+        "persisted": "unknown"
+      },
+      "verification": "dispatch_receipt"
+    },
+    {
+      "kind": "result",
+      "callId": "SZpbz9MEIHBaSxkuOyXriBYwC5hMu4eC",
+      "output": {
+        "path": "invoice.txt",
+        "created": true,
+        "bytes": 5,
+        "sha256": "0d87fa0eba4592465ca0b7b5d77a326d967002a5a416a939a8d71f71749cef33",
+        "verified": true
+      },
+      "verification": "artifact_readback"
+    }
+  ],
+  "ticketId": "394082af-453d-47e1-b871-98599a75c2da",
+  "restarted": true,
+  "state": "completed",
+  "verification": {
+    "state": "artifact_verified",
+    "verifiedArtifacts": [
+      {
+        "path": "invoice.txt",
+        "bytes": 5,
+        "sha256": "0d87fa0eba4592465ca0b7b5d77a326d967002a5a416a939a8d71f71749cef33"
+      }
+    ],
+    "readCount": 0,
+    "failedTools": 0
+  },
+  "result": {
+    "original": "\nInvoice 32345\n",
+    "saved": "32345\nInvoice 32345\n",
+    "sha256": "f7a66bcd51b5b5777f0978586f499ae3928a4fe659bd31a562e98a98b49b21fe",
+    "downloaded": "32345"
+  },
+  "metrics": {
+    "botId": "reviewer",
+    "tokens": {
+      "input": 3075,
+      "output": 135
+    },
+    "elapsedMs": {
+      "avg": 1050,
+      "max": 1868,
+      "toolResults": 4
+    },
+    "failures": 0,
+    "blocked": 0,
+    "stuck": []
+  },
+  "elapsedMs": 130920,
+  "passed": true
+}

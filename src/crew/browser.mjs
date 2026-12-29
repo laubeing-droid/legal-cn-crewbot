@@ -9,8 +9,7 @@ import { join } from 'node:path';
 // 浏览器可执行文件按 Bot 配置显式指定（bot.browser.executable）；
 // Windows 缺省探测 Edge；未配置且找不到 → 诚实报错，绝不冒充成功。
 // browser_open/browser_read 归类 read 可重放；click/fill/submit 归类 command=never_auto。
-const TIMEOUT = 20_000;
-const LIMIT = 64 * 1024;
+const TIMEOUT = 10_000;
 const READ_TEXT_LIMIT = 8_000;   // browser_read 可读正文的字符上限
 const READ_HTML_LIMIT = 1_000_000; // 送入正文提取的页面 HTML 字符上限（页内截断）
 
@@ -130,11 +129,12 @@ async function cdp(client, method, params = {}, timeoutMs = TIMEOUT) {
   });
 }
 
-async function withSession(bot, env, taskId, fn) {
+async function withSession(bot, env, taskId, opening, fn) {
   const key = JSON.stringify([bot.id,taskId??null]);
   let client=sessions.get(key);
   if(client?.ws.readyState!==WebSocket.OPEN||client.child.exitCode!==null){
     if(client)await closeBrowser(key);
+    if(!opening)return {error:'浏览器会话已断开，未执行操作。请重新打开页面并核对状态。'};
     if(sessions.size>=4)throw Error('浏览器会话已满，请稍后重试');
     client=await newSession(bot,env);
     sessions.set(key,client);
@@ -147,8 +147,8 @@ async function withSession(bot, env, taskId, fn) {
   }
 }
 
-async function evaluate(client, expression) {
-  const out = await cdp(client, 'Runtime.evaluate', { expression, returnByValue: true });
+async function evaluate(client, expression, timeoutMs) {
+  const out = await cdp(client, 'Runtime.evaluate', { expression, returnByValue: true },timeoutMs);
   if (out?.exceptionDetails) throw Error('页面脚本执行失败：' + String(out.exceptionDetails.exception?.description ?? '未知').slice(0, 200));
   return out?.result?.value;
 }
@@ -173,8 +173,41 @@ export function extractReadable(html) {
   return out.replace(/[ \t\r\f\v]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+// Show the next model turn the page's own labels and unambiguous selectors.
+// No input values, hidden fields or page source are sent as control metadata.
+const controlLabel=`el=>(el.getAttribute('aria-label')||el.labels?.[0]?.innerText||
+  (!el.matches('input,textarea,select')&&el.innerText)||el.placeholder||el.title||el.name||el.localName).trim().slice(0,100)`;
+async function controls(client){
+  const view=await evaluate(client, `(() => {
+    const rows=[];
+    let checked=0;
+    for(const el of document.querySelectorAll('button,a[href],input,select,textarea,[role="button"]')){
+      if(rows.length===32||++checked>1000)break;
+      if(el.matches(':disabled,[aria-disabled="true"],input[type=hidden],input[type=password]')||
+         !el.getClientRects().length||getComputedStyle(el).visibility!=='visible')continue;
+      const label=(${controlLabel})(el);
+      let node=el,selector='';
+      while(node&&selector.length<=300){
+        const id=node.id&&'#'+CSS.escape(node.id);
+        const unique=id&&document.querySelectorAll(id).length===1;
+        const tag=CSS.escape(node.localName);
+        const siblings=unique||!node.parentElement?[]:[...node.parentElement.children].filter(child=>child.localName===node.localName);
+        const part=unique?id:siblings.length>1?tag+':nth-of-type('+(siblings.indexOf(node)+1)+')':tag;
+        selector=part+(selector?' > '+selector:'');
+        if(unique||document.querySelectorAll(selector).length===1)break;
+        node=node.parentElement;
+      }
+      if(selector.length<=300&&document.querySelector(selector)===el)rows.push({label,selector});
+    }
+    return {page:[location.href,performance.timeOrigin],rows};
+  })()`,2000).catch(()=>null);
+  client.page=view?.page;
+  client.controls=view?.rows??[];
+  return client.controls;
+}
+
 export async function browserAction({ bot, call, taskId, env = process.env } = {}) {
-  return withSession(bot, env, taskId, async client => {
+  return withSession(bot, env, taskId, call.name==='browser_open', async client => {
     if (call.name === 'browser_open') {
       const url = new URL(call.args.url);
       await cdp(client,'Page.enable');
@@ -190,7 +223,7 @@ export async function browserAction({ bot, call, taskId, env = process.env } = {
         await new Promise(resolve=>setTimeout(resolve,50));
       }
       const title = await evaluate(client, 'document.title');
-      return { action: 'open', url: url.href, title: String(title ?? '').slice(0, 300) };
+      return { action: 'open', url: url.href, title: String(title ?? '').slice(0, 300), controls:await controls(client) };
     }
     if (call.name === 'browser_read') {
       // 对齐 Grok「浏览→阅读」：返回可读正文（title + 去脚本/样式后的主文本 + 元信息），
@@ -217,24 +250,51 @@ export async function browserAction({ bot, call, taskId, env = process.env } = {
         status: page.status ?? null,
         bytes: Buffer.byteLength(text),
         text,
+        controls:await controls(client),
         truncated,
       };
     }
-    const guard = `(() => { const el = document.querySelector(${JSON.stringify(call.args.selector)}); if (!el) return 'selector-not-found'; `
-    if (call.name === 'browser_click') {
-      const found = await evaluate(client, guard + ' el.click(); return "clicked"; })()');
-      if (found !== 'clicked') throw Error('页面元素未找到，未点击。');
-      return { action: 'click', selector: call.args.selector };
+    const selector=call.args.selector;
+    const expected=client.controls?.find(row=>row.selector===selector)?.label;
+    const guard=`(() => {
+      const page=${JSON.stringify(client.page)};
+      if(!page||location.href!==page[0]||performance.timeOrigin!==page[1])return 'navigation';
+      let matches;
+      try { matches=document.querySelectorAll(${JSON.stringify(selector)}); }
+      catch { return 'invalid'; }
+      if(matches.length!==1)return 'ambiguous';
+      const el=matches[0];
+      const expected=${JSON.stringify(expected)};
+      if(expected!==undefined&&(${controlLabel})(el)!==expected)return 'changed';
+      if(el.matches(':disabled,[aria-disabled="true"]')||
+         (el.tagName!=='FORM'&&(!el.getClientRects().length||getComputedStyle(el).visibility!=='visible')))return 'unavailable';
+    `;
+    const code=call.name==='browser_click'?'el.click()'
+      :call.name==='browser_fill'?`
+        if(!el.matches('textarea,input:not([type=file])')||el.readOnly)return 'unavailable';
+        el.focus();
+        el.value=${JSON.stringify(call.args.value)};
+        el.dispatchEvent(new Event('input',{bubbles:true}))`
+      :'if(el.form)el.form.submit();else if(el.tagName==="FORM")el.submit();else el.click()';
+    // Only pre-dispatch checks return an ordinary tool error. A broken
+    // connection or exception after dispatch must still freeze the job.
+    const result=await evaluate(client,guard+code+'; return "sent"; })()');
+    if(result==='navigation')return {error:'浏览器页面已改变，未执行操作。请先重新读取页面。',selector};
+    if(['invalid','ambiguous','unavailable','changed'].includes(result)){
+      const current=await controls(client);
+      // Until an explicit fresh read, keep guarding the same selector
+      // against an unrelated button that took its place.
+      if(expected)client.controls=[{label:expected,selector},...current.filter(row=>row.selector!==selector)];
+      return {error:'控件已变化、不可用或选择器不唯一，未执行操作。请核对当前控件。',selector,
+        ...(expected?{previousLabel:expected,controls:current.filter(row=>row.label===expected)}:{controls:current})};
     }
-    if (call.name === 'browser_fill') {
-      const found = await evaluate(client, guard + ` el.focus(); el.value = ${JSON.stringify(call.args.value)}; el.dispatchEvent(new Event('input', {bubbles:true})); return "filled"; })()`);
-      if (found !== 'filled') throw Error('页面输入框未找到，未填写。');
-      return { action: 'fill', selector: call.args.selector };
-    }
-    const found = await evaluate(client, guard + ' if (el.form) { el.form.submit(); return "submitted"; } if (el.tagName === "FORM") { el.submit(); return "submitted"; } el.click(); return "clicked-as-submit"; })()');
-    if (found === 'selector-not-found') throw Error('页面元素未找到，未提交。');
-    // 提交类动作的远端处理结果本机不可知：回执明示“已发出、未确认送达”。
-    return { action: 'submit', selector: call.args.selector, sent: true, delivered: 'unknown' };
+    if(result!=='sent')throw Error('无法核对页面动作，请检查当前页面。');
+    if(call.name==='browser_submit')return {action:'submit',selector,sent:true,delivered:'unknown'};
+    if(call.name==='browser_fill')return {action:'fill',selector};
+    // Immediate visible state is useful for inline results. Navigation or
+    // async updates may require browser_read; never repeat a click here.
+    const text=await evaluate(client,'document.body?.innerText.slice(0,1200)',2000).catch(()=>undefined);
+    return {action:'click',selector,...(text&&{text})};
   });
 }
 

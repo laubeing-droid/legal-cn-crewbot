@@ -71,3 +71,34 @@ test('browser_read 真浏览器：超 8000 字符正文截断并注明「已截�
     /页面导航失败/, '导航失败返回明确错误');
   await closeBrowser().catch(() => {});
 });
+
+test('控件刷新后不误点同选择器的新动作，返回同标签候选，重读或重新审批才继续', async t=>{
+  if(!haveBrowser){t.skip('需要 Chromium');return;}
+  const site=createServer((req,res)=>{
+    res.writeHead(200,{'content-type':'text/html;charset=utf-8'});
+    res.end(`<!doctype html><title>动态目录</title>
+      <input type="password" value="not-a-label">
+      <input type="hidden" id="private"><button disabled>暂不可用</button>
+      <button id="refresh" onclick="document.getElementById('pick').textContent='删除';document.getElementById('new').hidden=false">刷新</button>
+      <button id="pick" onclick="document.body.textContent='误操作'">查看</button>
+      <button id="new" hidden onclick="document.body.textContent='已查询';history.pushState({},'','/updated')">查看</button>`);
+  });
+  await new Promise(resolve=>site.listen(0,'127.0.0.1',resolve));
+  t.after(async()=>{await closeBrowser();site.closeAllConnections();site.close();});
+  const url='http://127.0.0.1:'+site.address().port+'/';
+  const action=(name,args={})=>browserAction({bot:{id:'viewer'},taskId:'dynamic',call:{name,args}});
+  const opened=await action('browser_open',{url});
+  assert.deepEqual(opened.controls,[{label:'刷新',selector:'#refresh'},{label:'查看',selector:'#pick'}]);
+  assert.deepEqual((await action('browser_read')).controls,opened.controls);
+  await action('browser_click',{selector:'#refresh'});
+  for(const selector of ['#pick','#pick','button','[']){
+    const result=await action('browser_click',{selector});
+    assert.match(result.error,/未执行/);
+    if(selector==='#pick')assert.deepEqual(result.controls,[{label:'查看',selector:'#new'}]);
+  }
+  const result=await action('browser_click',{selector:'#new'});
+  assert.equal(result.text,'已查询');
+  assert.match((await action('browser_click',{selector:'#new'})).error,/页面已改变/);
+  await closeBrowser();
+  assert.match((await action('browser_click',{selector:'#new'})).error,/断开/);
+});

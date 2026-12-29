@@ -18,7 +18,15 @@ export async function computerUse({botId,taskId,call}){
       {timeout:12000,maxBuffer:65536,env:{PATH,DISPLAY,XAUTHORITY,CREWBOT_X11_WINDOW,LANG:'C.UTF-8'}},
       (err,out)=>{
         if(err)return reject(Error('未能核实窗口操作，请人工检查'));
-        try{resolve(JSON.parse(out));}catch(e){reject(e);}
+        try{
+          const receipt=JSON.parse(out);
+          // A visible change proves neither Ctrl+S nor a disk write.
+          if(!receipt.error&&['type','save'].includes(action)){
+            receipt.key=action==='save'?'Ctrl+S':'text input';
+            receipt.persisted='unknown';
+          }
+          resolve(receipt);
+        }catch(e){reject(e);}
       });
     child.stdin.on('error',()=>{});
     child.stdin.end(JSON.stringify({action,value}));

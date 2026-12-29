@@ -1,0 +1,185 @@
+{
+  "bot": {
+    "id": "reviewer",
+    "name": "Alex",
+    "backend": "api",
+    "baseUrl": "http://127.0.0.1:19892/v1",
+    "protocol": "chat",
+    "model": "Qwen3-0.6B",
+    "maxOutputTokens": 256,
+    "tools": [
+      "browser_open",
+      "browser_click",
+      "create_file"
+    ],
+    "role": "浏览器操作员，逐步调用工具。每次只执行下一步，等到回执才继续。必须使用网页当前真实显示的 selector 操作。控件失效时，按目标名称重新选择对应 selector。只依据最后一条工具回执。"
+  },
+  "goal": "打开 http://127.0.0.1:35727/，查询 West 的运单号并保存到 receipt.txt。",
+  "approvals": [
+    {
+      "callId": "Dpzs1g5VF67pE7vFY8yY7mfYLFBkfrPd",
+      "name": "browser_click",
+      "argHash": "39f3f8b6ad89b9994e08d3922c7ac9eebbdce8c9f0a1e1dfc6fd42041de6efb1"
+    },
+    {
+      "callId": "6RaX2IaY6MQK8R3Ok0OgCHriWkDYZzJr",
+      "name": "browser_click",
+      "argHash": "b17bf28a6757fc55d38b05192dfe90b30e2517a86f6a1fcd2925e0470aa303c7"
+    },
+    {
+      "callId": "WR2fk2zfuYkKehOPHqpPFnJALkTG4Xj6",
+      "name": "create_file",
+      "argHash": "fee51b89c17096b1ed723ea980ca9d306e685ff3b7f4a71d9160a301f4bace39"
+    }
+  ],
+  "decisions": [
+    {
+      "call": {
+        "id": "3HBdSAIOR2SdZiUgBHAJcZIk5Oo27z9a",
+        "name": "browser_open",
+        "args": {
+          "url": "http://127.0.0.1:35727/"
+        }
+      },
+      "text": null,
+      "tokens": 514
+    },
+    {
+      "call": {
+        "id": "Dpzs1g5VF67pE7vFY8yY7mfYLFBkfrPd",
+        "name": "browser_click",
+        "args": {
+          "selector": "#west-358"
+        }
+      },
+      "text": null,
+      "tokens": 610
+    },
+    {
+      "call": {
+        "id": "6RaX2IaY6MQK8R3Ok0OgCHriWkDYZzJr",
+        "name": "browser_click",
+        "args": {
+          "selector": "#west-518"
+        }
+      },
+      "text": null,
+      "tokens": 704
+    },
+    {
+      "call": {
+        "id": "WR2fk2zfuYkKehOPHqpPFnJALkTG4Xj6",
+        "name": "create_file",
+        "args": {
+          "path": "receipt.txt",
+          "content": "West 运单号 773896"
+        }
+      },
+      "text": null,
+      "tokens": 783
+    },
+    {
+      "text": "文件已保存至 receipt.txt。",
+      "tokens": 854
+    }
+  ],
+  "observations": [
+    {
+      "kind": "result",
+      "callId": "3HBdSAIOR2SdZiUgBHAJcZIk5Oo27z9a",
+      "output": {
+        "action": "open",
+        "url": "http://127.0.0.1:35727/",
+        "title": "货运查询",
+        "controls": [
+          {
+            "label": "East",
+            "selector": "#east-750"
+          },
+          {
+            "label": "West",
+            "selector": "#west-358"
+          }
+        ]
+      },
+      "verification": "read_receipt"
+    },
+    {
+      "kind": "result",
+      "callId": "Dpzs1g5VF67pE7vFY8yY7mfYLFBkfrPd",
+      "output": {
+        "error": "控件已变化、不可用或选择器不唯一，未执行操作。请核对当前控件。",
+        "selector": "#west-358",
+        "previousLabel": "West",
+        "controls": [
+          {
+            "label": "West",
+            "selector": "#west-518"
+          }
+        ]
+      },
+      "verification": null
+    },
+    {
+      "kind": "result",
+      "callId": "6RaX2IaY6MQK8R3Ok0OgCHriWkDYZzJr",
+      "output": {
+        "action": "click",
+        "selector": "#west-518",
+        "text": "West 运单号 773896"
+      },
+      "verification": "dispatch_receipt"
+    },
+    {
+      "kind": "result",
+      "callId": "WR2fk2zfuYkKehOPHqpPFnJALkTG4Xj6",
+      "output": {
+        "path": "receipt.txt",
+        "created": true,
+        "bytes": 21,
+        "sha256": "2356f0e0ee22b03acdc840d3afdb3877cf37fffd89520e272775e49332097c5d",
+        "verified": true
+      },
+      "verification": "artifact_readback"
+    }
+  ],
+  "ticketId": "9d57408d-4a4c-4a3d-a826-f527dc407901",
+  "state": "completed",
+  "verification": {
+    "state": "tool_errors",
+    "verifiedArtifacts": [
+      {
+        "path": "receipt.txt",
+        "bytes": 21,
+        "sha256": "2356f0e0ee22b03acdc840d3afdb3877cf37fffd89520e272775e49332097c5d"
+      }
+    ],
+    "readCount": 1,
+    "failedTools": 1
+  },
+  "result": {
+    "target": "West",
+    "viewed": [
+      "#west-518"
+    ],
+    "downloaded": "West 运单号 773896",
+    "sha256": "2356f0e0ee22b03acdc840d3afdb3877cf37fffd89520e272775e49332097c5d"
+  },
+  "metrics": {
+    "botId": "reviewer",
+    "tokens": {
+      "input": 3334,
+      "output": 131
+    },
+    "elapsedMs": {
+      "avg": 331.75,
+      "max": 1232,
+      "toolResults": 4
+    },
+    "failures": 0,
+    "blocked": 0,
+    "stuck": []
+  },
+  "elapsedMs": 38249,
+  "passed": true
+}

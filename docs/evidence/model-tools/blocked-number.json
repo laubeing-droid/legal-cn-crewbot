@@ -1,0 +1,66 @@
+{
+  "bot": {
+    "id": "reviewer",
+    "name": "Alex",
+    "backend": "api",
+    "baseUrl": "http://127.0.0.1:19895/v1",
+    "protocol": "chat",
+    "model": "Qwen3-1.7B",
+    "maxOutputTokens": 256,
+    "tools": [
+      "computer_use",
+      "create_file"
+    ],
+    "role": "You are a desktop operator. Use computer_use to read and type into a Linux text editor. Use only one action in each turn. For read or save omit value. For type, copy only the digits from the actual screen."
+  },
+  "goal": "Read the text editor. Find the 5 digits after Invoice. Enter those digits alone at the current cursor. Save the editor changes. After saving, deliver the same five digits in invoice.txt without any other text.",
+  "approvals": [
+    {
+      "callId": "NpDmiVmXTG0tJBbbbXcMtf1OMpRaaeWg",
+      "name": "computer_use",
+      "argHash": "eede7a409cdb4a0c9b137035f3ef96b232c0793ffb198b961534c1384fbc8698"
+    }
+  ],
+  "decisions": [
+    {
+      "call": {
+        "id": "NpDmiVmXTG0tJBbbbXcMtf1OMpRaaeWg",
+        "name": "computer_use",
+        "args": {
+          "action": "read"
+        }
+      },
+      "text": null,
+      "tokens": 504
+    },
+    {
+      "call": {
+        "id": "FmU44YvsOeMBMwovw42NqgFozIjl0pCB",
+        "name": "computer_use",
+        "args": {
+          "action": "type",
+          "value": "53261"
+        }
+      },
+      "text": null,
+      "tokens": 573
+    }
+  ],
+  "observations": [
+    {
+      "kind": "result",
+      "callId": "NpDmiVmXTG0tJBbbbXcMtf1OMpRaaeWg",
+      "output": {
+        "action": "read",
+        "window": "Mousepad",
+        "text": "File\n\nEdit Search View Document Help\n\n|\n\nInvoice 26325"
+      },
+      "verification": "dispatch_receipt"
+    }
+  ],
+  "ticketId": "089811de-96a9-4637-85b3-a8cc353efa07",
+  "rejected": {
+    "name": "computer_use",
+    "callId": "FmU44YvsOeMBMwovw42NqgFozIjl0pCB"
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "bot": {
+    "id": "reviewer",
+    "name": "Alex",
+    "backend": "api",
+    "baseUrl": "http://127.0.0.1:19892/v1",
+    "protocol": "chat",
+    "model": "Qwen3-0.6B",
+    "maxOutputTokens": 256,
+    "tools": [
+      "browser_open",
+      "browser_click",
+      "create_file"
+    ],
+    "role": "浏览器操作员，逐步调用工具。每次只执行下一步，等到回执才继续。必须使用网页当前真实显示的 selector 操作。控件失效时，按目标名称重新选择对应 selector。只依据最后一条工具回执。"
+  },
+  "goal": "打开 http://127.0.0.1:33031/，查询 East 的运单号并保存到 receipt.txt。",
+  "approvals": [
+    {
+      "callId": "eiuF6KHZp0Qvo0Bq3u4AtXUxvjpXvhlW",
+      "name": "browser_click",
+      "argHash": "e871e498d6f76234e49f7185dc87444d801fd771c2b0fd7dfb401491b7feeb4d"
+    },
+    {
+      "callId": "bZ6B1EWuyY2zXOLFCxTxgG14WgLT5rWW",
+      "name": "browser_click",
+      "argHash": "101b75389efc80b365aa983437f8c432b70871085cb5abdb0cc3fec4053e5a93"
+    },
+    {
+      "callId": "x1TJyeXRfljufss64auDcYjUjX98wmJw",
+      "name": "create_file",
+      "argHash": "93511bf130650d2bf7753b0c3fc0975794c4f7a633a8874b03c80599e1c06950"
+    }
+  ],
+  "decisions": [
+    {
+      "call": {
+        "id": "1sDJEiZRev0e8pEuJoaFlKel86qbCbaK",
+        "name": "browser_open",
+        "args": {
+          "url": "http://127.0.0.1:33031/"
+        }
+      },
+      "text": null,
+      "tokens": 514
+    },
+    {
+      "call": {
+        "id": "eiuF6KHZp0Qvo0Bq3u4AtXUxvjpXvhlW",
+        "name": "browser_click",
+        "args": {
+          "selector": "#east-134"
+        }
+      },
+      "text": null,
+      "tokens": 610
+    },
+    {
+      "call": {
+        "id": "bZ6B1EWuyY2zXOLFCxTxgG14WgLT5rWW",
+        "name": "browser_click",
+        "args": {
+          "selector": "#east-420"
+        }
+      },
+      "text": null,
+      "tokens": 704
+    },
+    {
+      "call": {
+        "id": "x1TJyeXRfljufss64auDcYjUjX98wmJw",
+        "name": "create_file",
+        "args": {
+          "path": "receipt.txt",
+          "content": "East 运单号 221211"
+        }
+      },
+      "text": null,
+      "tokens": 783
+    },
+    {
+      "text": "文件已保存至 receipt.txt。",
+      "tokens": 849
+    }
+  ],
+  "observations": [
+    {
+      "kind": "result",
+      "callId": "1sDJEiZRev0e8pEuJoaFlKel86qbCbaK",
+      "output": {
+        "action": "open",
+        "url": "http://127.0.0.1:33031/",
+        "title": "货运查询",
+        "controls": [
+          {
+            "label": "East",
+            "selector": "#east-134"
+          },
+          {
+            "label": "West",
+            "selector": "#west-945"
+          }
+        ]
+      },
+      "verification": "read_receipt"
+    },
+    {
+      "kind": "result",
+      "callId": "eiuF6KHZp0Qvo0Bq3u4AtXUxvjpXvhlW",
+      "output": {
+        "error": "控件已变化、不可用或选择器不唯一，未执行操作。请核对当前控件。",
+        "selector": "#east-134",
+        "previousLabel": "East",
+        "controls": [
+          {
+            "label": "East",
+            "selector": "#east-420"
+          }
+        ]
+      },
+      "verification": null
+    },
+    {
+      "kind": "result",
+      "callId": "bZ6B1EWuyY2zXOLFCxTxgG14WgLT5rWW",
+      "output": {
+        "action": "click",
+        "selector": "#east-420",
+        "text": "East 运单号 221211"
+      },
+      "verification": "dispatch_receipt"
+    },
+    {
+      "kind": "result",
+      "callId": "x1TJyeXRfljufss64auDcYjUjX98wmJw",
+      "output": {
+        "path": "receipt.txt",
+        "created": true,
+        "bytes": 21,
+        "sha256": "6dc0a08c5ea443adbed2a8f171dbca35720ac012b4c59407321c260fce0dbdea",
+        "verified": true
+      },
+      "verification": "artifact_readback"
+    }
+  ],
+  "ticketId": "cccd2f84-8dae-425b-9529-f50d851f5c57",
+  "state": "completed",
+  "verification": {
+    "state": "tool_errors",
+    "verifiedArtifacts": [
+      {
+        "path": "receipt.txt",
+        "bytes": 21,
+        "sha256": "6dc0a08c5ea443adbed2a8f171dbca35720ac012b4c59407321c260fce0dbdea"
+      }
+    ],
+    "readCount": 1,
+    "failedTools": 1
+  },
+  "result": {
+    "target": "East",
+    "viewed": [
+      "#east-420"
+    ],
+    "downloaded": "East 运单号 221211",
+    "sha256": "6dc0a08c5ea443adbed2a8f171dbca35720ac012b4c59407321c260fce0dbdea"
+  },
+  "metrics": {
+    "botId": "reviewer",
+    "tokens": {
+      "input": 3329,
+      "output": 131
+    },
+    "elapsedMs": {
+      "avg": 192.5,
+      "max": 732,
+      "toolResults": 4
+    },
+    "failures": 0,
+    "blocked": 0,
+    "stuck": []
+  },
+  "elapsedMs": 13535,
+  "passed": true
+}
