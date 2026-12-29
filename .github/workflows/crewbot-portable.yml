@@ -5,7 +5,8 @@ on:
     paths:
       - .github/workflows/crewbot-portable.yml
       - windows/**
-      - scripts/windows-package.py
+      - scripts/windows*.*
+      - scripts/desktop-acceptance.mjs
       - src/**
 permissions:
   contents: read
@@ -14,17 +15,26 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 26.13.1
       - name: Build and check the extracted ZIP on Windows
         shell: pwsh
         run: |
-          python scripts/windows-package.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = python -X utf8 scripts/windows-package.py 2>&1
+          $status = $LASTEXITCODE
+          $output
+          if ($status -ne 0) {
+            $note = ($output | Select-String -Pattern 'Error|PASS|failed|File "|\.mjs:' | Select-Object -Last 14) -join " "
+            Write-Output "::error title=Package::$note"
+            exit $status
+          }
+      - name: Check extracted runtime, credentials and delivery
+        shell: pwsh
+        run: |
           $dest = Join-Path $env:RUNNER_TEMP "便携包验证"
           Expand-Archive -LiteralPath dist/crewbot-windows-x64.zip -DestinationPath $dest
           Push-Location (Join-Path $dest "CrewBot")
@@ -33,4 +43,22 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
       - name: Verify a loopback browser task in Edge
+        if: ${{ !cancelled() }}
         run: node scripts/desktop-acceptance.mjs --browser
+      - name: Verify DSH RC2 on an isolated native test window
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'harness'
+          npm install --no-audit --no-fund --prefix $root @deepseek-ai/dsh@0.4.0-rc.2
+          if ($LASTEXITCODE -ne 0) {exit $LASTEXITCODE}
+          $env:DSH_HOME = Join-Path $env:RUNNER_TEMP 'dsh-tmp'
+          $env:CREWBOT_DSH_CLI = Join-Path $root 'node_modules/@deepseek-ai/dsh/lib/bin.js'
+          $env:DSH_CUA_CONSENT = 'allow'
+          $output = node scripts/windows-desktop.mjs 2>&1
+          $status = $LASTEXITCODE
+          $output
+          if ($status -ne 0) {
+            Write-Output "::error title=Desktop::$($output -join ' ')"
+            exit $status
+          }

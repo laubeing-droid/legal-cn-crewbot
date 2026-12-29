@@ -48,7 +48,7 @@ async function run(steps, expected, check){
 }
 
 if(process.argv.includes('--browser')){
-  assert.ok(process.env.CREWBOT_BROWSER);
+  assert.ok(process.env.CREWBOT_BROWSER||process.platform==='win32');
   const site=createServer((req,res)=>{
     res.writeHead(200,{'Content-Type':'text/html;charset=UTF-8'});
     res.end('<title>日报</title><label>数量<input id="qty" type="number"></label><button onclick="document.querySelector(\'p\').textContent=Number(qty.value)*7+\' items\'">合计</button><p>尚未计算</p>');
