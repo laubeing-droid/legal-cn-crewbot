@@ -16,6 +16,7 @@ test('注册表逐工具归类：每个登记项都有 effect/redo，且与裁�
     create_file: { effect: 'local_write', redo: 'verify_first' },
     edit_file: { effect: 'local_write', redo: 'verify_first' },
     delete_file: { effect: 'destructive', redo: 'never_auto' },
+    computer_use: { effect: 'command', redo: 'never_auto' },
     run_command: { effect: 'command', redo: 'never_auto' },
     mcp_call: { effect: 'outbound', redo: 'never_auto' },
     webhook_post: { effect: 'outbound', redo: 'never_auto' },

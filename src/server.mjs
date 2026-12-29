@@ -24,7 +24,8 @@ import { webFetch, webSearch } from './crew/webtools.mjs';
 import { registerTicketRoutes } from './tickets-routes.mjs';
 import { runCommand } from './crew/command.mjs';
 import { webhookPost } from './crew/outbound.mjs';
-import { mcpCall } from './crew/mcp.mjs';
+import { mcpCall, closeMcpSessions } from './crew/mcp.mjs';
+import { computerUse } from './crew/computer.mjs';
 import { browserAction, closeBrowser } from './crew/browser.mjs';
 import { accept as wsAccept } from './crew/ws.mjs';
 import { openDevices } from './devices.mjs';
@@ -312,7 +313,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     voiceHub?.close();devices?.close();
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
     await writer;
-    try{relay?.close();await network?.close();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();try{ticketsDb?.close();}catch{}await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
+    try{relay?.close();await network?.close();await closeMcpSessions();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();try{ticketsDb?.close();}catch{}await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
   };
   // A10 观测：只读聚合（独立只读连接、纯 SELECT），不写任何账。
   // 口径：token 用量与 elapsedMs 取自 crew_events 的 model.responded/tool.result 明细；
@@ -403,6 +404,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         }
         case 'web_fetch': return webFetch(params);
         case 'web_search': return webSearch(params);
+        case 'computer_use': return computerUse(params);
         case 'run_command': return runCommand({...params,bot});
         case 'webhook_post': return webhookPost({...params,bot});
         case 'mcp_call': return mcpCall({...params,bot});

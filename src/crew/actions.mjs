@@ -27,6 +27,7 @@ export const ACTIONS = {
   create_file:    { effect: 'local_write',  redo: 'verify_first', idempotent: false },
   edit_file:      { effect: 'local_write',  redo: 'verify_first', idempotent: false },
   delete_file:    { effect: 'destructive',  redo: 'never_auto',   idempotent: false },
+  computer_use:    { effect: 'command',      redo: 'never_auto',   idempotent: false },
   run_command:    { effect: 'command',      redo: 'never_auto',   idempotent: false },
   mcp_call:       { effect: 'outbound',     redo: 'never_auto',   idempotent: false },
   webhook_post:   { effect: 'outbound',     redo: 'never_auto',   idempotent: false },

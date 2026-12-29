@@ -36,7 +36,7 @@ export function browserExecutable(bot, env = process.env) {
   throw Error('未配置浏览器且未找到可用的浏览器，动作未执行。');
 }
 
-let session = null;
+const sessions = new Map();
 
 async function newSession(bot, env) {
   const executable = browserExecutable(bot, env);
@@ -49,6 +49,8 @@ async function newSession(bot, env) {
     // （Edge 自身重启时也带同名标记；Chrome 不认识该开关，静默忽略）。
     '--edge-skip-compat-layer-relaunch',
   ], { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.on('error',()=>{});
+  try {
   const endpoint = await new Promise((resolve, reject) => {
     let buffer = '';
     const timer = setTimeout(() => reject(Error('浏览器未在时限内开放调试端口。')), 10_000).unref();
@@ -75,6 +77,11 @@ async function newSession(bot, env) {
   });
   const client = { child, ws, profile, seq: 0 };
   return client;
+  }catch(error){
+    child.kill();
+    await rm(profile,{recursive:true,force:true,maxRetries:3}).catch(()=>{});
+    throw error;
+  }
 }
 
 async function cdp(client, method, params = {}, timeoutMs = TIMEOUT) {
@@ -101,13 +108,20 @@ async function cdp(client, method, params = {}, timeoutMs = TIMEOUT) {
   });
 }
 
-async function withSession(bot, env, fn) {
-  if (!session || session.child.exitCode !== null) session = await newSession(bot, env);
+async function withSession(bot, env, taskId, fn) {
+  const key = JSON.stringify([bot.id,taskId??null]);
+  let client=sessions.get(key);
+  if(client?.ws.readyState!==WebSocket.OPEN||client.child.exitCode!==null){
+    if(client)await closeBrowser(key);
+    if(sessions.size>=4)throw Error('浏览器会话已满，请稍后重试');
+    client=await newSession(bot,env);
+    sessions.set(key,client);
+  }
+  clearTimeout(client.idle);
   try {
-    return await fn(session);
-  } catch (error) {
-    await closeBrowser().catch(() => {});
-    throw error;
+    return await fn(client);
+  } finally {
+    client.idle=setTimeout(()=>closeBrowser(key),300000).unref();
   }
 }
 
@@ -137,25 +151,22 @@ export function extractReadable(html) {
   return out.replace(/[ \t\r\f\v]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export async function browserAction({ bot, call, env = process.env } = {}) {
-  return withSession(bot, env, async client => {
+export async function browserAction({ bot, call, taskId, env = process.env } = {}) {
+  return withSession(bot, env, taskId, async client => {
     if (call.name === 'browser_open') {
       const url = new URL(call.args.url);
-      const nav = await cdp(client, 'Page.navigate', { url: url.href });
-      // 导航失败（DNS、拒绝连接等）CDP 不抛异常，只在结果里带 errorText：如实上抛。
-      if (nav?.errorText) throw Error('页面导航失败：' + String(nav.errorText).slice(0, 200));
-      await Promise.race([
-        new Promise(resolve => {
-          const onMessage = event => {
-            try {
-              const data = JSON.parse(typeof event.data === 'string' ? event.data : '');
-              if (data?.method === 'Page.loadEventFired') { client.ws.removeEventListener('message', onMessage); resolve(); }
-            } catch {}
-          };
-          client.ws.addEventListener('message', onMessage);
-          setTimeout(() => { client.ws.removeEventListener('message', onMessage); resolve(); }, 8000).unref();
-        }),
-      ]);
+      await cdp(client,'Page.enable');
+      const nav = await cdp(client,'Page.navigate',{url:url.href});
+      if(nav.errorText)throw Error('页面导航失败：'+String(nav.errorText).slice(0,200));
+      // 识别目标文档，避免在同页或极快加载时错过 load 事件而固定等待八秒。
+      const deadline=Date.now()+8500;
+      while(true){
+        const {frameTree}=await cdp(client,'Page.getFrameTree');
+        if((!nav.loaderId||frameTree.frame.loaderId===nav.loaderId)&&
+           await evaluate(client,'document.readyState').catch(()=>null)==='complete')break;
+        if(Date.now()>=deadline)throw Error('页面尚未加载完成，请重新核对状态');
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
       const title = await evaluate(client, 'document.title');
       return { action: 'open', url: url.href, title: String(title ?? '').slice(0, 300) };
     }
@@ -205,9 +216,11 @@ export async function browserAction({ bot, call, env = process.env } = {}) {
   });
 }
 
-export async function closeBrowser() {
-  const current = session;
-  session = null;
+export async function closeBrowser(key) {
+  if(!key)return Promise.all([...sessions.keys()].map(k=>closeBrowser(k)));
+  const current = sessions.get(key);
+  sessions.delete(key);
+  clearTimeout(current?.idle);
   if (!current) return;
   try { current.ws.close(); } catch {}
   current.child.kill();

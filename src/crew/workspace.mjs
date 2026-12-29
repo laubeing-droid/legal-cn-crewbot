@@ -8,6 +8,7 @@ export const sha256 = v => createHash('sha256').update(v).digest('hex');
 const MAX = 65536;
 const textArg = { type: 'string' };
 export const toolDefinitions = [
+  {name:'computer_use',description:'操作本机应用。DSH 先 reference 读取接口，再 program 传 code 到 value，reset 清会话。隔离 Linux 窗口支持 read/type/save，type 仅英文数字空格。每次须审批。',parameters:{type:'object',properties:{action:{type:'string',enum:['reference','program','reset','read','type','save']},value:textArg},required:['action'],additionalProperties:false}},
   { name:'create_routine', description:'为本岗位新建暂停的例程。本人另行开启才会定期执行和产生费用。', parameters:{
     type:'object',properties:{title:textArg,goal:textArg,intervalMinutes:{type:'integer',minimum:15,maximum:10080}},
     required:['title','goal','intervalMinutes'],additionalProperties:false} },
@@ -65,6 +66,10 @@ export function describeCall(call) {
   } else if (call.name === 'web_search') {
     expect('query');
     if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 400) throw Error('检索词无效');
+  } else if (call.name === 'computer_use') {
+    if(!['reference','program','reset','read','type','save'].includes(args.action))throw Error('电脑动作无效');
+    if(['program','type'].includes(args.action)){expect('action','value');if(typeof args.value!=='string'||!args.value||args.value.length>12000)throw Error('电脑操作参数无效');}
+    else expect('action');
   } else if (call.name === 'run_command') {
     expect('command');
     if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 200) throw Error('命令无效');

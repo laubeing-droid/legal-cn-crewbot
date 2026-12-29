@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 // 服务器进程来自管理员/Bot 配置（bot.mcp），不是模型参数。
 // 发现的工具一律以 outbound/never_auto 保守归类入注册表语义（本模块只执行调用）。
 const TIMEOUT = 20_000;
-const LIMIT = 256 * 1024;
+const LIMIT = 4 * 1024 * 1024;
 
 export function mcpServers(bot) {
   const list = bot?.mcp;
@@ -53,18 +53,25 @@ function rpc(client, method, params, timeoutMs) {
 // Sessions are keyed per bot+server so tools/list runs once per process.
 const sessions = new Map();
 
-async function openSession(bot, serverName) {
-  const key = bot.id + ':' + serverName;
-  const existing = sessions.get(key);
-  if (existing && existing.child.exitCode === null) return existing;
+async function openSession(bot, serverName, extraEnv={}) {
   const server = mcpServers(bot).find(s => s.name === serverName);
   if (!server) throw Error('MCP 服务器不在本 Bot 配置内，调用未执行。');
-  const child = spawn(server.command, server.args ?? [], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8' } });
+  const key = JSON.stringify([bot.id,server,extraEnv]);
+  const existing = sessions.get(key);
+  if (existing && existing.child.exitCode === null && !existing.child.killed) return existing;
+  const child = spawn(server.command, server.args ?? [], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8', ...extraEnv } });
   child.stderr.resume();
   const client = { child, seq: 0 };
   sessions.set(key, client);
-  await rpc(client, 'initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'crewbot', version: '0.2.0' } }, TIMEOUT);
-  await rpc(client, 'notifications/initialized', undefined, TIMEOUT).catch(() => {});
+  child.on('error',()=>sessions.delete(key));
+  child.stdin.on('error',()=>{});
+  child.on('close',()=>{if(sessions.get(key)===client)sessions.delete(key);});
+  child.stdout.setEncoding('utf8');
+  try {
+    const info=await rpc(client, 'initialize', {protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'crewbot',version:'0.2'}},TIMEOUT);
+    client.info=info.serverInfo;
+    child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
+  } catch(e){ child.kill();throw e; }
   return client;
 }
 
@@ -88,7 +95,7 @@ export async function mcpCall({ bot, call, timeoutMs = TIMEOUT } = {}) {
     try { args = JSON.parse(call.args.args); } catch { throw Error('MCP 参数必须是 JSON 文本。'); }
   }
   const result = await rpc(client, 'tools/call', { name: call.args.tool, arguments: args ?? {} }, timeoutMs);
-  const text = (result?.content ?? []).map(c => typeof c.text === 'string' ? c.text : '').join('\n').slice(0, LIMIT);
+  const text = (result?.content ?? []).map(c => typeof c.text === 'string' ? c.text : '').join('\n').slice(0, 64000);
   return { server: call.args.server, tool: call.args.tool, isError: result?.isError === true, text };
 }
 
@@ -96,4 +103,24 @@ export async function closeMcpSessions() {
   const open = [...sessions.values()];
   sessions.clear();
   for (const client of open) client.child.kill();
+}
+
+// 指定发行包的内置 profile，模型不能改命令、profile 或环境变量。
+export async function cuaCall(botId,tool,args){
+  const entry=process.env.CREWBOT_DSH_CLI;
+  if(!entry)return {error:'请设置 CREWBOT_DSH_CLI 为 DSH RC2 的 lib/bin.js 路径'};
+  const env={};
+  for(const k of ['USERPROFILE','APPDATA','LOCALAPPDATA','SystemRoot','TEMP','TMP','DSH_HOME','DSH_CUA_WORKSPACE','DSH_CUA_CONSENT'])
+    if(process.env[k])env[k]=process.env[k];
+  const bot={id:botId,mcp:[{name:'dsh_cua',command:process.execPath,args:[entry,'--profile','cua-mcp']}]};
+  const client=await openSession(bot,'dsh_cua',env);
+  if(client.info?.name!=='dsh_cua'||client.info.version!=='0.4.0-rc.2')return {error:'电脑操作需要 DSH 0.4.0 RC2'};
+  const {tools}=await rpc(client,'tools/list',{},TIMEOUT);
+  if(!tools.some(t=>t.name===tool))return {error:'DSH 未在本机启用此能力，请检查 Windows 或 macOS 桌面权限'};
+  if(tool==='cua_run_code'&&!client.reference)return {error:'请先读取本机电脑操作接口说明'};
+  const result=await rpc(client,'tools/call',{name:tool,arguments:args},TIMEOUT);
+  const text=result.content.filter(c=>c.type==='text').map(c=>c.text).join('\n').slice(0,32000);
+  if(tool==='cua_get_api_reference')client.reference=!result.isError;
+  if(tool==='cua_reset')client.reference=false;
+  return {provider:client.info,tools:tools.map(t=>t.name),text,...(result.isError?{error:'DSH 拒绝或未能完成操作'}:{})};
 }
