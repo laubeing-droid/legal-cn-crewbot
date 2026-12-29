@@ -13,11 +13,17 @@ export function system(script,input='',interactive=false,extra={}) {
   else options.input=input;
   const child=spawnSync(exe,['-NoLogo','-NoProfile','-STA','-Command',"$ErrorActionPreference='Stop';"+script],options);
   if(child.status!==0)throw Error('Windows 用户保护操作未完成。请使用原 Windows 帐户，核对系统权限。');
-  return child.stdout?.trim();
+  return child.stdout;
 }
 const protect=value=>system('[Console]::Write((ConvertFrom-SecureString (ConvertTo-SecureString ([Console]::In.ReadToEnd()) -AsPlainText -Force)))',value);
 const unprotect=value=>system('$s=ConvertTo-SecureString ([Console]::In.ReadToEnd());[Console]::Write(([Net.NetworkCredential]::new("",$s)).Password)',value);
 const random=()=>randomBytes(32).toString('base64url');
+
+export async function saveIdentity(home,memoryKey=random()){
+  const encrypted=protect(JSON.stringify({token:random(),memoryKey}));
+  await writeFile(join(home,'identity.dpapi'),encrypted,{flag:'wx',mode:0o600,flush:true});
+  return encrypted;
+}
 
 export async function vault(home) {
   await mkdir(home,{recursive:true});
@@ -28,23 +34,31 @@ export async function vault(home) {
     if(error.code!=='ENOENT')throw error;
     const {existsSync}=await import('node:fs');
     if(existsSync(join(home,'data','pangdun.sqlite')))throw Error('已有账本但缺少记忆密钥。请恢复原 identity.dpapi，勿生成替代密钥。');
-    encrypted=protect(JSON.stringify({token:random(),memoryKey:random()}));
-    await writeFile(path,encrypted,{flag:'wx',mode:0o600});
+    encrypted=await saveIdentity(home);
   }
-  const identity=JSON.parse(unprotect(encrypted));
-  if(![identity.token,identity.memoryKey].every(v=>/^[\w-]{43}$/.test(v)))throw Error('用户凭据不完整。');
+  let identity;
+  try{identity=JSON.parse(unprotect(encrypted));}
+  catch{throw Error('无法解锁原身份，请使用保存凭据的 Windows 帐户。');}
+  if(![identity?.token,identity?.memoryKey].every(v=>/^[\w-]{43}$/.test(v)))throw Error('用户凭据不完整。');
   return identity;
 }
 export async function readKey(home){
   try {return unprotect(await readFile(join(home,'deepseek.dpapi'),'utf8'));}
   catch(error){if(error.code==='ENOENT')return null;throw error;}
 }
-export async function configure(home){
+export async function readSecret(home,prompt){
   const temp=join(home,'deepseek-'+randomUUID()+'.tmp');
   try{
-    system('$s=Read-Host "DeepSeek API Key" -AsSecureString; if (!$s.Length) {exit 1}; [IO.File]::WriteAllText($env:CREW_DEST,(ConvertFrom-SecureString $s))','',true,{CREW_DEST:temp});
-    const key=unprotect(await readFile(temp,'utf8'));
-    if(!/^[!-~]{8,4096}$/.test(key))throw Error('密钥格式有误，原配置未更改。');
+    system('$s=Read-Host $env:CREW_PROMPT -AsSecureString; if (!$s.Length) {exit 1}; [IO.File]::WriteAllText($env:CREW_DEST,(ConvertFrom-SecureString $s))','',true,{CREW_DEST:temp,CREW_PROMPT:prompt});
+    return unprotect(await readFile(temp,'utf8'));
+  }finally{await rm(temp,{force:true});}
+}
+export async function configure(home){
+  const key=await readSecret(home,'DeepSeek API Key');
+  if(!/^[!-~]{8,4096}$/.test(key))throw Error('密钥格式有误，原配置未更改。');
+  const temp=join(home,'deepseek-'+randomUUID()+'.tmp');
+  try{
+    await writeFile(temp,protect(key),{flag:'wx',mode:0o600,flush:true});
     await rename(temp,join(home,'deepseek.dpapi'));
     return key;
   }finally{await rm(temp,{force:true});}

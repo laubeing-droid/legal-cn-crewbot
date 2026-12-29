@@ -5,13 +5,15 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launch, stop } from './service.mjs';
-import { vault } from './vault.mjs';
+import { vault,saveIdentity } from './vault.mjs';
+import { backupTeam,recoverTeam } from './archive.mjs';
 
 const home=await mkdtemp(join(tmpdir(),'CrewBot 验证 '));
+const recovery=join(home,'恢复团队');
 try {
   const windows=process.platform==='win32';
   const key=()=>randomBytes(32).toString('base64url');
-  const credentials=windows?await vault(home):{token:key(),memoryKey:key()};
+  let credentials=windows?await vault(home):{token:key(),memoryKey:key()};
   if(windows){
     const encrypted=await readFile(join(home,'identity.dpapi'),'utf8');
     assert.ok(!encrypted.includes(credentials.token)&&!encrypted.includes(credentials.memoryKey));
@@ -51,10 +53,28 @@ try {
   assert.equal(done.verification.state,'artifact_verified');
   assert.equal((await api('work',request)).id,job.id);
   assert.equal((await api('work')).tasks.length,1);
+  const note={kind:'preference',text:'恢复验证，仅供总管',source:'合成验收'};
+  await api('memory/chief',note);
   assert.equal(await stop(home),true);
   assert.equal(await stop(home),false);
   console.log('PASS 停服、同一工单重启、审批、产物核验、请求去重、干净停止');
+  const folder=join(home,'新备份'),password=key();
+  await backupTeam(home,folder,credentials.memoryKey,password);
+  await assert.rejects(recoverTeam(folder,recovery,key()),/密码错误/);
+  await assert.rejects(recoverTeam(folder,home,password),{code:'EEXIST'});
+  const memoryKey=await recoverTeam(folder,recovery,password);
+  assert.ok(credentials.memoryKey===memoryKey);
+  const old=credentials.token;
+  if(windows)await saveIdentity(recovery,memoryKey);
+  credentials=windows?await vault(recovery):{token:key(),memoryKey};
+  server=await launch({home:recovery,synthetic:true,credentials,port:0});
+  assert.equal((await fetch(server.url+'/api/state',{headers:{Authorization:'Bearer '+old}})).status,401);
+  assert.equal((await api('memory/chief')).entries[0].text,note.text);
+  assert.equal((await api('memory/review')).entries.length,0);
+  assert.equal((await api('work/'+job.id)).verification.state,'artifact_verified');
+  console.log('PASS 快照、错误密码拒绝、禁止覆盖、恢复原产物与分岗记忆、拒绝原口令');
 }finally{
+  await stop(recovery);
   await stop(home);
   await rm(home,{recursive:true,force:true,maxRetries:3});
 }
