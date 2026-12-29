@@ -7,6 +7,30 @@ const fields={id:'id',name:'name',role:'role',title:'title',avatar:'avatar',visi
 const TOOLS=['read_file','web_fetch','web_search','browser_open','browser_read','create_file','edit_file','delete_file','run_command','mcp_call','webhook_post','browser_click','browser_fill','browser_submit','create_routine','computer_use'];
 const TOOL_LABELS={read_file:'读取文件',web_fetch:'抓取网页',web_search:'网页搜索',browser_open:'打开网页',browser_read:'读取网页',create_file:'新建文件',edit_file:'修改文件',delete_file:'删除文件',run_command:'运行命令',mcp_call:'MCP 调用',webhook_post:'Webhook 外发',browser_click:'网页点击',browser_fill:'网页填写',browser_submit:'网页提交',create_routine:'新建暂停的例程',computer_use:'电脑操作（需本机配置）'};
 function report(v){$('bot-error').textContent=v||'';}
+// 密钥引用只跟随当前接口源。路径、大小写和默认端口的等价写法可保留原配置。
+const keyHint=document.createElement('p');
+keyHint.id='credential-note';keyHint.className='work-warning';keyHint.hidden=true;
+keyHint.setAttribute('role','status');
+$('bot-key').after(keyHint);
+for(const id of ['bot-url','bot-key'])$(id).setAttribute('aria-describedby',keyHint.id);
+let keyOrigin;
+function resetKeyHint(){keyHint.hidden=true;keyHint.textContent='';}
+function apiOrigin(){
+ try{return new URL($('bot-url').value.trim()).origin;}
+ catch{return '';}
+}
+function clearMovedKey(){
+ const next=apiOrigin();
+ if(next===keyOrigin)return false;
+ keyOrigin=next;
+ if(!$('bot-key').value)return false;
+ $('bot-key').value='';
+ keyHint.hidden=false;
+ keyHint.textContent='接口地址已变化，已清空原密钥引用。若新接口需要密钥，请填写它专用的环境变量名。';
+ return true;
+}
+for(const event of ['input','change'])$('bot-url').addEventListener(event,clearMovedKey);
+$('bot-key').addEventListener('input',()=>{if($('bot-key').value)resetKeyHint();});
 async function api(body){
  const res=await fetch('/api/bots',{headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
   ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
@@ -39,6 +63,7 @@ function populate(id){
    $('bot-model').value='deepseek-chat';$('bot-url').value='https://api.deepseek.com';
    $('bot-key').value='DEEPSEEK_API_KEY';$('bot-protocol').value='chat';
  }
+ keyOrigin=apiOrigin();resetKeyHint();
  $('bot-advanced').open=!b;
  $('memory-list').replaceChildren();
  $('memory-form').reset();
@@ -90,6 +115,10 @@ $('bot-list').addEventListener('change',()=>populate($('bot-list').value));
 $('new-bot').addEventListener('click',()=>{activate('profile');$('bot-list').value='';populate('');$('bot-id').focus();});
 $('bot-form').addEventListener('submit',async e=>{
  e.preventDefault();if(saving||revision===undefined)return;
+ // 自动填充等路径可能未发送 input 或 change。先显示提示，核对后再保存。
+ if(clearMovedKey()){
+  activate('profile');$('bot-advanced').open=true;$('bot-key').focus();return;
+ }
  const bot={};
  for(const [field,name] of Object.entries(fields)) bot[field]=$('bot-'+name).value.trim();
  const existing=bots.find(b=>b.id===bot.id);
