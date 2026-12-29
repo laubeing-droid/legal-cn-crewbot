@@ -170,3 +170,31 @@ test('存储型 Responses 补问仍使用原工具锚点，读取旧文件不算
   assert.match(inputs[2].instructions,/上次回复没有文件写入回执/);
   assert.equal(app.events(id).filter(e=>e.event==='tool.call').length,1);
 });
+
+test('写入完成后丢失回执，重开原单可只读核对，内容不一致仍冻结',async t=>{
+  const {start,path}=await fixture(t);
+  let writes=0;
+  const options={model:async({items})=>items.length===1?write('create_file'):{text:'已核对'},
+    tool:async opts=>{writes++;await useTool(opts);throw Error('回执中断');}};
+  let app=start(options);
+  const {id}=app.submit(job);
+  await allow(app,id);
+  const blocked=await state(app,id,'blocked');
+  await app.close();
+  app=start(options);
+  assert.throws(()=>app.resume(id,{confirm:true}),{status:409});
+  const body={argHash:blocked.checkFile.argHash,confirmed:true};
+  await assert.rejects(app.recheck(id,{...body,argHash:'other'}),{status:409});
+  await writeFile(path,'已经发生变化');
+  await assert.rejects(app.recheck(id,body),{status:409});
+  assert.equal(app.get(id).blockReason,'mutation_uncertain');
+  await writeFile(path,file.content);
+  await app.recheck(id,body);
+  await assert.rejects(app.recheck(id,body),{status:409});
+  assert.equal(app.artifact(id,file.path).toString(),file.content);
+  assert.equal(app.get(id).state,'failed');
+  app.resume(id,{confirm:true});
+  assert.equal((await state(app,id,'completed')).verification.state,'artifact_verified');
+  assert.equal(writes,1);
+  assert.equal(app.events(id).filter(e=>e.event==='tool.call').length,1);
+});

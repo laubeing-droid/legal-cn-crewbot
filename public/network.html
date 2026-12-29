@@ -84,4 +84,12 @@ node integrations/tobs/setup.mjs</pre>
 <p id="empty" class="work-muted">还没有消息。双方配对后刷新，即可选择在线岗位。</p>
 <div id="mail" class="work-task-list"></div>
 </div>
-</main></body></html>
+</main>
+<dialog id="send-file" aria-labelledby="send-file-name">
+  <form method="dialog" class="modal">
+    <h2 id="send-file-name"></h2><p id="send-file-to"></p>
+    <pre id="send-file-body" class="work-preview" tabindex="0" aria-label="待回传全文"></pre>
+    <div class="button-row"><button autofocus>取消</button><button class="primary" type="button" id="send-file-confirm">确认发送全文</button></div>
+  </form>
+</dialog>
+</body></html>

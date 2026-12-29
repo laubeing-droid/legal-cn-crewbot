@@ -44,7 +44,7 @@ export const settings = z.object({
 
 export const invalid = (message, status=400) => Object.assign(new Error(message),{status});
 
-export async function openTransport({db, cfg, bots, receive}) {
+export async function openTransport({db, cfg, bots, receive, tailnet, ports}) {
   db.exec('CREATE TABLE IF NOT EXISTS local_host(secret BLOB NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS peers(host_id TEXT PRIMARY KEY, config TEXT NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS bot_lan_admissions(host_id TEXT PRIMARY KEY, public_key TEXT NOT NULL,'+
@@ -68,23 +68,47 @@ export async function openTransport({db, cfg, bots, receive}) {
     catch(error){ db.exec('ROLLBACK'); throw error; }
   }
   function authorize(host,key){
-    if(!admission.current(host,key))throw invalid('请核对对方公钥并先批准这台主机。',403);
+    const current=key&&admission.current(host,key);
+    if(!current)throw invalid('请核对对方公钥并先批准这台主机。',403);
+    return current;
   }
   const options={
     hostId:identity.hostId,key:async()=>Uint8Array.from(secret),directory,knownKey,
     async receive(sender,message){
-      authorize(sender.hostId,sender.hostKey);
+      const local=authorize(sender.hostId,sender.hostKey);
       if(sender.botSlug!==message.senderBotSlug || !directory().some(b=>b.botSlug===message.recipientBotSlug))
         throw invalid('岗位不可用',403);
       receive({source:'bot', host:sender.hostId, peer:sender.botSlug, bot:message.recipientBotSlug,
-        body:message.body, remoteId:message.id, route:message.causation});
+        body:message.body, remoteId:message.id, route:message.causation,
+        admission:{local:local.id,remote:sender.membership?.remoteAdmissionId}});
     }
   };
   const discovery=createLanBotDiscovery({identity:async()=>identity});
   const lan=createLanBotBridge({...options,peers,admission});
   const routes=createBotNetworkRoutes();
-  routes.attach(lan);
-  const tail=cfg.tailscale ? createTailnetBotBridge(options) : null;
+  const tail=cfg.tailscale ? createTailnetBotBridge({...options,tailnet,ports,trustKey:authorize}) : null;
+  // The upstream route selector refreshes before dispatch. Recheck the actual
+  // selected contact there, so a fresh admission cannot authorize an old reply.
+  const checks=new WeakMap();
+  function assertContact(contact,scope){
+    if(!contact)throw invalid('对方岗位未开放或暂时离线，请稍后刷新。',409);
+    const current=authorize(contact.hostId,contact.hostKey);
+    if(scope && (scope.local!==current.id || (scope.remote && scope.remote!==contact.membership?.remoteAdmissionId)))
+      throw invalid('双方许可已变化，请重新交办。',409);
+  }
+  function attach(provider){
+    routes.attach({...provider,
+      // Tailnet directory() checks knownKey against the page, then omits hostKey
+      // from its contact projection. Its send() rechecks the pin and Noise proof.
+      contacts:()=>provider.contacts().map(c=>provider===tail?{...c,hostKey:knownKey(c.hostId)}:c),
+      send(host,message){
+        const contact=this.contacts().find(c=>c.hostId===host&&c.botSlug===message.recipientBotSlug);
+        assertContact(contact,checks.get(message));
+        return provider.send(host,message);
+      }
+    });
+  }
+  attach(lan);
   let tailStatus=tail?'starting':'off', closed=false;
   let connect=null;
   const server=createServer((req,res)=>{
@@ -107,18 +131,18 @@ export async function openTransport({db, cfg, bots, receive}) {
       if(!accessToken||!relayKey)throw invalid('Connect 需要本机已授权的会话和中继凭据');
       const account=createConnectBotNetwork({session:async()=>({...cfg.connect,accessToken,relayKey,current:()=>!closed})});
       connect=createConnectBotBridge({...options,account});
-      routes.attach(connect);
+      attach(connect);
     }
     server.listen(cfg.port,cfg.address);
     await once(server,'listening');
     if(cfg.discovery && cfg.address!=='127.0.0.1')await discovery.start(server.address().port);
     if(tail){
-      routes.attach(tail);
+      attach(tail);
       try{await tail.start(); tailStatus='on';}catch{tailStatus='unavailable';}
     }
   } catch(error){await close(); throw error;}
   const self={...identity,origin:'http://'+cfg.address+':'+server.address().port};
-  const contacts=()=>routes.contacts().filter(c=>admission.current(c.hostId,c.hostKey));
+  const contacts=()=>routes.contacts().filter(c=>c.hostKey&&admission.current(c.hostId,c.hostKey));
   return {
     state:()=>({
       self,fingerprint:fingerprint(publicKey),directory:directory(),contacts:contacts(),
@@ -143,13 +167,17 @@ export async function openTransport({db, cfg, bots, receive}) {
       }else if(action!=='refresh')throw invalid('未知操作');
       await routes.refresh();
     },
-    async send({host,peer,bot,body,remoteId,route}){
+    async confirm({host,peer,bot,admission:scope}){
+      if(!directory().some(c=>c.botSlug===bot))throw invalid('本机未开放这个岗位',403);
+      authorize(host,knownKey(host));
+      await routes.refresh();
+      assertContact(contacts().find(c=>c.hostId===host&&c.botSlug===peer),scope);
+    },
+    async send({host,peer,bot,body,remoteId,route,admission:scope}){
       if(!directory().some(c=>c.botSlug===bot))throw invalid('本机未开放这个岗位');
-      if(!contacts().some(c=>c.hostId===host&&c.botSlug===peer))await routes.refresh();
-      const contact=contacts().find(c=>c.hostId===host&&c.botSlug===peer);
-      if(!contact)throw invalid('尚未双向批准或对方离线，消息未发送。',409);
-      authorize(host,contact.hostKey);
-      await routes.send(host,{id:remoteId,at:new Date().toISOString(),senderBotSlug:bot,recipientBotSlug:peer,body,causation:route});
+      const message={id:remoteId,at:new Date().toISOString(),senderBotSlug:bot,recipientBotSlug:peer,body,causation:route};
+      checks.set(message,scope??{local:authorize(host,knownKey(host)).id});
+      await routes.send(host,message);
     },
     close
   };

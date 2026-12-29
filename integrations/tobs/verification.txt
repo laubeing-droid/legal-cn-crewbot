@@ -1,0 +1,33 @@
+同机双 CLI + Tobs LAN。合成岗位，本机环回，Tailnet 成员身份与 IM 平台为受控替身。
+运行 npm test --prefix integrations/tobs，按 docs/TOBS.md 启用已核包的 IM DeliveryService。
+linux x64 Node.js v26.13.1
+BotHarness/DeepSeekBot 4e5310f518647bb5f82009b66d7cf8cd973e151f
+SHA-256
+c6031206aa5515c709d9d2577c90ed10ada29354314f3d6e851effe42ffc1742  packages/core/src/devices/bot-network-wire.ts
+70105865d368b3ec867a5fa2bc15ba322226e190262cf353c27548c3aafddddb  packages/core/src/devices/bot-network-port.ts
+f4a38e7d497cee1756c68b9b9258cbb0bec8430fe56dc5ed14fdc2be4141b66d  botharness-tobs-1.8.2.tgz
+761d43a2b564d438719afa313abeb66c92a3b47c8f2b332785e22a46653f2524  im/botharness-im-provider-4.32.0-botharness.31.tgz
+a83cadac1056e225df89b2ef6b17f0024883b4f7940ee24980cd99d38898d43d  integrations/tobs/upstream.mjs
+64b2212eab3f237e7337dcec173d636467689160d7d2d8565f386c41d3dedec4  integrations/tobs/network.test.mjs
+51c44e21b8225283b030a74b289e1935d6b5b5c0773c033e566b2360f134b4f0  integrations/tobs/transport.mjs
+9a8197da288948938ca2ebeab08ec7ec0479c99c955daf3ff809b6cbafa90262  src/tobs.mjs
+
+
+> crewbot-tobs-adapter@0.1.0 test
+> node --test *.test.mjs
+
+✔ two CLI hosts, Tobs Noise LAN + consent, approval across restart, real file, checked return, replay and withdrawal (3920.903211ms)
+✔ lost Noise receipt, restart, verified document body, recovery without replay and re-pair isolation (2742.526795ms)
+ℹ Delivered 34 text bytes, SHA-256 matched at both owner and paired-device download, 1 job and 1 receipt.
+✔ recover accepted ticket after an interrupted inbox commit and migrate existing correspondence (2320.743293ms)
+✔ official Tailnet bridge with simulated membership and two loopback Noise listeners (278.936736ms)
+✔ Tobs five official IM adapters enforce identity, explicit mentions, dedupe, checked route, disposal (simulated provider) (226.101337ms)
+ℹ Used published IM DeliveryService with simulated platform transports
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 10436.378582

@@ -18,7 +18,7 @@ const stateNames = {
 };
 const eventNames = {
   "bot.message":"收到你的任务","plan.created":"建立任务计划","model.requested":"发出模型请求",
-  "model.responded":"模型回执","tool.call":"开始执行工具","tool.result":"工具回执","policy.allowed":"权限允许",
+  "artifact.rechecked":"已核实文件内容","tool.uncertain":"操作结果未知","approval.frozen":"审批已冻结","task.requeued":"重启后继续","artifact.reminded":"已提醒交付文件","model.responded":"模型回执","tool.call":"开始执行工具","tool.result":"工具回执","policy.allowed":"权限允许",
   "policy.denied":"权限拦截","approval.required":"请求人工审批","approval.granted":"你已批准","approval.denied":"你已拒绝",
   "task.completed":"任务完成","task.interrupted":"执行中断","task.stopping":"收到停手","task.stopped":"已停手",
   "task.resumed":"收到续办","task.blocked":"任务受阻","task.failed":"任务失败"
@@ -124,7 +124,7 @@ function taskContent(task) {
     const stepState={done:"已做",running:"进行中",blocked:"未做"};
     for(const step of task.plan){
       const li=make("li");
-      li.append(make("span",step.kind,"work-code"),make("span",stepState[step.state]||"待定","work-muted"));
+      li.append(make("span",({goal:"收到任务",model:"请求模型",create_file:"新建文件",edit_file:"修改文件",read_file:"查看文件",file_rechecked:"复核文件内容"})[step.kind]||step.kind,"work-code"),make("span",stepState[step.state]||"待定","work-muted"));
       plan.append(li);
     }
     const d=make("details",undefined,"work-plan-details"); d.append(make("summary","已做 / 未做步骤"),plan); block.append(d);
@@ -145,7 +145,7 @@ function taskContent(task) {
     if(stuckSteps.length||task.state==="awaiting_approval"){
       const why=task.error||task.approval?.reason||task.blockReason;
       const fields=make("dl",undefined,"work-fields");
-      for(const step of stuckSteps)fields.append(kv("未做步骤",step.kind,"work-code"));
+      for(const step of stuckSteps)fields.append(kv("未做步骤",({goal:"收到任务",model:"请求模型",create_file:"新建文件",edit_file:"修改文件",read_file:"查看文件",file_rechecked:"复核文件内容"})[step.kind]||step.kind,"work-code"));
       if(task.state==="awaiting_approval")fields.append(kv("未做步骤",task.approval?.call?.name||"等待你的审批","work-code"));
       if(why)fields.append(kv("等待原因",why));
       check.append(fields);
@@ -165,6 +165,10 @@ function taskContent(task) {
   }
   const actions=make("div",undefined,"work-actions");
   if(["queued","running","awaiting_approval"].includes(task.state))actions.append(button("停手",()=>void change(task,"stop",{})));
+  if(task.checkFile)actions.append(button("核对原文件",()=>{
+    if(window.confirm("只读回 "+task.checkFile.path+" 并与原操作逐字核对？不会再次写入。内容一致时保留该版本，等你决定是否继续。"))
+      void change(task,"recheck",{confirmed:true,argHash:task.checkFile.argHash});
+  }));
   const fileBlocked=task.state==="blocked" && ["changed","missing"].includes(delivery);
   if(task.reviewId && task.state!=="awaiting_approval")actions.append(button("重新提审原操作",()=>{
     if(window.confirm("重新生成待审单？核对并批准后才会执行。"))void change(task,"approval/renew",{confirmed:true,approvalId:task.reviewId});
@@ -242,11 +246,20 @@ const selected=params.get("show");
 filter.value=["active","review","done","files","text","other"].includes(selected)?selected:"all";
 if(selected || params.has("task")) $("new-task").open=false;
 filter.addEventListener("change",()=>draw(known));
-let firstTarget=params.get("task");
+let firstTarget=params.get("task"), historyQuery=null, pages=[];
+function browse(query,stack){
+  historyQuery=query;pages=stack;firstTarget=null;
+  filter.value="all";
+  show();void poll();
+}
+$("history-form").addEventListener("submit",e=>{e.preventDefault();browse($("history-query").value.trim(),[]);});
+$("history-reset").addEventListener("click",()=>{$("history-query").value="";browse(null,[]);});
+$("history-newer").addEventListener("click",()=>browse(historyQuery,pages.slice(0,-1)));
+$("history-older").addEventListener("click",()=>{if(known.length)browse(historyQuery,[...pages,known.at(-1).id]);});
 function draw(tasks) {
   known=tasks;
   if(filter.value!=="all") tasks=tasks.filter(t=>Crew.workGroup(t)===filter.value || Crew.deliveryKind(t)===filter.value);
-  $("filter-count").textContent="当前 "+tasks.length+" 项";
+  $("filter-count").textContent=(historyQuery===null?"当前 ":"历史第 "+(pages.length+1)+" 页，当前页 ")+tasks.length+" 项";
   if(firstTarget && !tasks.some(t=>t.id===firstTarget)) {
     show("找不到这项任务，请检查会话或查看近期任务。");
     firstTarget=null;
@@ -255,7 +268,7 @@ function draw(tasks) {
   for(const [id,rec] of cards)if(!ids.has(id)){rec.element.remove();cards.delete(id);}
   const list=$("work-tasks");
   if(!tasks.length){
-    const e=make("p",filter.value==="all"?"还没有任务。交办后可在这里查看进度与成果。":"当前范围没有任务，请切换查看范围。","empty work-panel");
+    const e=make("p",historyQuery!==null?"没有匹配记录。请切换范围、翻页或更换关键词。":filter.value==="all"?"还没有任务。交办后可在这里查看进度与成果。":"当前范围没有任务，请切换查看范围。","empty work-panel");
     e.dataset.empty="true";list.replaceChildren(e);return;
   }
   if(list.firstChild?.dataset.empty==="true")list.replaceChildren();
@@ -282,8 +295,15 @@ async function poll(){
   if(!token||invalidRoom)return;
   const serial=++lastPoll;
   try{
-    const response=await api("/api/work"+(roomId?"?room="+encodeURIComponent(roomId):""));
+    const query=new URLSearchParams();
+    if(roomId)query.set("room",roomId);
+    if(params.has("task"))query.set("task",params.get("task"));
+    const response=historyQuery===null?await api("/api/work"+(query.size?"?"+query:"")):
+      await api("/api/work/history",{roomId,query:historyQuery,before:pages.at(-1)??null});
     if(serial!==lastPoll)return;
+    $("history-older").hidden=!response.more;
+    $("history-newer").hidden=!pages.length;
+    $("history-reset").hidden=historyQuery===null;
     for(const item of response.tasks || [])needsReadback.delete(item.id);
     draw(response.tasks || []); status("服务在线");
     void pollTickets();
@@ -335,6 +355,7 @@ $("work-form").addEventListener("submit",async(e)=>{
   submitting=true;$("work-submit").disabled=true;show();
   try{
     const submitted=await api("/api/work",draft);
+    historyQuery=null;pages=[];$("history-query").value="";
     filter.value="all";
     $("dispatch-status").textContent="已交给"+botName(botId)+"，请在任务记录中查看进度。";
     draft=undefined;

@@ -491,6 +491,12 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         }
         if(!owner&&req.method!=='GET'&&/^\/api\/(bots|routines|memory)(?:\/|$)/.test(p))
           throw err(403,'请在主机修改岗位、记忆和自动化设置');
+        const inbound=/^\/api\/network\/receipts\/([a-f0-9]{64})$/.exec(p);
+        if(req.method==='GET'&&inbound&&network){
+          const bytes=Buffer.from(network.receipt(inbound[1]),'utf8');
+          res.writeHead(200,{'content-type':'application/octet-stream','content-length':bytes.length,'content-disposition':'attachment; filename="CrewBot-result.txt"'});
+          return res.end(bytes);
+        }
         if(p==='/api/network'&&['GET','POST'].includes(req.method)){
           if(!network)return json(200,{enabled:false});
           if(req.method==='GET')return json(200,network.state());
@@ -572,11 +578,22 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         }
         const inbox=/^\/api\/threads\/([^/]+)\/events$/.exec(p);
         if(req.method==='POST'&&inbox)return json(202,router.onThread(decodeURIComponent(inbox[1]),await body(req)));
+        if(req.method==='POST'&&p==='/api/work/history'){
+          const query=await body(req);
+          if(query.roomId!=null&&(typeof query.roomId!=='string'||!core.getRoom(query.roomId)))throw err(404,'会话不存在');
+          return json(200,crew.history(query));
+        }
         if(req.method==='GET'&&p==='/api/work'){
           const room=u.searchParams.get('room');
           if(room&&!core.getRoom(room))throw err(404,'会话不存在');
           if(u.searchParams.get('pending')==='1')return json(200,{tasks:crew.pendingReviews(room)});
-          return json(200,{tasks:crew.recent(room)});
+          const tasks=crew.recent(room);
+          const target=u.searchParams.get('task');
+          if(target&&!tasks.some(t=>t.id===target)){
+            const older=crew.get(target);
+            if(older&&(!room||older.roomId===room))tasks.unshift(older);
+          }
+          return json(200,{tasks});
         }
         if(req.method==='POST'&&p==='/api/work'){
           const b=await body(req);
@@ -603,9 +620,10 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           if(!owner)throw err(403,'手机仅可领取该任务已核验的交付文件');
           return await streamWorkArtifact(res,join(workspaces,job.botId),wanted,disposition);
         }
-        const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|approval\/renew|events|stop|resume))?$/.exec(p);
+        const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|approval\/renew|events|stop|resume|recheck))?$/.exec(p);
         if(work){
           const id=decodeURIComponent(work[1]);
+          if(req.method==='POST'&&work[2]==='recheck')return json(200,await crew.recheck(id,await body(req)));
           if(req.method==='POST'&&work[2]==='stop'&&crew.stop)return json(200,crew.stop(id));
           if(req.method==='POST'&&work[2]==='resume'&&crew.resume){
             const consent=await body(req);

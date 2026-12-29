@@ -48,7 +48,10 @@ def capture(tab, name):
     assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
     tab.screenshot(path=CAPTURE / (name + ".png"), full_page=True)
     tree = tab.locator("body").aria_snapshot()
-    assert "跨机协作" in tree and "刷新" in tree
+    if name == "return-phone":
+        assert "确认发送全文" in tree and "取消" in tree
+    else:
+        assert "跨机协作" in tree and "刷新" in tree
     (CAPTURE / (name + ".txt")).write_text(tree, encoding="utf-8")
 
 
@@ -93,6 +96,31 @@ with ExitStack() as stack:
     capture(phone, "network-phone")
     left.locator("#refresh").press("Enter")
     expect(left.locator("#mail")).to_contain_text("已收到结果")
+    left.locator("#body").fill("请另外交付一份可保存的文字记录")
+    left.locator("#send button").press("Enter")
+    expect(left.locator("#mail article")).to_have_count(3)
+    right.locator("#refresh").press("Enter")
+    right.get_by_label("接单后必须交付文件").check()
+    right.get_by_role("button", name="接单", exact=True).press("Enter")
+    expect(right.locator("#mail a")).to_have_count(2)
+    phone.reload()
+    phone.locator("#mail a").first.tap()
+    phone.locator(".approval-card .primary").first.tap()
+    expect(phone.locator(".work-card").first).to_contain_text("文件已核验")
+    with phone.expect_download() as original:
+        phone.locator(".work-card a[download]").first.tap()
+    phone.goto(right_url + "/network")
+    phone.get_by_role("button", name=re.compile("核对并回传正文")).tap()
+    expect(phone.locator("#send-file-body")).to_contain_text("合成验收交付")
+    capture(phone, "return-phone")
+    phone.locator("#send-file-confirm").tap()
+    expect(phone.locator("#mail article").first).to_contain_text("已送达")
+    left.locator("#refresh").press("Enter")
+    expect(left.get_by_text("保存回传正文",exact=True)).to_have_count(2)
+    with left.expect_download() as delivered:
+        left.get_by_text("保存回传正文",exact=True).first.press("Enter")
+    assert original.value.path().read_bytes() == delivered.value.path().read_bytes()
+    print("PASS verified full text from the original task, byte-identical download")
     left.locator("#pair summary").press("Enter")
     capture(left, "network-desktop")
     right.locator("#reload-devices").press("Enter")

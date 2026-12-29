@@ -327,7 +327,7 @@ if (typeof globalThis.document?.addEventListener === "function") document.addEve
   document.body.append(dialog);
   const links = [
     ["/","我的会话"], ["/work","交办任务"], ["/work?show=active","进行中的任务"], ["/work?show=review","待审批"], ["/work?show=done","已交付成果"],
-    ["/work?show=files","已核验文件"], ["/work?show=text","仅文字回复"],
+    ["/work?show=other","需处理 · 失败或受阻"], ["/work?show=files","已核验文件"], ["/work?show=text","仅文字回复"],
     ["/bots","管理同事与工具"], ["/bots?new=1","添加机器人"], ["/bots?tab=memory","记忆与更正"], ["/bots?tab=skills","技能预设"],
     ["/routines","自动化例程"], ["/overview","总管 · 团队状态与用量"], ["/network","跨机协作与设备配对"], ["/work?tickets=1","分析工单与归档"],
   ];
@@ -370,7 +370,7 @@ if (typeof globalThis.document?.addEventListener === "function") document.addEve
   // 原生链接不携带控制口令。仅对同源的下载端点加请求头，正文作为本地文件保存。
   document.addEventListener("click",async event=>{
     const link=event.target.closest("a[href]");
-    if(!link || link.origin!==location.origin || !/^\/api\/(attachments\/|work\/[^/]+\/artifacts\/)/.test(link.pathname))return;
+    if(!link || link.origin!==location.origin || !/^\/api\/(attachments\/|network\/receipts\/|work\/[^/]+\/artifacts\/)/.test(link.pathname))return;
     event.preventDefault();
     if(!link.hasAttribute('download') && window.CrewPreview?.postMessage){window.CrewPreview.postMessage(link.href);return;}
     if(window.CrewDownloads?.postMessage){window.CrewDownloads.postMessage(link.href);return;}

@@ -192,6 +192,9 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   const task=statusRow(r);
   if(!r?.pending)return task;
   const p=readPending(r);
+  if(r.block_reason==='mutation_uncertain'&&p?.attemptedAt&&fileWrites.includes(p.call.name)){
+   task.checkFile={path:p.call.args.path,argHash:p.argHash};
+  }
   if(p?.approvalId){
    const old=approvalRow(p.approvalId);
    if(task.approval&&old)task.approval.expiresAt=old.expires_at;
@@ -346,6 +349,16 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   return db.prepare("SELECT id,json_extract(pending,'$.approvalId') AS approvalId FROM tickets WHERE kind IN ('work','routine','team') AND state='awaiting_approval' AND (? IS NULL OR room_id=?) ORDER BY rowid DESC")
    .all(roomId??null,roomId??null).map(({id,approvalId})=>({id,state:'awaiting_approval',approval:{approvalId}}));
  }
+ function history({roomId=null,query='',before=null}){
+  if(typeof query!=='string'||query.length>160||before!==null&&(typeof before!=='string'||before.length>128))
+   fail(400,'请缩短关键词或重新打开任务记录');
+  const rows=db.prepare(`SELECT * FROM tickets WHERE kind IN ('work','routine','team')
+   AND (? IS NULL OR room_id=?) AND (? IS NULL OR rowid<(SELECT rowid FROM tickets WHERE id=?))
+   AND (instr(lower(goal),lower(?)) OR instr(lower(final),lower(?)) OR instr(id,?) OR instr(bot_id,?)
+        OR EXISTS(SELECT 1 FROM work_deliveries d WHERE d.ticket_id=tickets.id AND instr(lower(d.path),lower(?))))
+   ORDER BY rowid DESC LIMIT 51`).all(roomId,roomId,before,before,query,query,query,query,query);
+  return {tasks:rows.slice(0,50).map(view),more:rows.length>50};
+ }
  function recent(roomId){
    // 不让近期大量已结案记录挤走仍待处理的工单。
    const scope = "kind IN ('work','routine','team')" + (roomId ? ' AND room_id=?' : '');
@@ -486,16 +499,24 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    tx(()=>finishStep(id,'done'));
   }
   if(closed)return false;
+  return recordResult(id,call,p,output,evidence,ms);
+ }
+ function recordResult(id,call,p,output,evidence,ms,recovered=false){
   const r=row(id),items=decode(r.items);
   items.push({kind:'result',callId:call.id,output,verification:evidence??null});
   if(Buffer.byteLength(enc(items))>MAX_CONTEXT){
    // Keep verified artifact evidence without retaining an oversized read payload.
    items[items.length-1]={kind:'result',callId:call.id,output:outputError(),verification:null};
-   if(isMutation){tx(()=>finishStep(id,'blocked'));settle(id,'blocked','mutation_uncertain',uncertainNote);return false;}
+   if(isWriteAction(call.name)){tx(()=>finishStep(id,'blocked'));settle(id,'blocked','mutation_uncertain',uncertainNote);return false;}
    output=outputError();evidence=null;
   }
   tx(()=>{
-   finishStep(id,'done');
+   if(recovered){
+    addStep(id,'file_rechecked','done');
+    db.prepare("UPDATE tickets SET state='failed',block_reason=NULL,error=? WHERE id=?")
+      .run('已核实当前文件与原操作内容完全一致。未再次写入，请决定是否续办。',id);
+    append(id,'artifact.rechecked',{path:output.path,callId:call.id,by:'local_owner',sha256:output.sha256});
+   }else finishStep(id,'done');
    db.prepare('UPDATE tickets SET items=?,pending=NULL,updated_at=? WHERE id=?').run(enc(items),time(),id);
    if(evidence==='artifact_readback'){
     db.prepare('INSERT INTO work_deliveries(ticket_id,path,content) VALUES(?,?,?) ON CONFLICT(ticket_id,path) DO UPDATE SET content=excluded.content').run(id,output.path,call.args.content);
@@ -505,8 +526,32 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    const logged=Object.fromEntries(['path','bytes','sha256','created','edited','deleted','verified','exitCode','status','action','isError','truncated','delivered','id','enabled'].filter(k=>output[k]!==undefined).map(k=>[k,output[k]]));
    append(id,'tool.result',{name:call.name,callId:call.id,output:logged,verification:evidence??null,outputHash:sha256(enc(output)),elapsedMs:Date.now()-ms});
   });
-  emit('task.phase',{taskId:id,botId:bot.id,roomId:row(id).room_id??null,phase:'idle'});
+  emit('task.phase',{taskId:id,botId:r.bot_id,roomId:r.room_id??null,phase:'idle'});
   return true;
+ }
+ // 只读回内容。不推断文件由哪一次动作写入，不重新调用原工具，也不自动启动模型。
+ async function recheck(id,{confirmed,argHash}={}){
+  if(confirmed!==true||!argHash)fail(400,'请确认只核验原任务的目标文件');
+  const r=row(id),p=readPending(r);
+  if(!r)fail(404,'找不到任务');
+  if(r.state!=='blocked'||r.block_reason!=='mutation_uncertain'||!p?.attemptedAt||
+     !fileWrites.includes(p.call.name)||p.argHash!==argHash||describeCall(p.call).argHash!==argHash||live.has(id))
+   fail(409,'没有可核对的未决文件写入');
+  const bot=roster.get(r.bot_id);
+  if(!bot||profile(bot)!==r.config_hash)fail(409,'岗位配置已变，未读取文件');
+  const ms=Date.now(),path=p.call.args.path;
+  let read;
+  try{
+   read=await deadline(()=>useTool({root,botId:bot.id,call:{id:'check',name:'read_file',args:{path}}}),toolTimeoutMs);
+  }catch{fail(409,'文件不存在或无法安全读取，原操作仍冻结。');}
+  if(!validRead(read,path)||read.content!==p.call.args.content)fail(409,'文件与原操作内容不符，原操作仍冻结。');
+  const now=closed?null:row(id);
+  if(!now||now.state!==r.state||now.pending!==r.pending||now.block_reason!==r.block_reason||roster.get(bot.id)!==bot)
+   fail(409,'任务或岗位已变化，请先刷新');
+  const output={path,bytes:read.bytes,sha256:read.sha256,verified:true,recovered:true};
+  if(!recordResult(id,p.call,p,output,'artifact_readback',ms,true))fail(409,'证据保存失败，任务仍冻结。');
+  emit('task.state',{taskId:id,botId:bot.id,roomId:r.room_id??null,state:'failed'});
+  return view(row(id));
  }
  function withRecall(botId,id,items){
   const ids=row(id)?.recall;
@@ -726,5 +771,5 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   db.close();
  }
  schedule();
- return {submit,approve,renew,revoke,stop,resume,events,recent,pendingReviews,findRequest,artifact,get:id=>view(row(id)),replaceRoster,close};
+ return {submit,approve,renew,revoke,stop,resume,events,recent,history,pendingReviews,findRequest,artifact,recheck,get:id=>view(row(id)),replaceRoster,close};
 }

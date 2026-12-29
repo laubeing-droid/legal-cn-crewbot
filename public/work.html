@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#15254a">
+<meta name="theme-color" content="#f8f8f8">
 <title>CrewBot · 工作台</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/shared.js"></script>
@@ -30,6 +30,11 @@
   </details>
   <section aria-labelledby="work-tasks-title">
     <div class="work-section-head"><h2 id="work-tasks-title">任务记录</h2><button id="work-refresh" class="quiet" type="button">刷新回执</button></div>
+    <form class="work-actions" id="history-form" role="search">
+      <input type="search" id="history-query" aria-label="搜索全部任务" placeholder="查任务、文件名或回复" maxlength="160">
+      <button type="submit">查全部历史</button>
+      <button type="button" class="quiet" id="history-reset" hidden>回近期</button>
+    </form>
     <label class="work-muted" for="work-filter">查看范围</label>
     <select id="work-filter">
       <option value="all">全部近期任务</option>
@@ -42,6 +47,10 @@
     </select>
     <p id="filter-count" role="status" class="work-muted"></p>
     <div id="work-tasks" class="work-task-list"></div>
+    <div class="work-actions">
+      <button id="history-newer" type="button" hidden>上一页</button>
+      <button id="history-older" type="button" hidden>下一页</button>
+    </div>
   </section>
   </div>
   <section id="ticket-panel" aria-labelledby="ticket-title" hidden>
