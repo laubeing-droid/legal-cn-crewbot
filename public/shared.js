@@ -198,6 +198,11 @@
       raw.append(make("summary", "", call?.name === "run_command" ? "查看命令" : "查看完整输入"), make("pre", "work-preview", JSON.stringify(args, null, 2)));
       box.append(raw);
     }
+    if(task.reviewId && handlers.renew){
+      box.append(make("p","work-warning","这次审批已过期，操作尚未执行。重新提审后仍需批准。"),
+        button("重新提审原操作","primary",()=>handlers.renew()),failure);
+      return box;
+    }
     if (badge) return box; // 终态驻留：只留记录与徽标，不再可交互
     if (!valid) box.append(make("p", "work-warning", "没有足够信息核对这次调用，不能批准。"));
     const actions = make("div", "work-actions");
@@ -205,7 +210,7 @@
       if (EFFECT[call.name]!=="read" && call.name!=="create_file" && !window.confirm("确认允许此次操作？请核对目标和内容，执行后可能无法撤销。"))return;
       return handlers.allow?.();
     }));
-    if (valid && call.name === "create_file") actions.append(button("始终允许（自动运行）", "quiet", () => {
+    if (task.canManage!==false && valid && call.name === "create_file") actions.append(button("始终允许（自动运行）", "quiet", () => {
       if (!window.confirm("打开自动运行："+(task.botName||task.botId)+" 将可自动新建工作区文件。修改、删除和外发等操作仍需逐次审批。可随时在岗位页关闭。")) return;
       return handlers.standing?.();
     }));

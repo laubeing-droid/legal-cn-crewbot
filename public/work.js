@@ -1,3 +1,4 @@
+let canManage=false;
 const $ = (id) => document.getElementById(id);
 const make = (tag, value, cls) => {
   const el = document.createElement(tag);
@@ -75,8 +76,9 @@ function kv(label,value,cls) {
 function approvalCard(task) {
   const data = task.approval;
   const hash = data?.argHash, approvalId = data?.approvalId;
-  return Crew.approvalCard({...task, botName: botName(task.botId)}, {
+  return Crew.approvalCard({...task, canManage, botName: botName(task.botId)}, {
     hostname,
+    renew: () => change(task,"approval/renew",{confirmed:true,approvalId:task.reviewId}),
     allow: () => change(task, "approval", {argHash: hash, allow: true, approvalId}),
     standing: () => standing(task, {approvalId, argHash: hash}),
     deny: (reason) => change(task, "approval", {argHash: hash, allow: false, approvalId, reason}),
@@ -164,7 +166,10 @@ function taskContent(task) {
   const actions=make("div",undefined,"work-actions");
   if(["queued","running","awaiting_approval"].includes(task.state))actions.append(button("停手",()=>void change(task,"stop",{})));
   const fileBlocked=task.state==="blocked" && ["changed","missing"].includes(delivery);
-  if((fileBlocked || ["stopped","paused","interrupted","uncertain","failed"].includes(task.state)) && task.verification?.state!=="mutation_uncertain" && task.blockReason!=="mutation_uncertain") {
+  if(task.reviewId && task.state!=="awaiting_approval")actions.append(button("重新提审原操作",()=>{
+    if(window.confirm("重新生成待审单？核对并批准后才会执行。"))void change(task,"approval/renew",{confirmed:true,approvalId:task.reviewId});
+  }));
+  if(!task.reviewId && (fileBlocked || task.blockReason==="restored_snapshot" || ["stopped","paused","interrupted","uncertain","failed"].includes(task.state)) && task.verification?.state!=="mutation_uncertain" && task.blockReason!=="mutation_uncertain") {
     const resume=button(unknown||fileBlocked?"核对后续办":"续办",()=>{
       const prompt=delivery==="changed"?"请先恢复到回执中的文件版本。确认重新核验？不会重复写入。":"请先核对上一步回执和实际文件。确认续办？继续可能再次消耗模型额度。";
       if(!window.confirm(prompt))return;
@@ -304,6 +309,7 @@ async function change(task, suffix, body){
     show(e.message+(e.uncertain?" 不要重复点；先核对任务状态和回执。":""));
     if(e.status===401)bearerExpired();
     if(e.uncertain){needsReadback.add(task.id);await poll();}
+    else if(e.status===409)await poll();
   }finally{active.delete(task.id);draw(known);}
 }
 const fileRequired=$("require-artifact");
@@ -350,6 +356,7 @@ async function launch(){
   if(!token){status("尚未连接");bearerExpired();return;}
   try{
     const state=await api("/api/state");
+    canManage=state.canManage!==false;
     for(const bot of state.bots)bots.set(bot.id,bot);
     const askedRoom=params.get("room");
     const room=state.rooms?.find(r=>r.id===askedRoom);

@@ -154,3 +154,50 @@ test('自动运行不能跳过命令确认；逐次路径命令类 TTL 约 5 分
     assert.ok(Math.abs(span - 5 * 60_000) <= 10_000, 'run_command 审批约 5 分钟，实际 ' + span);
   } finally { raw.close(); }
 });
+
+test('隔夜重启在原单重新提审，相同输入重新确认才执行一次', async t => {
+ const {dbPath,boot}=await fixture(t);
+ let c=boot();
+ const {id}=c.submit({botId:'chief',goal:'明早查收',requestId:'overnight'});
+ const old=(await state(c,id,'awaiting_approval')).approval;
+ await c.close();
+ const db=new DatabaseSync(dbPath);
+ try{db.prepare("UPDATE approvals SET expires_at='2000-01-01T00:00:00Z' WHERE approval_id=?").run(old.approvalId);}
+ finally{db.close();}
+ c=boot();
+ assert.equal(c.recent()[0].reviewId,old.approvalId);
+ assert.throws(()=>c.approve(id,{...old,allow:true}),{status:409});
+ const refresh={confirmed:true,approvalId:old.approvalId};
+ const fresh=c.renew(id,refresh);
+ assert.equal(fresh.id,id);
+ assert.equal(fresh.state,'awaiting_approval');
+ assert.equal(fresh.approval.argHash,old.argHash);
+ assert.notEqual(fresh.approval.approvalId,old.approvalId);
+ assert.throws(()=>c.renew(id,refresh),{status:409});
+ assert.throws(()=>c.approve(id,{...old,allow:true}),{status:409});
+ assert.equal(c.events(id).filter(e=>e.event==='tool.call').length,0);
+ c.approve(id,{...fresh.approval,allow:true});
+ await state(c,id,'completed');
+ assert.equal(c.events(id).filter(e=>e.event==='tool.call').length,1);
+ assert.throws(()=>c.renew(id,refresh),{status:409});
+});
+
+test('停手可以重新提审，撤销或拒绝不能变成新批准',async t=>{
+ const {boot}=await fixture(t);
+ const c=boot();
+ for(const action of ['stop','revoke','deny']){
+  const {id}=c.submit({botId:'chief',goal:'检查待审状态',requestId:action});
+  const {approval}=await state(c,id,'awaiting_approval');
+  const review={confirmed:true,approvalId:approval.approvalId};
+  if(action==='stop'){
+   c.stop(id);
+   assert.equal(c.renew(id,review).state,'awaiting_approval');
+   c.stop(id);
+  }else{
+   if(action==='deny')c.approve(id,{...approval,allow:false});
+   else c.revoke(id,approval);
+   assert.throws(()=>c.renew(id,review),{status:409});
+  }
+  assert.equal(c.events(id).filter(e=>e.event==='tool.call').length,0);
+ }
+});

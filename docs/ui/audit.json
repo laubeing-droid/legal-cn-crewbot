@@ -110,6 +110,23 @@
       "screenshot": "1300-approval.png"
     },
     {
+      "view": "renew",
+      "width": 1300,
+      "height": 820,
+      "controls": 30,
+      "roles": {
+        "link": 7,
+        "button": 7,
+        "DisclosureTriangle": 6,
+        "combobox": 6,
+        "textbox": 3,
+        "checkbox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-renew.png"
+    },
+    {
       "view": "delivery",
       "width": 1300,
       "height": 820,
@@ -506,6 +523,23 @@
       "screenshot": "390-approval.png"
     },
     {
+      "view": "renew",
+      "width": 390,
+      "height": 844,
+      "controls": 29,
+      "roles": {
+        "link": 6,
+        "button": 7,
+        "DisclosureTriangle": 6,
+        "combobox": 6,
+        "textbox": 3,
+        "checkbox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-renew.png"
+    },
+    {
       "view": "delivery",
       "width": 390,
       "height": 844,
@@ -899,6 +933,23 @@
       "unnamed": 0,
       "horizontalOverflow": false,
       "screenshot": "320-approval.png"
+    },
+    {
+      "view": "renew",
+      "width": 320,
+      "height": 640,
+      "controls": 29,
+      "roles": {
+        "link": 6,
+        "button": 7,
+        "DisclosureTriangle": 6,
+        "combobox": 6,
+        "textbox": 3,
+        "checkbox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-renew.png"
     },
     {
       "view": "delivery",

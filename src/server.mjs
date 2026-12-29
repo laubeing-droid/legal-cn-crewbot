@@ -589,7 +589,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           const disposition="attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_').replace(/["\\]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name);
           return await streamWorkArtifact(res,join(workspaces,job.botId),wanted,disposition);
         }
-        const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|events|stop|resume))?$/.exec(p);
+        const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|approval\/renew|events|stop|resume))?$/.exec(p);
         if(work){
           const id=decodeURIComponent(work[1]);
           if(req.method==='POST'&&work[2]==='stop'&&crew.stop)return json(200,crew.stop(id));
@@ -599,6 +599,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
             return json(200,crew.resume(id,{confirm:true}));
           }
           if(req.method==='POST'&&work[2]==='approval')return json(200,crew.approve(id,await body(req)));
+          if(req.method==='POST'&&work[2]==='approval/renew')return json(200,crew.renew(id,await body(req)));
           if(req.method==='POST'&&work[2]==='approval/revoke')return json(200,crew.revoke(id,await body(req)));
           if(req.method==='GET'&&work[2]==='events'){
             const rows=crew.events(id);
@@ -619,7 +620,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           if(since!==null&&!/^\d{1,15}$/.test(since))throw err(400,'since 须为非负整数序号');
           return json(200,{rows:core.outboxList(room,since===null?0:Number(since))});
         }
-        if(req.method==='GET'&&p==='/api/state')return json(200,{hostname:hostname(),bots:visibleBots(),rooms:core.listRooms().map(viewRoom)});
+        if(req.method==='GET'&&p==='/api/state')return json(200,{hostname:hostname(),canManage:owner,bots:visibleBots(),rooms:core.listRooms().map(viewRoom)});
         if(req.method==='GET'&&p==='/api/metrics')return json(200,metricsSnapshot());
         if(req.method==='POST'&&p==='/api/groups')return json(201,viewRoom(core.createGroup(await body(req))));
         let m=/^\/api\/rooms\/([^/]+)(\/messages)?$/.exec(p);

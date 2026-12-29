@@ -8,12 +8,13 @@ import re
 import secrets
 import shutil
 import subprocess
+import sqlite3
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import sync_playwright, expect
 
 
-def verify(browser, url, credential, output, width, height):
+def verify(browser, url, credential, output, width, height, ledger):
     page = browser.new_page(viewport={"width": width, "height": height},
                             locale="zh-CN", has_touch=width < 760, is_mobile=width < 760)
     page.set_default_timeout(6500)
@@ -124,7 +125,19 @@ def verify(browser, url, credential, output, width, height):
     allow.focus()
     el(".approval-card").evaluate("card => card.scrollIntoView({block:'start'})")
     capture("approval")
-    keys("Enter")
+    # 仅回拨临时团队的这张测试审批，模拟次日上午打开任务。
+    with sqlite3.connect(ledger) as db:
+        assert db.execute("UPDATE approvals SET expires_at='2000-01-01T00:00:00.000Z' WHERE decision='pending'").rowcount == 1
+    db.close()
+    page.reload()
+    renew = page.get_by_role("button", name="重新提审原操作")
+    renew.focus()
+    expect(allow).not_to_be_visible()
+    el(".approval-card").evaluate("card => card.scrollIntoView({block:'start'})")
+    capture("renew")
+    renew.press("Enter")
+    expect(allow).to_be_visible()
+    allow.press("Enter")
     with page.expect_download() as artifact:
         el(".work-card a[download]").first.press("Enter")
     assert "合成验收" in artifact.value.path().read_text()
@@ -335,7 +348,7 @@ def main():
                                             env=settings,stdout=subprocess.PIPE,text=True)
                     try:
                         url = re.search(r"http://127\.0\.0\.1:\d+", proc.stdout.readline()).group(0)
-                        checks.extend(verify(browser, url, credential, args.output, width, height))
+                        checks.extend(verify(browser, url, credential, args.output, width, height, Path(home)/"ui"/"pangdun.sqlite"))
                     finally:
                         proc.terminate()
                         proc.wait(8)

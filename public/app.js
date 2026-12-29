@@ -1,3 +1,4 @@
+let canManage=false;
 const $ = (id) => document.getElementById(id);
 const make = (tag, cls, content) => {
   const n = document.createElement(tag);
@@ -607,8 +608,12 @@ function renderRoom(room, newRoom = false) {
     if(task.requireArtifact)card.append(make("small","","必须交付文件"));
     if(awaiting && Crew){
       // C3：审批卡进聊天流（与工作台共享同一卡面片段）。
-      card.append(Crew.approvalCard({...task, botName: botLabel(task.botId)}, {
+      card.append(Crew.approvalCard({...task, canManage, botName: botLabel(task.botId)}, {
         hostname,
+        renew: async () => {
+          await api("/api/work/"+encodeURIComponent(task.id)+"/approval/renew",{confirmed:true,approvalId:task.reviewId});
+          await pollRoom();
+        },
         allow: () => chatApproval(task, {approvalId: task.approval.approvalId, argHash: task.approval.argHash, allow: true}),
         standing: () => chatStanding(task),
         deny: (reason) => chatApproval(task, {approvalId: task.approval.approvalId, argHash: task.approval.argHash, allow: false, reason}),
@@ -960,6 +965,7 @@ async function refresh() {
   const generation=epoch;
   try {
     const state=await api("/api/state");
+    canManage=state.canManage!==false;
     if (generation!==epoch) return;
     rooms=state.rooms; byId.clear();
     for (const bot of state.bots) byId.set(bot.id,bot);

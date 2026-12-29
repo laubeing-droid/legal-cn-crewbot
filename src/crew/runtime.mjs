@@ -176,6 +176,52 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   }
   return out;
  }
+ // 重启或隔夜后，用户可以在原单重新提审未发出的动作。重新提审不等于批准。
+ function canReview(r,p,old){
+  if(!old||old.ticket_id!==r.id||old.arg_hash!==p.argHash||p.attemptedAt||
+     old.revoked_at||old.used_at||old.decision==='denied')return false;
+  return (r.state==='awaiting_approval'&&Date.parse(old.expires_at)<=Date.now())||
+    (r.state==='blocked'&&['restored_snapshot','approval_expired'].includes(r.block_reason))||
+    (r.state==='failed'&&r.error===pausedNote);
+ }
+ function view(r){
+  const task=statusRow(r);
+  if(!r?.pending)return task;
+  const p=readPending(r);
+  if(p?.approvalId){
+   const old=approvalRow(p.approvalId);
+   if(task.approval&&old)task.approval.expiresAt=old.expires_at;
+   if(canReview(r,p,old))task.reviewId=p.approvalId;
+  }
+  return task;
+ }
+ function renew(id,{approvalId,confirmed}={}){
+  if(confirmed!==true||typeof approvalId!=='string')fail(400,'请先确认重新提审');
+  const out=tx(()=>{
+   const r=row(id);
+   if(!r)fail(404,'找不到任务');
+   const p=readPending(r),old=approvalRow(approvalId);
+   if(live.has(id)||p?.approvalId!==approvalId||!canReview(r,p,old))
+    fail(409,'审批状态已变化或动作可能已执行，不能重新提审');
+   const bot=roster.get(r.bot_id);
+   if(!bot||profile(bot)!==r.config_hash)fail(409,'机器人设置已变化，不能沿用原任务');
+   const policy=describeCall(p.call);
+   if(policy.decision!=='require_approval'||policy.argHash!==old.arg_hash)fail(409,'待审内容发生变化');
+   const next={...policy,call:p.call,approvalId:randomUUID()};
+   const stamp=time();
+   markApproval(approvalId,{revoked_at:stamp});
+   db.prepare('INSERT INTO approvals(approval_id,ticket_id,arg_hash,action,effect,decision,reason,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(next.approvalId,id,policy.argHash,p.call.name,policy.effect,'pending',policy.reason??null,new Date(Date.now()+approvalTtlFor(policy.effect,approvalTtlMs)).toISOString(),stamp);
+   db.prepare("UPDATE tickets SET state='awaiting_approval',pending=?,updated_at=?,block_reason=NULL,error=NULL WHERE id=?")
+    .run(enc(next),stamp,id);
+   append(id,'approval.reissued',{previousId:approvalId,approvalId:next.approvalId,argHash:policy.argHash,reason:'本人重新提审，原编号作废'});
+   return view(row(id));
+  });
+  const {approval,roomId,botId}=out;
+  emit('approval.required',{taskId:id,botId,roomId,approvalId:approval.approvalId,argHash:approval.argHash,name:approval.call.name,path:approval.call.args.path??null,reason:approval.reason});
+  emit('task.state',{taskId:id,botId,roomId,state:out.state});
+  return out;
+ }
  function approve(id,{approvalId,argHash,allow,reason}={}){
   const r=row(id);
   if(!r)fail(404,'找不到任务');
@@ -283,7 +329,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    return db.prepare(`SELECT * FROM tickets WHERE ${scope} AND
      (state IN (${activeState},'blocked') OR rowid IN
        (SELECT rowid FROM tickets WHERE ${scope} ORDER BY rowid DESC LIMIT 50))
-     ORDER BY rowid DESC`).all(...args,...args).map(statusRow);
+     ORDER BY rowid DESC`).all(...args,...args).map(view);
  }
  function schedule(){if(!closed&&!ticker)ticker=setImmediate(()=>{ticker=null;pump();});}
  function pump(){
@@ -665,5 +711,5 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   db.close();
  }
  schedule();
- return {submit,approve,revoke,stop,resume,events,recent,get:id=>statusRow(row(id)),replaceRoster,close};
+ return {submit,approve,renew,revoke,stop,resume,events,recent,get:id=>view(row(id)),replaceRoster,close};
 }
