@@ -8,7 +8,7 @@ const make = (tag, value, cls) => {
 const params = new URLSearchParams(location.search);
 const Crew = globalThis.CrewUI; // /shared.js：共享审批卡、SSE 客户端与契约端点
 let token = "";
-try { token = localStorage.getItem("pangdun-token") || ""; } catch {}
+try { token = (window.crewbotDeviceToken || localStorage.getItem("pangdun-token")) || ""; } catch {}
 const bots = new Map(), cards = new Map(), active = new Set(), needsReadback = new Set();
 const stateNames = {
   queued:"排队",running:"执行中",awaiting_approval:"等你批准",completed:"已完成",complete:"已完成",

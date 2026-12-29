@@ -16,7 +16,7 @@ const stamp = (time) => Number.isFinite(new Date(time).getTime()) ? fmt.format(n
 const roomCache = new Map();
 const Crew = globalThis.CrewUI; // /shared.js；缺失时页面退回无实时功能的基础模式
 let token = "";
-try { token = localStorage.getItem("pangdun-token") || ""; } catch {}
+try { token = (window.crewbotDeviceToken || localStorage.getItem("pangdun-token")) || ""; } catch {}
 let epoch = 0, roomId = null, rooms = [], rendered = "", directories = "", roomEpoch = 0, busy = false;
 let hostname = "", offlineNet = false;
 

@@ -8,7 +8,7 @@
     set(key, value) { try { localStorage.setItem(key, value); } catch {} },
     remove(key) { try { localStorage.removeItem(key); } catch {} },
   };
-  const token = () => { try { return localStorage.getItem("pangdun-token") || ""; } catch { return ""; } };
+  const token = () => { try { return (window.crewbotDeviceToken || localStorage.getItem("pangdun-token")) || ""; } catch { return ""; } };
   const endpoints = {
     events: "/api/events",
     outbox: (id) => "/api/outbox/" + encodeURIComponent(id),
@@ -335,6 +335,7 @@ if (typeof document?.addEventListener === "function") document.addEventListener(
     const link=event.target.closest("a[href]");
     if(!link || link.origin!==location.origin || !/^\/api\/(attachments\/|work\/[^/]+\/artifacts\/)/.test(link.pathname))return;
     event.preventDefault();
+    if(window.CrewDownloads?.postMessage){window.CrewDownloads.postMessage(link.href);return;}
     if(link.getAttribute("aria-busy")==="true")return;
     const note=node("span","正在读取文件…","work-muted");note.setAttribute("role","status");
     link.after(note);link.setAttribute("aria-busy","true");
