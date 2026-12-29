@@ -1,29 +1,32 @@
 // Exercise the extracted Chinese .cmd entries in an isolated Windows CI user directory.
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
 assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true','只在临时 CI 账户运行');
 const cwd=resolve(process.argv[2]);
-const {stop}=await import(pathToFileURL(join(cwd,'windows','service.mjs')));
+const {stop,current}=await import(pathToFileURL(join(cwd,'windows','service.mjs')));
 const {vault}=await import(pathToFileURL(join(cwd,'windows','vault.mjs')));
+const {setStartup,shortcut}=await import(pathToFileURL(join(cwd,'windows','startup.mjs')));
 const base=await mkdtemp(join(tmpdir(),'CrewBot CI '));
 const home=join(base,'CrewBot','demo');
+const team=join(base,'CrewBot','team');
+const startup=join(base,'临时启动目录');
+const env={...process.env,LOCALAPPDATA:base};
+for(const key of Object.keys(env))if(/^(NODE_OPTIONS|NODE_PATH|CREWBOT_|DEEPSEEK_|PANGDUN_|DOUBAO_)/i.test(key))delete env[key];
 let stage='start';
 const deadline=setTimeout(()=>{
   console.error('::error title=Launcher::Timed out at '+stage);
   process.exit(1);
-},75000).unref();
+},105000).unref();
 function run(file,answers){
   stage=file;
 
   return new Promise((resolve,reject)=>{
-    const env={...process.env,LOCALAPPDATA:base};
-    delete env.DEEPSEEK_API_KEY;
     const child=spawn(process.env.ComSpec,['/d','/c',file],{cwd,env,timeout:45000});
     let printed='';
     child.stderr.resume();
@@ -31,11 +34,14 @@ function run(file,answers){
     child.stdout.setEncoding('utf8');
     child.stdout.on('data',chunk=>{
       printed=(printed+chunk).slice(-2000);
-      if(answers.length&&printed.includes(answers[0])){
-        stage=file+' prompt '+answers.shift();
+      if(!answers.length)return;
+      const [prompt,answer='']=Array.isArray(answers[0])?answers[0]:[answers[0]];
+      if(printed.includes(prompt)){
+        stage=file+' prompt '+prompt;
+        answers.shift();
         printed='';
-        if(answers.length)child.stdin.write('\r\n');
-        else child.stdin.end('\r\n');
+        if(answers.length)child.stdin.write(answer+'\r\n');
+        else child.stdin.end(answer+'\r\n');
       }
     });
     if(!answers.length)child.stdin.end('\r\n');
@@ -66,15 +72,65 @@ try{
   await run('停止服务.cmd',[]);
   await assert.rejects(readFile(join(home,'running.json')),{code:'ENOENT'});
   console.log('PASS 便携版首次回车、关闭启动器、后台两岗位鉴权与命令停服');
+  // No access to the real Windows Startup folder. The CLI cancellation path must
+  // return before resolving it. Test the real COM shortcut in a disposable folder.
+  await run('双击启动.cmd',[['[1]','3'],'按 Y']);
+  await run('启用登录启动.cmd',[['确认后按 Y','N']]);
+  await run('配置跨机协作.cmd',['选择监听地址','设备名称',['开放的岗位 ID','chief'],['确认后按 Y','Y']]);
+  const formal=await vault(team);
+  const network=async()=>{
+    const active=await current(team);
+    assert.equal(active.url,'http://127.0.0.1:8765');
+    const r=await fetch(active.url+'/api/network',{headers:{Authorization:'Bearer '+formal.token},redirect:'error'});
+    assert.equal(r.status,200);
+    return r.json();
+  };
+  stage='check private Tobs adapter';
+  const before=await network();
+  assert.equal(before.enabled,true);
+  assert.equal(before.self.origin,'http://127.0.0.1:8767');
+  assert.deepEqual(before.directory.map(b=>b.botSlug),['chief']);
+  await run('停止服务.cmd',[]);
+  stage='read and invoke disposable login shortcut';
+  await setStartup(startup,true);
+  await setStartup(startup,true);
+  const link=await shortcut(startup);
+  assert.equal(link.target.toLowerCase(),join(cwd,'runtime','node.exe').toLowerCase());
+  assert.equal(link.cwd.toLowerCase(),cwd.toLowerCase());
+  const entry=join(cwd,'windows','launcher.mjs');
+  assert.equal(link.args,'"'+entry+'" login');
+  const login=()=>{
+    const result=spawnSync(link.target,[entry,'login'],{cwd:link.cwd,env,timeout:25000,stdio:'ignore'});
+    assert.equal(result.status,0);
+  };
+  login();
+  const first=await current(team);
+  login();
+  assert.equal((await current(team)).id,first.id);
+  assert.equal((await network()).self.hostId,before.self.hostId);
+  await setStartup(startup,false);
+  assert.equal(await shortcut(startup),null);
+  assert.equal((await current(team)).id,first.id);
+  await run('关闭跨机协作.cmd',[['确认后按 Y','Y']]);
+  assert.equal((await network()).enabled,false);
+  await run('停止服务.cmd',[]);
+  assert.equal(await current(team),null);
+  console.log('PASS 跨机向导、正式团队、临时登录快捷方式、执行目标、身份复用、撤销和关闭跨机');
+  stage='interrupt and recover extracted service';
+  const result=spawnSync(link.target,[fileURLToPath(new URL('./windows-recovery.mjs',import.meta.url)),cwd],
+    {cwd,env,stdio:'inherit',timeout:30000});
+  assert.equal(result.status,0);
 }catch(error){
   console.error('::error title=Launcher::'+stage+' '+error.message.split('\n')[0]);
   throw error;
 }finally{
   stage='close test server';
   await stop(home);
+  await stop(team);
   // Only remove CrewBot's disposable profile. An open default browser may
   // own other cache files in the CI runner's temporary LocalAppData.
   stage='remove disposable CrewBot profile';
   await rm(join(base,'CrewBot'),{recursive:true,force:true,maxRetries:5});
+  await rm(startup,{recursive:true,force:true,maxRetries:5});
   clearTimeout(deadline);
 }

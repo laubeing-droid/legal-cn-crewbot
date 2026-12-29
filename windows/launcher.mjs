@@ -1,10 +1,13 @@
-import { join,isAbsolute } from 'node:path';
+import { join,isAbsolute,dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir,readFile,rm,writeFile } from 'node:fs/promises';
 import { backupTeam,recoverTeam } from './archive.mjs';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
-import { launch,stop } from './service.mjs';
+import { launch,stop,current,healthy } from './service.mjs';
+import { setStartup,startupFolder,shortcut } from './startup.mjs';
 import { system,vault,readKey,configure,readSecret,saveIdentity } from './vault.mjs';
 
 const ask=async question=>{
@@ -17,9 +20,73 @@ async function main(){
   const action=process.argv[2]||'start';
   const base=join(process.env.LOCALAPPDATA,'CrewBot');
   const live=join(base,'team'),demo=join(base,'demo');
+  const teams=[['正式团队',live],['体验团队',demo]];
+  const network=join(live,'network'),marker=join(live,'network.enabled');
+  const ready=existsSync(join(live,'identity.dpapi'))&&existsSync(join(live,'data','pangdun.sqlite'));
+  const confirm=async()=> (await ask('确认后按 Y 回车，其余取消。')).toLowerCase()==='y';
   if(action==='stop'){
-    for(const [name,home] of [['正式团队',live],['体验团队',demo]])
+    for(const [name,home] of teams)
       console.log(name,await stop(home)?'已停止。':'未在运行。');
+    return;
+  }
+  if(action==='status'){
+    for(const [name,home] of teams){
+      const active=await current(home);
+      if(!active){console.log(name,'未运行。');continue;}
+      const state=active.recovering?'正在恢复':await healthy(active)?'运行中':'暂未响应';
+      console.log(name,state,active.url,'本次自动恢复',active.restarts??0,'次。');
+    }
+    console.log('跨机协作',process.env.CREWBOT_TOBS_HOME?'由环境变量配置。':existsSync(marker)?'已配置。':'未启用。');
+    const link=await shortcut(startupFolder());
+    console.log('登录启动',link?'已设置，程序位于 '+link.cwd:'未设置。');
+    return;
+  }
+  if(action==='startup-on'||action==='startup-off'){
+    const enable=action==='startup-on';
+    if(enable&&!ready)throw Error('请先双击启动，选择 2 或 3 创建正式团队。');
+    console.log(enable?'登录本人 Windows 帐户后将自动启动正式团队。未完成的工作和例程可能消耗模型额度。':
+      '移除本用户的 CrewBot 登录启动快捷方式。已运行的服务将继续工作。');
+    if(!await confirm())return;
+    await setStartup(startupFolder(),enable);
+    console.log(enable?'已启用。保留当前解压目录。双击「取消登录启动」可撤销。':'已取消登录启动。');
+    return;
+  }
+  if(action==='login'){
+    // Non-interactive login must never create a new identity or open a browser.
+    if(!ready)throw Error('请先手动检查正式团队及本机凭据。');
+    process.env.PATH=dirname(process.execPath)+';'+process.env.PATH;
+    const credentials=await vault(live);
+    credentials.apiKey=await readKey(live);
+    await launch({home:live,synthetic:false,credentials});
+    return;
+  }
+  if(action==='network-on'||action==='network-off'){
+    if(!ready)throw Error('请先双击启动，选择 2 或 3 创建正式团队。');
+    if(process.env.CREWBOT_TOBS_HOME)throw Error('已有 CREWBOT_TOBS_HOME。当前使用该目录，请先从启动环境中取消该变量再用本向导。');
+    const enable=action==='network-on';
+    if(enable&&!existsSync(join(network,'settings.json'))){
+      console.log('请选择可信私网地址。正式团队默认岗位为 chief 和 review。向导完成后将由便携版自动加载，无需手动设置变量。');
+      const setup=fileURLToPath(new URL('../integrations/tobs/setup.mjs',import.meta.url));
+      const run=spawnSync(process.execPath,[setup],{stdio:'inherit',env:{...process.env,CREWBOT_TOBS_HOME:network}});
+      if(run.status!==0)throw Error('向导未完成，原服务未变。');
+    }
+    if(enable){
+      const {settings}=await import('../integrations/tobs/transport.mjs');
+      const cfg=settings.safeParse(JSON.parse(await readFile(join(network,'settings.json'),'utf8')));
+      if(!cfg.success)throw Error('配置无效，请检查跨机协作 settings.json。');
+      const {address,port,publish,discovery}=cfg.data;
+      console.log('同事连接',address+':'+port,'开放岗位',publish.join('、')||'无','局域网广播',discovery?'开启':'关闭');
+    }
+    console.log(enable?'按以下配置启用跨机协作并重启正式团队。请确认仅开放需要的岗位。':
+      '关闭跨机协作并重启正式团队。将保留主机身份与消息。',join(network,'settings.json'));
+    if(!await confirm())return;
+    const credentials=await vault(live);
+    credentials.apiKey=await readKey(live);
+    await stop(live);
+    if(enable)await writeFile(marker,'1\n');
+    else await rm(marker,{force:true});
+    const {url}=await launch({home:live,synthetic:false,credentials});
+    console.log(enable?'已启用跨机协作。请打开工作台核对双方公钥后配对。':'已关闭跨机协作。',url);
     return;
   }
   if(action==='backup'||action==='restore'){
@@ -70,6 +137,7 @@ async function main(){
   console.log(synthetic?'体验团队已启动。使用合成答复，无真实模型费用。':'正式团队已启动。调用真实模型将使用所配额度。');
   console.log('在浏览器打开',url);
   console.log('可关闭窗口，服务继续运行。停服请双击「停止服务」。');
+  if(!synthetic)console.log('需要下次登录后自动恢复？可双击「启用登录启动」。跨机工作可双击「配置跨机协作」。');
   try{system('Start-Process -FilePath $env:CREW_URL','',false,{CREW_URL:url});}
   catch{console.log('浏览器未能自动打开。请手动打开上方本机地址。');}
   if((await ask('浏览器要求登录？按 Y 复制访问口令，直接回车跳过。仅在本机粘贴，用后清空剪贴板。')).toLowerCase()==='y'){
