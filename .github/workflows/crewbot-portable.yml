@@ -49,6 +49,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
       - name: Run the first-use and stop commands from the extracted ZIP
+        timeout-minutes: 2
         shell: pwsh
         run: |
           $dest = Join-Path $env:RUNNER_TEMP "便携包验证/CrewBot"
@@ -93,10 +94,16 @@ jobs:
       - name: Build and check the Android debug application
         working-directory: mobile
         run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-34/android.jar" || ! -x "$ANDROID_HOME/build-tools/34.0.0/apksigner" ]]; then
+            JAVA_HOME="$JAVA_HOME_21_X64" "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0'
+          fi
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
-          bash gradlew --no-daemon --max-workers=2 assembleDebug lintDebug
+          if ! bash gradlew --no-daemon --max-workers=2 assembleDebug lintDebug > "$RUNNER_TEMP/gradle.log" 2>&1; then
+            tail -50 "$RUNNER_TEMP/gradle.log"
+            echo "::error title=Gradle::$(tail -30 "$RUNNER_TEMP/gradle.log" | tr '\n' ' ' | cut -c1-1400)"
+            exit 1
+          fi
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/crewbot-shell-debug.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/crewbot-shell-debug.apk
