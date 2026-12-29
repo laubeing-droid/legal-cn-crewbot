@@ -7,7 +7,7 @@ import { backupTeam,recoverTeam } from './archive.mjs';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { launch,stop,current,healthy } from './service.mjs';
-import { setStartup,startupFolder,shortcut } from './startup.mjs';
+import { setStartup,startupFolder,startupEntry } from './startup.mjs';
 import { system,vault,readKey,configure,readSecret,saveIdentity } from './vault.mjs';
 
 const ask=async question=>{
@@ -37,7 +37,7 @@ async function main(){
       console.log(name,state,active.url,'本次自动恢复',active.restarts??0,'次。');
     }
     console.log('跨机协作',process.env.CREWBOT_TOBS_HOME?'由环境变量配置。':existsSync(marker)?'已配置。':'未启用。');
-    const link=await shortcut(startupFolder());
+    const link=await startupEntry(startupFolder());
     console.log('登录启动',link?'已设置，程序位于 '+link.cwd:'未设置。');
     return;
   }
@@ -45,7 +45,7 @@ async function main(){
     const enable=action==='startup-on';
     if(enable&&!ready)throw Error('请先双击启动，选择 2 或 3 创建正式团队。');
     console.log(enable?'登录本人 Windows 帐户后将自动启动正式团队。未完成的工作和例程可能消耗模型额度。':
-      '移除本用户的 CrewBot 登录启动快捷方式。已运行的服务将继续工作。');
+      '移除本用户的 CrewBot 登录启动项。已运行的服务将继续工作。');
     if(!await confirm())return;
     await setStartup(startupFolder(),enable);
     console.log(enable?'已启用。保留当前解压目录。双击「取消登录启动」可撤销。':'已取消登录启动。');
