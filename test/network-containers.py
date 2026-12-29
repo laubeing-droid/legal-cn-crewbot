@@ -62,6 +62,13 @@ def host(stack,bridge,name):
         pipe.stdin.flush()
         result=json.loads(pipe.stdout.readline())
         assert 'error' not in result,result
+        if name=='home' and params.get('download') and '--model' in sys.argv and os.getenv('CREWBOT_CAPTURE'):
+            # Export only the authenticated download, after both isolated services have finished.
+            received=subprocess.check_output(['docker','exec',cid,'cat','/tmp/download'])
+            assert hashlib.sha256(received).hexdigest()==result['result']['hash'].removeprefix('sha256:')
+            capture=Path(os.environ['CREWBOT_CAPTURE'])
+            capture.mkdir(parents=True,exist_ok=True)
+            with (capture/'receipt.txt').open('xb') as out:out.write(received)
         return result['result']
     return api
 
@@ -152,6 +159,12 @@ with ExitStack() as stack:
         left(dict(action='collect',id=arrived['id']),asDevice=True)
         final=left(path=url(arrived),download=True,asDevice=True)
         assert final==dict(hash='sha256:'+hashlib.sha256(code.encode()).hexdigest(),size=5)
+        left(dict(action='revoke',host=office['hostId']))
+        if os.getenv('CREWBOT_CAPTURE'):
+            capture=Path(os.environ['CREWBOT_CAPTURE'])
+            with (capture/'dispatch.txt').open('xb') as out:out.write(data)
+            assert (capture/'receipt.txt').read_bytes()==code.encode()
+            print('PASS downloaded receipt still readable after revoking host')
         print('PASS: input',repr(data),'output receipt.txt',code,final['hash'])
         sys.exit(0)
     full_size='--boundary' in sys.argv

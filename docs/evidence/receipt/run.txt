@@ -1,0 +1,5 @@
+Private LAN, separate storage, no mounts: http://172.18.0.2:8767 http://172.18.0.3:8767
+Qwen3-1.7B read incoming-aa2696c37ed573f7920035aae9ea9399.txt and requested receipt.txt. Same ticket and approval after SIGKILL: 7366c783-9894-4943-b05e-496934ec6eee
+Observed tool calls: [('read_file', 'incoming-aa2696c37ed573f7920035aae9ea9399.txt'), ('create_file', 'receipt.txt')]
+PASS downloaded receipt still readable after revoking host
+PASS: input b'Delivery reference: 26227\nDestination: Shanghai\n' output receipt.txt 26227 sha256:b7f34df6fe6f49e7599c22bf9b872c159f382c20990813cc52b932c5803ac677
