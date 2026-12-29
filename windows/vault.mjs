@@ -1,0 +1,51 @@
+// Windows PowerShell's SecureString serializes through CurrentUser DPAPI
+// when no explicit AES key is supplied. Values never go into argv.
+import { spawnSync } from 'node:child_process';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomBytes, randomUUID } from 'node:crypto';
+
+export function system(script,input='',interactive=false,extra={}) {
+  if(process.platform!=='win32')throw Error('此操作需要 Windows 的用户凭据保护。');
+  const exe=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const options={windowsHide:!interactive,env:{...process.env,...extra},encoding:'utf8'};
+  if(interactive)options.stdio='inherit';
+  else options.input=input;
+  const child=spawnSync(exe,['-NoLogo','-NoProfile','-STA','-Command',"$ErrorActionPreference='Stop';"+script],options);
+  if(child.status!==0)throw Error('Windows 用户保护操作未完成。请使用原 Windows 帐户，核对系统权限。');
+  return child.stdout?.trim();
+}
+const protect=value=>system('[Console]::Write((ConvertFrom-SecureString (ConvertTo-SecureString ([Console]::In.ReadToEnd()) -AsPlainText -Force)))',value);
+const unprotect=value=>system('$s=ConvertTo-SecureString ([Console]::In.ReadToEnd());[Console]::Write(([Net.NetworkCredential]::new("",$s)).Password)',value);
+const random=()=>randomBytes(32).toString('base64url');
+
+export async function vault(home) {
+  await mkdir(home,{recursive:true});
+  const path=join(home,'identity.dpapi');
+  let encrypted;
+  try{encrypted=await readFile(path,'utf8');}
+  catch(error){
+    if(error.code!=='ENOENT')throw error;
+    const {existsSync}=await import('node:fs');
+    if(existsSync(join(home,'data','pangdun.sqlite')))throw Error('已有账本但缺少记忆密钥。请恢复原 identity.dpapi，勿生成替代密钥。');
+    encrypted=protect(JSON.stringify({token:random(),memoryKey:random()}));
+    await writeFile(path,encrypted,{flag:'wx',mode:0o600});
+  }
+  const identity=JSON.parse(unprotect(encrypted));
+  if(![identity.token,identity.memoryKey].every(v=>/^[\w-]{43}$/.test(v)))throw Error('用户凭据不完整。');
+  return identity;
+}
+export async function readKey(home){
+  try {return unprotect(await readFile(join(home,'deepseek.dpapi'),'utf8'));}
+  catch(error){if(error.code==='ENOENT')return null;throw error;}
+}
+export async function configure(home){
+  const temp=join(home,'deepseek-'+randomUUID()+'.tmp');
+  try{
+    system('$s=Read-Host "DeepSeek API Key" -AsSecureString; if (!$s.Length) {exit 1}; [IO.File]::WriteAllText($env:CREW_DEST,(ConvertFrom-SecureString $s))','',true,{CREW_DEST:temp});
+    const key=unprotect(await readFile(temp,'utf8'));
+    if(!/^[!-~]{8,4096}$/.test(key))throw Error('密钥格式有误，原配置未更改。');
+    await rename(temp,join(home,'deepseek.dpapi'));
+    return key;
+  }finally{await rm(temp,{force:true});}
+}
