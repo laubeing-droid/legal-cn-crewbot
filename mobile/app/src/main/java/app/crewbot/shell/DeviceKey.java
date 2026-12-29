@@ -13,7 +13,7 @@ import javax.crypto.spec.GCMParameterSpec;
 /** Only the app's Android Keystore key can open the device credential for this origin. */
 final class DeviceKey {
     private static final String ALIAS = "crewbot.device.v1";
-    private static SecretKey key() throws Exception {
+    private static synchronized SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         if (store.containsAlias(ALIAS)) return (SecretKey) store.getKey(ALIAS, null);

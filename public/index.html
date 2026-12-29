@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="theme-color" content="#142451">
+<meta name="theme-color" content="#f8f8f8">
 <title>CrewBot · 会话</title>
 <link rel="stylesheet" href="/style.css">
 <script src="/shared.js"></script>
@@ -19,6 +19,7 @@
         <a href="/work?show=active">进行中 <b id="active-count">—</b></a>
         <a href="/work?show=review">待审批 <b id="review-count">—</b></a>
         <a href="/work?show=done">已交付 <b id="done-count">—</b></a>
+        <a href="/work?show=other">需处理 <b id="other-count">—</b></a>
       </nav>
       <div class="section-heading"><h2>我的机器人</h2><a href="/bots?new=1">＋ 新增</a></div>
       <div id="contacts" class="roster"></div>
@@ -75,7 +76,7 @@
 <form id="auth-form" class="modal">
   <div class="identity"><span class="mark" aria-hidden="true"></span>CrewBot</div>
   <h1 id="auth-title">进入团队工作区</h1>
-  <p id="auth-help">请输入这台胖蹲服务器的访问口令。此浏览器将保持登录，共用设备上请记得退出。</p>
+  <p id="auth-help">请输入主机上的 CrewBot 访问口令。此浏览器将保持登录，共用设备上请记得退出。</p>
   <label for="auth-token">访问口令</label><input id="auth-token" type="password" autocomplete="off" aria-describedby="auth-help auth-error" required>
   <p id="auth-error" class="error" role="alert"></p><button class="primary" type="submit" id="auth-submit">连接工作区</button>
   <a href="/network" class="button">手机配对登录</a>

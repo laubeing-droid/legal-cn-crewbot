@@ -78,7 +78,14 @@ try{
   if((window.crewbotDeviceToken || localStorage.getItem('pangdun-token')))await refresh();
   else el('redeem').hidden=false;
 }catch(e){
-  if(e.status===401)el('redeem').hidden=false;
+  if(e.status===401&&window.crewbotDeviceToken){
+    el('device-error').textContent='授权已失效。请在右上菜单的连接设置重新配对。';
+    const again=document.createElement('button');
+    again.textContent='打开连接设置';
+    again.onclick=()=>window.CrewSession?.postMessage('reconnect');
+    el('device-error').after(again);
+  }
+  else if(e.status===401)el('redeem').hidden=false;
   else if(e.status===403)status('已通过设备授权登录。请在主机管理其他设备。');
   else el('device-error').textContent=e.message;
 }

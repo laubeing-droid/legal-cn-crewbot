@@ -17,6 +17,7 @@ final class ApprovalFeed {
     interface Listener {
         void connected(Set<String> pending);
         void checkpoint(long cursor);
+        void activity(String destination);
     }
 
     static final class Revoked extends IOException {}
@@ -47,7 +48,7 @@ final class ApprovalFeed {
     }
 
     private Set<String> pending() throws Exception {
-        HttpsURLConnection conn = get("/api/work", 15000);
+        HttpsURLConnection conn = get("/api/work?pending=1", 15000);
         try {
             JSONArray tasks = Pairing.readJson(conn, 16 * 1024 * 1024).getJSONArray("tasks");
             Set<String> result = new HashSet<>();
@@ -65,7 +66,12 @@ final class ApprovalFeed {
     }
 
     static boolean validKey(String key) {
-        return key != null && key.matches("[0-9a-f-]{36}/[0-9a-f-]{36}");
+        String uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
+        return key != null && key.matches(uuid + "/" + uuid);
+    }
+
+    static boolean directRoom(String id) {
+        return id != null && id.matches("dm:[a-z][a-z0-9_-]{0,39}");
     }
 
     static void reconcile(Set<String> previous, Set<String> pending,
@@ -75,13 +81,15 @@ final class ApprovalFeed {
     }
 
     void listen(long since, Listener listener) throws Exception {
-        HttpsURLConnection stream = get("/api/events?since=" + since, 45000);
+        // -1 means the user just turned reminders on. Skip historical chats on first sync.
+        HttpsURLConnection stream = get("/api/events?since=" + Math.max(0, since), 45000);
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
                 stream.getInputStream(), StandardCharsets.UTF_8))) {
             String line, topic = "";
             Set<String> current = null;
             long cursor = since;
             while (!Thread.currentThread().isInterrupted() && (line = reader.readLine()) != null) {
+                if (Thread.currentThread().isInterrupted()) break;
                 // The host sends ": seq" after replay. Reconcile once from the live ledger
                 // instead of ringing for old approval.required events in the replay.
                 if (line.startsWith(": seq ")) {
@@ -96,6 +104,13 @@ final class ApprovalFeed {
                     cursor = Long.parseLong(line.substring(3).trim());
                 } else if (line.startsWith("event:")) {
                     topic = line.substring(6).trim();
+                } else if (topic.equals("notify.available") && line.startsWith("data:")
+                        && (current != null || since >= 0) && cursor > since) {
+                    JSONObject note = new JSONObject(line.substring(5));
+                    String room = note.optString("roomId");
+                    if ("message".equals(note.optString("kind")) && directRoom(room)) listener.activity(room);
+                    if ("question".equals(note.optString("kind"))) listener.activity("routines");
+                    listener.checkpoint(cursor);
                 } else if (current != null && line.startsWith("data:")) {
                     boolean refresh = topic.equals("approval.required") || topic.equals("approval.decided");
                     if (topic.equals("task.state") && !current.isEmpty()) {

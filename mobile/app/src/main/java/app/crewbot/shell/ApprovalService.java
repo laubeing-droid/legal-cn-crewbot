@@ -22,13 +22,15 @@ import static app.crewbot.shell.MainActivity.*;
  */
 public final class ApprovalService extends Service {
     static final String OPEN = "app.crewbot.shell.REVIEW";
-    private static final String STATUS = "connection", ALERTS = "approvals";
+    static final String ACTIVITY = "app.crewbot.shell.ACTIVITY";
+    private static final String STATUS = "connection", ALERTS = "approvals", UPDATES = "updates";
     private static final String ENABLED = "backgroundApprovals", CURSOR = "lastCursor", SEEN = "pendingIds";
-    private static final int STATUS_ID = 1, ALERT_ID = 2;
+    private static final int STATUS_ID = 1, ALERT_ID = 2, UPDATE_ID = 3;
     private final Handler main = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private NotificationManager manager;
     private Thread worker;
+    private String session;
 
     static boolean enabled(SharedPreferences prefs) {
         return prefs.getBoolean(ENABLED, false) && "direct".equals(prefs.getString(KEY_MODE, ""));
@@ -44,6 +46,8 @@ public final class ApprovalService extends Service {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(ALERTS,
                 context.getString(R.string.approval_channel), NotificationManager.IMPORTANCE_HIGH));
+        manager.createNotificationChannel(new NotificationChannel(UPDATES,
+                context.getString(R.string.updates_channel), NotificationManager.IMPORTANCE_DEFAULT));
         NotificationChannel status = new NotificationChannel(STATUS,
                 context.getString(R.string.connection_channel), NotificationManager.IMPORTANCE_LOW);
         status.setShowBadge(false);
@@ -98,6 +102,20 @@ public final class ApprovalService extends Service {
         prefs.edit().putStringSet(SEEN, pending).apply();
     }
 
+    // At most one alert per conversation. Neither the message nor the sender is copied.
+    private void showActivity(String destination) {
+        if (manager.getNotificationChannel(UPDATES).getImportance() == NotificationManager.IMPORTANCE_NONE) return;
+        Intent open = new Intent(this, MainActivity.class).setAction(ACTIVITY).setIdentifier(destination);
+        manager.notify(destination, UPDATE_ID, new Notification.Builder(this, UPDATES)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(getString("routines".equals(destination) ? R.string.routine_blocked : R.string.direct_reply))
+                .setContentText(getString(R.string.open_update))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setAutoCancel(true).setOnlyAlertOnce(true)
+                .setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
+                .build());
+    }
+
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -106,7 +124,10 @@ public final class ApprovalService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (worker != null) return START_NOT_STICKY;
+        String sealed = prefs.getString(KEY_SECRET, "");
+        if (worker != null && worker.isAlive() && sealed.equals(session)) return START_STICKY;
+        if (worker != null) worker.interrupt();
+        session = sealed;
         manager = getSystemService(NotificationManager.class);
         try {
             startForeground(STATUS_ID, status(R.string.connection_start));
@@ -115,10 +136,9 @@ public final class ApprovalService extends Service {
             return START_NOT_STICKY;
         }
         String origin = prefs.getString(KEY_URL, "");
-        String sealed = prefs.getString(KEY_SECRET, "");
         worker = new Thread(() -> watch(origin, sealed), "CrewBot approvals");
         worker.start();
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
 
     // Only the current worker can post or cancel. Pairing another host invalidates old callbacks.
@@ -142,6 +162,7 @@ public final class ApprovalService extends Service {
         }
         class Listener implements ApprovalFeed.Listener {
             int delay = 1;
+            long cursor = prefs.getLong(CURSOR, -1);
             @Override public void connected(Set<String> pending) {
                 delay = 1;
                 update(source, sealed, () -> {
@@ -150,14 +171,19 @@ public final class ApprovalService extends Service {
                 });
             }
             @Override public void checkpoint(long seq) {
-                if (seq != prefs.getLong(CURSOR, 0))
+                if (seq != cursor) {
+                    cursor = seq;
                     update(source, sealed, () -> prefs.edit().putLong(CURSOR, seq).apply());
+                }
+            }
+            @Override public void activity(String destination) {
+                update(source, sealed, () -> showActivity(destination));
             }
         }
         Listener listener = new Listener();
         while (!source.isInterrupted() && enabled(prefs) && sealed.equals(prefs.getString(KEY_SECRET, ""))) {
             try {
-                feed.listen(prefs.getLong(CURSOR, 0), listener);
+                feed.listen(listener.cursor, listener);
             } catch (ApprovalFeed.Revoked denied) {
                 update(source, sealed, () -> disable(this, prefs));
                 return;

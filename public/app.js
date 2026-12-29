@@ -121,7 +121,7 @@ function loginView(message = "") {
   for (const timer of pendingClear.values()) clearTimeout(timer);
   pendingClear.clear(); blockedSince.clear();
   abortVoice(); // 登出/掉线重登：进行中的通话静默收尾并关浮层
-  for (const key of ["active","review","done"]) $(key+"-count").textContent="—";
+  for (const key of ["active","review","done","other"]) $(key+"-count").textContent="—";
   byId.clear(); drafts.clear(); ledger.clear(); readCursor.clear(); taskActions.clear(); roomCache.clear();
   local.remove("pangdun-drafts"); local.remove("pangdun-pending"); local.remove("pangdun-read-cursor");
   for (const id of ["contacts","groups","messages","pending","tasks","recipient","member-picker","streams","new-chat-bot"]) $(id).replaceChildren();
@@ -140,7 +140,8 @@ function loginView(message = "") {
   $("auth-error").textContent = message;
   stateLine("尚未连接");
   if (!$("auth-dialog").open) $("auth-dialog").showModal();
-  $("auth-token").focus();
+  if(window.crewbotDeviceToken) $("auth-submit").focus();
+  else $("auth-token").focus();
 }
 
 function botLabel(id) { return byId.get(id)?.name || id || "机器人"; }
@@ -953,9 +954,9 @@ function queueCounts() {
     try{
       const {tasks}=await api("/api/work");
       if (session!==epoch || sequence!==countRequest) return;
-      for(const key of ["active","review","done"])$(key+"-count").textContent=String(tasks.filter(t=>Crew.workGroup(t)===key).length);
+      for(const key of ["active","review","done","other"])$(key+"-count").textContent=String(tasks.filter(t=>Crew.workGroup(t)===key).length);
     }catch{
-      if(session===epoch && sequence===countRequest) for(const key of ["active","review","done"])$(key+"-count").textContent="—";
+      if(session===epoch && sequence===countRequest) for(const key of ["active","review","done","other"])$(key+"-count").textContent="—";
     }
   },180);
 }
@@ -1003,8 +1004,16 @@ async function chatStanding(task) {
 }
 
 $("auth-dialog").addEventListener("cancel",(e)=>e.preventDefault());
+if(window.crewbotDeviceToken){
+  const form=$("auth-form");
+  for(const item of form.querySelectorAll("input,label,a")){item.hidden=true;item.disabled=true;}
+  $("auth-title").textContent="重新连接主机";
+  $("auth-help").textContent="检查私网连接。若设备授权失效，请在连接设置重新配对，无需主机口令。";
+  $("auth-submit").textContent="打开连接设置";
+}
 $("auth-form").addEventListener("submit",async (e)=>{
   e.preventDefault(); $("auth-error").textContent="";
+  if(window.crewbotDeviceToken){window.CrewSession?.postMessage("reconnect");return;}
   if (busy) return;
   rememberToken($("auth-token").value.trim()); $("auth-token").value="";
   $("auth-submit").disabled=true;
