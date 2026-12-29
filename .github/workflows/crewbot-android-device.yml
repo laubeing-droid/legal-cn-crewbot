@@ -52,6 +52,10 @@ jobs:
             set +e
             if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null; fi
             if [[ "$status" != 0 ]]; then
+              if [[ "$phase" == device ]]; then
+                progress="$(grep -E '^(PASS|Foreground during launch|Android dialog|Waiting for slow AOSP|Timeout waiting for screen|Visible packages)' "$log" | tail -10 | tr '\r\n%' '   ' | cut -c1-900)"
+                echo "::error title=Android progress::$progress"
+              fi
               detail="$(grep -Eiv 'auth|key|secret|token|password|credential|cookie|certificate|bearer|private' "$log" | tail -16 | tr '\r\n%' '   ' | cut -c1-1800)"
               echo "::error title=Android $phase::exit $status, $accel, free MiB $(df -Pm . | tail -1 | awk '{print $4}'). $detail"
             fi

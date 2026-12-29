@@ -41,9 +41,16 @@ def wait(check, timeout=145):
 
 def tree():
     file = '/data/local/tmp/crewbot-ui.xml'
-    shell('rm', '-f', file)
-    adb('shell', 'uiautomator', 'dump', file, timeout=140)
-    return ET.fromstring(shell('cat', file))
+    # The bridge returns success with no file during focus transitions.
+    # Every caller polls a fresh tree, including the cold-start ANR handler.
+    try:
+        shell('rm', '-f', file)
+        message = adb('shell', 'uiautomator', 'dump', file, timeout=140)
+        if 'ERROR:' in message:
+            return None
+        return ET.fromstring(shell('cat', file))
+    except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
 
 
 def node(root, name):
@@ -58,7 +65,11 @@ def wait_system_dialog(root):
     button = root.find(".//node[@resource-id='android:id/aerr_wait']")
     heading = next((n.get('text','') for n in root.iter('node')
                     if "responding" in n.get("text","")), '')
-    if button is None or not heading.startswith(('System UI ', 'Quickstep ', 'Launcher3 ')):
+    focus = next((v.strip() for v in shell('dumpsys','window').splitlines() if 'mCurrentFocus=' in v), '')
+    print('Android dialog:',focus,flush=True)
+    assert not (package in focus and 'Responding' in focus), 'CrewBot ANR'
+    os_process = re.search(r'Not Responding: com\.android\.(systemui|launcher3|inputmethod\.latin)([} ]|$)', focus)
+    if button is None or not os_process:
         print('System window controls:', [n.get('resource-id','').split('/')[-1]
               for n in root.iter('node') if n.get('resource-id')], flush=True)
         return False
@@ -74,10 +85,10 @@ def capture(label, name, contains=''):
     def ready():
         global last
         nonlocal retried_mode
-        try:
-            last = tree()
-        except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        ui = tree()
+        if ui is None:
             return False
+        last = ui
         if wait_system_dialog(last):
             return False
         # During first boot Android may still be drawing the launcher when
@@ -138,11 +149,8 @@ def type_into(name, value):
     # Avoid delivering text or BACK to a half-open IME or the launcher.
     tap(name)
     def focused():
-        try:
-            ui = tree()
-        except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            return False
-        if wait_system_dialog(ui):
+        ui = tree()
+        if ui is None or wait_system_dialog(ui):
             return False
         field = node(ui, name)
         if field is None:
@@ -170,7 +178,11 @@ def launch(*args):
         focus = next((line for line in shell('dumpsys','window').splitlines()
                       if 'mCurrentFocus=' in line), '')
         if 'Application Not Responding' in focus or 'Not Responding:' in focus:
-            wait_system_dialog(tree())
+            print('Foreground during launch:',focus,flush=True)
+            assert package not in focus, 'CrewBot ANR'
+            ui = tree()
+            if ui is not None:
+                wait_system_dialog(ui)
         return package+'/' in focus and 'MainActivity' in focus
     wait(visible, 220)
 
