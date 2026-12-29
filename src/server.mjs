@@ -255,6 +255,8 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       if(expected!==revision)throw err(409,'岗位配置有新版本，请重新读取再编辑');
       if(!bot||typeof bot!=='object'||typeof bot.id!=='string'||!Object.keys(bot).every(k=>['id','deleted','name','role','backend','model','primary','notify','auto_run','webSearch','title','avatar','visibility','tools','commands','webhooks','mcp','browser','voice',...privateKeys].includes(k)))throw err(400,'岗位字段无效；密钥正文不可写入');
       const previous=clean.find(x=>x.id===bot.id);
+      // 删除岗位后其历史私聊仍保留。新建岗位不能沿用旧身份读到原有记忆和工作区。
+      if(!previous&&!bot.deleted&&core.getRoom("dm:"+bot.id))throw err(409,"该编号曾经使用过。请换一个编号，避免混用历史消息和记忆。");
       let next;
       if(bot.deleted===true){
         if(!previous)throw err(404,'岗位不存在');

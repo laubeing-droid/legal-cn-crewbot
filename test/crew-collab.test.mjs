@@ -191,3 +191,17 @@ test('T2 一句话安排例程须审批，提交后仍暂停，重启同号不�
  const rows=(await f.req('/api/routines'))[1].routines;
  assert.deepEqual(rows.map(r=>[r.title,r.intervalMinutes,r.botId,r.enabled]),[['日报',1440,'a7',false]]);
 });
+
+test('停用语音、删除后重启，新岗位不能继承已删除同事的历史和记忆',async t=>{
+ const f=await setup(t);
+ let revision=0;
+ const update=bot=>f.req('/api/bots',{revision:revision++,bot});
+ assert.equal((await update({id:'x9',voice:{provider:'doubao-realtime'}}))[0],200);
+ const [code,data]=await update({id:'x9',voice:null});
+ assert.equal(code,200);
+ assert.equal(data.bots.find(b=>b.id==='x9').voice,undefined);
+ assert.equal((await update({id:'x9',deleted:true}))[0],200);
+ await f.restart();
+ assert.equal((await update({id:'x9',name:'另一位同事'}))[0],409);
+ assert.equal((await f.req('/api/bots',{revision:3,bot:{id:'x10',name:'另一位同事'}}))[0],200);
+});
