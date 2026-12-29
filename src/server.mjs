@@ -380,6 +380,8 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       if(ev.topic==='message.created'||ev.topic==='routine.blocked'){
         const botId=ev.payload.botId??routines?.botIdFor(ev.payload.routineId);
         if(!clean.find(b=>b.id===botId)?.notify)return;
+        // 不嵌套发布，保证同一事件流的序号按次序到达。
+        queueMicrotask(()=>{if(!closed)bus.emit('notify.available',{kind:note.kind,roomId:note.roomId??null});});
       }
       // 信封契约：只有 kind/title/body/deepLink 四个字段；roomId 只进本地记的事件。
       // 经 Promise 转换调用：pushSealed 同步抛错也不得打断事件总线（发送路径共用此总线）。
@@ -573,6 +575,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         if(req.method==='GET'&&p==='/api/work'){
           const room=u.searchParams.get('room');
           if(room&&!core.getRoom(room))throw err(404,'会话不存在');
+          if(u.searchParams.get('pending')==='1')return json(200,{tasks:crew.pendingReviews(room)});
           return json(200,{tasks:crew.recent(room)});
         }
         if(req.method==='POST'&&p==='/api/work'){
@@ -591,6 +594,13 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           const wanted=decodeURIComponent(workArtifact[2]);
           const name=wanted.split('/').at(-1);
           const disposition="attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_').replace(/["\\]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name);
+          if(job.verification.verifiedArtifacts.some(a=>a.path===wanted)){
+            const data=crew.artifact(id,wanted);
+            if(!data)throw err(409,'无法核验原交付版本，请在本机检查留存文件。');
+            res.writeHead(200,{'content-type':'application/octet-stream','content-length':data.length,'content-disposition':disposition,'cache-control':'no-store'});
+            return res.end(data);
+          }
+          if(!owner)throw err(403,'手机仅可领取该任务已核验的交付文件');
           return await streamWorkArtifact(res,join(workspaces,job.botId),wanted,disposition);
         }
         const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|approval\/renew|events|stop|resume))?$/.exec(p);

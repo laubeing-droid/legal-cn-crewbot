@@ -366,3 +366,16 @@ test('附件路由：stage 201 带元信息、下载同一安全口径、越界�
   const big = await status('POST', '/api/attachments/stage', { req: reqOf({ name: 'big.bin', dataBase64: Buffer.alloc(ATTACHMENT_MAX + 1024).toString('base64') }) });
   assert.equal(big.status, 413);
 });
+
+test('带全角括号、标点及超长中文的附件可提交并取回',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'attachment-name-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  for(const name of ['报告（修订）.pdf','原样 & 进度 (2) +1.txt','中文'.repeat(70)+'.docx']){
+    const staged=stage(dir,'chief',name,Buffer.from('内容'));
+    const meta=commit(dir,staged.stagedId,'ticket');
+    const file=resolveAttachmentPath(dir,'ticket',meta.path.split('/')[1]);
+    assert.ok(Buffer.byteLength(file.name)<=255);
+    assert.equal(file.size,6);
+    assert.ok(file.name.endsWith(name.slice(name.lastIndexOf('.'))));
+  }
+});

@@ -145,3 +145,13 @@ test('产物下载：超过 64MiB 上限拒绝', async t => {
   assert.equal(refused.status, 400);
   assert.match(refused.body.error ?? '', /超过 64MiB 上限/, '错误消息写明上限');
 });
+
+test('交付后另一个任务修改同名文件，原单下载仍是核验时版本', async t=>{
+  const f=await fixture(t);
+  const {id,done}=await f.runWork('保留首稿');
+  const file=done.verification.verifiedArtifacts[0];
+  await writeFile(join(f.dataDir,'crewbot-workspaces','chief',file.path),'这是另一份工作');
+  const saved=await f.request('/api/work/'+id+'/artifacts/'+encodeURIComponent(file.path));
+  assert.equal(saved.status,200);
+  assert.equal(saved.body,'产物内容第1号：验收交付。\n');
+});

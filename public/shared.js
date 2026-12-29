@@ -372,6 +372,7 @@ if (typeof globalThis.document?.addEventListener === "function") document.addEve
     const link=event.target.closest("a[href]");
     if(!link || link.origin!==location.origin || !/^\/api\/(attachments\/|work\/[^/]+\/artifacts\/)/.test(link.pathname))return;
     event.preventDefault();
+    if(!link.hasAttribute('download') && window.CrewPreview?.postMessage){window.CrewPreview.postMessage(link.href);return;}
     if(window.CrewDownloads?.postMessage){window.CrewDownloads.postMessage(link.href);return;}
     if(link.getAttribute("aria-busy")==="true")return;
     const note=node("span","正在读取文件…","work-muted");note.setAttribute("role","status");

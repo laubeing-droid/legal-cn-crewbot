@@ -19,14 +19,19 @@ const fail = (status, message) => { throw Object.assign(new Error(message), { st
 // 文件名净化：去路径分隔与控制字符、去首尾空白点（Windows 口径）、≤120 字符且保留扩展名。
 export function sanitizeName(raw) {
   if (typeof raw !== 'string' || !raw.trim()) fail(400, '附件名不能为空');
-  let base = raw.replace(/[\\/]+/g, '_').replace(/[\u0000-\u001f]/g, '').trim();
+  let base = raw.toWellFormed().replace(/[\\/<>:"|?*]+/g, '_').replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim();
   base = base.replace(/^[\s.]+/, '').replace(/[\s.]+$/, '');
   if (!base) fail(400, '附件名不能为空');
   let ext = '';
   const dot = base.lastIndexOf('.');
   if (dot > 0 && base.length - dot <= EXT_MAX) ext = base.slice(dot);
-  const body = (ext ? base.slice(0, dot) : base).slice(0, Math.max(1, NAME_MAX - ext.length)) || 'attachment';
-  return (body + ext).slice(0, NAME_MAX);
+  // 预留 UUID 前缀，中文长文件名也不能超出文件系统单段的字节限制。
+  let body = '';
+  for (const symbol of ext ? base.slice(0, dot) : base) {
+    if ((body + symbol + ext).length > NAME_MAX || Buffer.byteLength(body + symbol + ext) > 218) break;
+    body += symbol;
+  }
+  return ((body || 'attachment') + ext).trimEnd().replace(/[. ]+$/g, '');
 }
 
 // 暂存：正文按 stagedId 落 attachments/.staging/，文件名只进记档不上盘（盘上无用户可控名）。
@@ -69,7 +74,7 @@ export function commit(dataDir, stagedId, ticketId) {
 export function resolveAttachmentPath(dataDir, ticketId, name) {
   if (typeof ticketId !== 'string' || !ID_OK.test(ticketId)) fail(400, '工单编号无效');
   if (typeof name !== 'string' || name.includes('/') || name.includes('\\') || name.length > 160 ||
-      !/^[-\p{L}\p{N}_][-\p{L}\p{N}_. ]*$/u.test(name) || /[ .]$/.test(name) ||
+      !/^[-\p{L}\p{N}_]/u.test(name) || /[<>:"|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name) || /[ .]$/.test(name) ||
       /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) fail(400, '附件名包含不允许的字符');
   const root = join(dataDir, 'attachments', ticketId);
   let rootSt;

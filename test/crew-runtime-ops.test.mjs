@@ -134,3 +134,22 @@ test('read timeouts are bounded; roster edits block original configuration',asyn
  c.replaceRoster([{...chief,maxOutputTokens:999}]);
  await state(c,b.id,'blocked');
 });
+
+test('停手随即关机也不重排，手动续办保留原单',async t=>{
+ let calls=0;
+ const {boot}=await fixture(t,{model:async()=>++calls===1?new Promise(()=>{}):{text:'本人续办'}});
+ let c=boot();
+ const {id}=submit(c,'shutdown-while-pausing');
+ await until(()=>calls===1);
+ c.stop(id);
+ await c.close();
+ c=boot();
+ assert.equal(c.get(id).state,'failed');
+ assert.equal(c.get(id).plan.at(-1).state,'blocked');
+ assert.equal(calls,1);
+ assert.equal(c.findRequest('shutdown-while-pausing').id,id);
+ c.resume(id,{confirm:true});
+ assert.equal((await state(c,id,'completed')).result,'本人续办');
+ assert.equal(calls,2);
+ checkChain(c.events(id));
+});

@@ -49,6 +49,10 @@ CREATE INDEX IF NOT EXISTS ticket_links_to ON ticket_links(to_id,relation);
 // approvals/standing_grants/message_outbox/app_events/chat_summaries are new ledger tables (A4/W2).
 // crew_memory / crew_routines / crew_routine_runs / crew_team keep their names, same file.
 export const LEDGER_DDL = TICKETS_DDL + `
+CREATE TABLE IF NOT EXISTS work_deliveries(
+ ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE, path TEXT NOT NULL,
+ content TEXT NOT NULL, PRIMARY KEY(ticket_id,path)
+);
 CREATE TABLE IF NOT EXISTS runtime_owner(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), pid INTEGER NOT NULL, nonce TEXT NOT NULL
 );

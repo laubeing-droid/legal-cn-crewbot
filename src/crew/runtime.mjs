@@ -112,9 +112,24 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   if(plan.length&&plan.at(-1)?.state==='running')plan.at(-1).state=state;
   db.prepare('UPDATE tickets SET plan=?,updated_at=? WHERE id=?').run(enc(plan),time(),id);
  };
- // A1 启动反转：running 不再一律中断。非写入或未发起的写入照旧自动续跑；
- // 只有「写入已发起、结果不明」的卡点转 blocked(mutation_uncertain) 等人工查实。
- // 事件必须等本事务提交后再发（events 用独立连接，事务内发会被写锁卡死）。
+ // 正常退出和进程崩溃都从同一份断点恢复。用户已点停手的任务不能重排。
+ function recoverRunning(reason,events){
+  for(const r of db.prepare("SELECT * FROM tickets WHERE kind IN ('work','routine','team') AND state='running'").all()){
+   const p=readPending(r);
+   const unknown=p?.attemptedAt&&isWriteAction(p.call.name);
+   const paused=r.block_reason==='stop_requested';
+   const state=unknown?'blocked':paused?'failed':'queued';
+   const blockReason=unknown?'mutation_uncertain':null;
+   const error=unknown?uncertainNote:paused?pausedNote:null;
+   if(unknown&&p.approvalId)markApproval(p.approvalId,{used_at:time()});
+   finishStep(r.id,'blocked');
+   db.prepare('UPDATE tickets SET state=?,error=?,block_reason=?,updated_at=? WHERE id=?').run(state,error,blockReason,time(),r.id);
+   if(unknown)append(r.id,'task.blocked',{reason:blockReason,automaticRetry:false});
+   else if(paused)append(r.id,'task.stopped',{by:'local_owner',step:r.step,automaticRetry:false});
+   else append(r.id,'task.requeued',{reason,automatic:true});
+   events.push(['task.state',{taskId:r.id,botId:r.bot_id,roomId:r.room_id??null,state,...(blockReason?{blockReason}:{})}]);
+  }
+ }
  const startup=[];
  tx(()=>{
   for(const r of db.prepare("SELECT * FROM tickets WHERE kind IN ('work','routine','team') AND state='awaiting_approval' AND pending IS NOT NULL").all()){
@@ -128,18 +143,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    append(r.id,'approval.reissued',{approvalId:p.approvalId,argHash:p.argHash,reason:'按单次审批标识重新绑定；旧确认作废'});
    startup.push(['approval.required',{taskId:r.id,botId:r.bot_id,roomId:r.room_id??null,approvalId:p.approvalId,argHash:p.argHash,name:p.call.name,path:p.call.args?.path??null}]);
   }
-  for(const r of db.prepare(`SELECT * FROM tickets WHERE kind IN ('work','routine','team') AND state IN ('running','stopping')`).all()){
-   const p=readPending(r);
-   if(p&&isWriteAction(p.call.name)&&p.attemptedAt){
-    db.prepare("UPDATE tickets SET state='blocked',block_reason='mutation_uncertain',error=?,updated_at=? WHERE id=?").run(uncertainNote,time(),r.id);
-    append(r.id,'task.blocked',{reason:'mutation_uncertain',automaticRetry:false});
-    startup.push(['task.state',{taskId:r.id,botId:r.bot_id,roomId:r.room_id??null,state:'blocked',blockReason:'mutation_uncertain'}]);
-   }else{
-    db.prepare("UPDATE tickets SET state='queued',error=NULL,block_reason=NULL,updated_at=? WHERE id=?").run(time(),r.id);
-    append(r.id,'task.requeued',{reason:'service_restart',automatic:true});
-    startup.push(['task.state',{taskId:r.id,botId:r.bot_id,roomId:r.room_id??null,state:'queued'}]);
-   }
-  }
+  recoverRunning('service_restart',startup);
  });
  for(const [topic,payload] of startup)emit(topic,payload);
  const kindOf=requestId=>requestId.startsWith('team:')?'team':requestId.startsWith('routine:')?'routine':'work';
@@ -282,7 +286,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    const r=row(id);if(!r)fail(404,'找不到任务');
    if(!['queued','running','awaiting_approval'].includes(r.state))return statusRow(r);
    if(r.state==='running'){
-    // 运行中的任务保持 running；中断落地后按暂停收尾。
+    db.prepare("UPDATE tickets SET block_reason='stop_requested',updated_at=? WHERE id=?").run(time(),id);
     append(id,'task.stopping',{by:'local_owner',step:r.step,automaticRetry:false,pendingWrite:isWriteAction(readPending(r)?.call?.name)});
     return statusRow(r);
    }
@@ -322,6 +326,26 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   return db.prepare('SELECT * FROM crew_events WHERE task_id=? AND seq>? ORDER BY seq LIMIT ?')
    .all(id,Math.max(0,after||0),limit).map(r=>({seq:r.seq,taskId:r.task_id,botId:r.bot_id,time:r.time,event:r.event,payload:decode(r.payload),prev:r.prev,hash:r.hash}));
  }
+ function findRequest(requestId){
+  if(typeof requestId!=='string')return null;
+  return view(db.prepare("SELECT * FROM tickets WHERE request_id=? AND kind IN ('work','routine','team')").get(requestId));
+ }
+ // 按工单核验，不读取工作区内后来覆盖的同名文件。旧工单尽量从保留的原调用恢复。
+ function artifact(id,path){
+  const r=row(id);
+  if(!r)return null;
+  const items=decode(r.items);
+  const receipt=items.findLast(i=>i.kind==='result'&&i.verification==='artifact_readback'&&i.output.path===path);
+  if(!receipt)return null;
+  let content=db.prepare('SELECT content FROM work_deliveries WHERE ticket_id=? AND path=?').get(id,path)?.content;
+  if(content==null)content=items.findLast(i=>i.kind==='call'&&i.call.id===receipt.callId&&fileWrites.includes(i.call.name)&&i.call.args.path===path)?.call.args.content;
+  if(typeof content!=='string'||sha256(content)!==receipt.output.sha256||Buffer.byteLength(content)!==receipt.output.bytes)return null;
+  return Buffer.from(content);
+ }
+ function pendingReviews(roomId){
+  return db.prepare("SELECT id,json_extract(pending,'$.approvalId') AS approvalId FROM tickets WHERE kind IN ('work','routine','team') AND state='awaiting_approval' AND (? IS NULL OR room_id=?) ORDER BY rowid DESC")
+   .all(roomId??null,roomId??null).map(({id,approvalId})=>({id,state:'awaiting_approval',approval:{approvalId}}));
+ }
  function recent(roomId){
    // 不让近期大量已结案记录挤走仍待处理的工单。
    const scope = "kind IN ('work','routine','team')" + (roomId ? ' AND room_id=?' : '');
@@ -344,7 +368,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    void run(r.id,bot,ac.signal).catch(error=>{
      if(closed)return;
      const cur=row(r.id);
-     if(!['running'].includes(cur.state))return;
+     if(cur.state!=='running')return;
      const p=readPending(cur);
      if(p&&isWriteAction(p.call.name)&&p.attemptedAt)settle(r.id,'blocked','mutation_uncertain',uncertainNote);
      else if(ac.signal.aborted)settle(r.id,'failed',null,pausedNote);
@@ -355,6 +379,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
  }
  function settle(id,state,blockReason,error,before){tx(()=>{
   before?.();
+  if(state==='failed'||state==='blocked')finishStep(id,'blocked');
   db.prepare('UPDATE tickets SET state=?,block_reason=?,error=?,updated_at=? WHERE id=?').run(state,blockReason??null,error??null,time(),id);
   append(id,'task.'+state,{error:error??null,blockReason:blockReason??null});
  });
@@ -472,6 +497,9 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   tx(()=>{
    finishStep(id,'done');
    db.prepare('UPDATE tickets SET items=?,pending=NULL,updated_at=? WHERE id=?').run(enc(items),time(),id);
+   if(evidence==='artifact_readback'){
+    db.prepare('INSERT INTO work_deliveries(ticket_id,path,content) VALUES(?,?,?) ON CONFLICT(ticket_id,path) DO UPDATE SET content=excluded.content').run(id,output.path,call.args.content);
+   }
    // 一次性动作成功交付即用掉该批准。
    if(p.approvalId&&!approvalRow(p.approvalId)?.used_at)markApproval(p.approvalId,{used_at:time()});
    const logged=Object.fromEntries(['path','bytes','sha256','created','edited','deleted','verified','exitCode','status','action','isError','truncated','delivered','id','enabled'].filter(k=>output[k]!==undefined).map(k=>[k,output[k]]));
@@ -692,24 +720,11 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   if(closed)return;
   closed=true;clearImmediate(ticker);
   const closing=[];
-  tx(()=>{
-   for(const r of db.prepare(`SELECT * FROM tickets WHERE kind IN ('work','routine','team') AND state IN ('running','stopping')`).all()){
-    const p=readPending(r);
-    if(p&&isWriteAction(p.call?.name)&&p.attemptedAt){
-     db.prepare("UPDATE tickets SET state='blocked',block_reason='mutation_uncertain',error=?,updated_at=? WHERE id=?").run(uncertainNote,time(),r.id);
-     append(r.id,'task.blocked',{reason:'mutation_uncertain',automaticRetry:false});
-     closing.push(['task.state',{taskId:r.id,botId:r.bot_id,roomId:r.room_id??null,state:'blocked',blockReason:'mutation_uncertain'}]);
-    }else{
-     db.prepare("UPDATE tickets SET state='queued',error=NULL,block_reason=NULL,updated_at=? WHERE id=?").run(time(),r.id);
-     append(r.id,'task.requeued',{reason:'service_stop',automatic:true});
-     closing.push(['task.state',{taskId:r.id,botId:r.bot_id,roomId:r.room_id??null,state:'queued'}]);
-    }
-   }
-  });
+  tx(()=>recoverRunning('service_stop',closing));
   for(const [topic,payload] of closing)emit(topic,payload);
   for(const ac of live.values())ac.abort();
   db.close();
  }
  schedule();
- return {submit,approve,renew,revoke,stop,resume,events,recent,get:id=>view(row(id)),replaceRoster,close};
+ return {submit,approve,renew,revoke,stop,resume,events,recent,pendingReviews,findRequest,artifact,get:id=>view(row(id)),replaceRoster,close};
 }
