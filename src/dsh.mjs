@@ -18,7 +18,8 @@ const inside = (root, child) => {
 const absolute = (p) => typeof p === 'string' && path.isAbsolute(p) && !INVALID_PATH.test(p);
 const interrupted = () => new DOMException('DSH 已停止等待；本地进程已退出，远端调用可能已发生。', 'AbortError');
 const permissionRoot = (dir) => path.join(dir, '*');
-const BWRAP_VERSION = '0.2.2-rc.5';
+const LEGACY_VERSION = '0.2.2-rc.5';
+const DSH_VERSION = '0.4.0-rc.2';
 // Exact names from the installed rc.5 dsh-base composition. Remove all
 // model-facing tool registrations. Retain core tool registry and executor.
 const DISABLE = [
@@ -29,8 +30,15 @@ const DISABLE = [
   'subagent-fork-in-process', 'ptc-runtime', 'workflow-ptc', 'web', 'web-search-deepseek',
   'web-deepseek-api', 'web-fetch-http', 'otel', 'session-telemetry-otel', 'session-title-llm', 'llm-retry',
 ];
-const PATCH = DISABLE.map((name) => '- id: ' + name + '\n  disabled: true\n').join('');
-
+// RC2 changed the base composition. Never apply a partial set of old rows
+// to a newer release or silently reuse a different version's policy file.
+function textPolicy(version) {
+  const rows = version === LEGACY_VERSION ? DISABLE : [
+    ...DISABLE.filter(id=>!['tool-working-directory','tool-workflow','workflow-ptc'].includes(id)),
+    'plan-mode','mcp-resources',
+  ];
+  return rows.map((name) => '- id: ' + name + '\n  disabled: true\n').join('');
+}
 
 async function childDir(root, ...segments) {
   const dir = path.join(root, ...segments);
@@ -102,12 +110,13 @@ async function paths(env, bot) {
   const mode = env.PANGDUN_DSH_ISOLATION;
   if (mode != null && mode !== 'linux-bwrap') throw problem('DSH 隔离模式未知。');
   if (mode === 'linux-bwrap') {
-    if (process.platform !== 'linux' || metadata.version !== BWRAP_VERSION) {
-      throw problem('此 DSH 隔离执行模式只适配 Linux 和指定的 0.2.2-rc.5。');
+    if (process.platform !== 'linux' || ![DSH_VERSION, LEGACY_VERSION].includes(metadata.version)) {
+      throw problem('此 DSH 隔离执行模式只适配 Linux 和指定的 0.4.0-rc.2 或 0.2.2-rc.5。');
     }
     const bwrap = '/usr/bin/bwrap';
     if (!(await stat(bwrap)).isFile()) throw problem('DSH 缺少 Linux 隔离执行器。');
-    const policy = path.join(work, '.pangdun-text-policy.yml');
+    const PATCH = textPolicy(metadata.version);
+    const policy = path.join(work, metadata.version === LEGACY_VERSION ? '.pangdun-text-policy.yml' : '.pangdun-text-policy-0.4.0-rc.2.yml');
     try { await writeFile(policy, PATCH, { flag: 'wx', mode: 0o600 }); }
     catch (error) { if (error?.code !== 'EEXIST') throw error; }
     if (await realpath(policy) !== policy || (await stat(policy)).size !== Buffer.byteLength(PATCH) ||
@@ -143,7 +152,7 @@ async function paths(env, bot) {
     ];
     return { command: bwrap, args: argv, work, childEnv: sandboxEnv };
   }
-  if (metadata.version === BWRAP_VERSION) {
+  if ([DSH_VERSION, LEGACY_VERSION].includes(metadata.version)) {
     throw problem('实际 DSH 版本需要 Linux 隔离执行模式；本机请先用直连 API。');
   }
   // Conservative fallback, intentionally never enables native addons or

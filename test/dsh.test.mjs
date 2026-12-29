@@ -106,7 +106,7 @@ test('DSH refuses linked bot state directory before launching', {skip:process.pl
   await assert.rejects(runDsh({bot,text:'hello',env}), /符号链接/u);
 });
 
-test('optional real DSH rc.5 completes a loopback-only synthetic model turn', {
+test('optional real DSH 0.4.0 RC2 completes a loopback-only synthetic model turn', {
   skip: !process.env.PANGDUN_TEST_DSH_ROOT || process.platform !== 'linux',
 }, async (t) => {
   const { createServer } = await import('node:http');
@@ -143,7 +143,7 @@ test('optional real DSH rc.5 completes a loopback-only synthetic model turn', {
   const env = {
     PANGDUN_DSH_ENABLE:'1',PANGDUN_DSH_ISOLATION:'linux-bwrap',
     PANGDUN_DSH_SANDBOX:root,PANGDUN_DSH_PACKAGE:path.join(root,'install','node_modules','@deepseek-ai','dsh'),
-    PANGDUN_DSH_VERSION:'0.2.2-rc.5',DSH_TEST_KEY:'synthetic_key',
+    PANGDUN_DSH_VERSION:'0.4.0-rc.2',DSH_TEST_KEY:'synthetic_key',
     PANGDUN_DSH_LOOPBACK_BASE_URL:'http://127.0.0.1:'+server.address().port,
   };
   const answer = await runDsh({bot:{...bot,id:'synthetic-real'},text:'This is a synthetic loopback-only sample.',
