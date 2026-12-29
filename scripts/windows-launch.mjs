@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 assert.equal(process.platform,'win32');
 assert.equal(process.env.GITHUB_ACTIONS,'true','只在临时 CI 账户运行');
 const cwd=resolve(process.argv[2]);
-const {vault,stop}=await import(pathToFileURL(join(cwd,'windows','vault.mjs')));
+const {stop}=await import(pathToFileURL(join(cwd,'windows','service.mjs')));
+const {vault}=await import(pathToFileURL(join(cwd,'windows','vault.mjs')));
 const base=await mkdtemp(join(tmpdir(),'CrewBot CI '));
 const home=join(base,'CrewBot','demo');
 function run(file,answers){
