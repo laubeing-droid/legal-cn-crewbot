@@ -28,13 +28,13 @@
 
 | # | 功能项 | 现势 | 锚 |
 |---|---|---|---|
-| B1 | Android 0.2.0 配对、Keystore、同源下载、麦克风权限、后台服务 | ◆ | [已构建、签名验证及真机复验方法](../mobile/BUILD.md) |
+| B1 | Android 0.2.0-rc.6 配对、Keystore、同源下载、麦克风权限、后台服务 | ◆ | [已构建、签名验证及真机复验方法](../mobile/BUILD.md) |
 | B2 | 加密中继（X25519+ChaCha20-Poly1305、配对、限值、密封推送信箱） | ✔ | test/relay.test.mjs + relay/README.md；**公网部署 ◆** |
 | B3 | 审批独立提醒，例程和普通消息遵循岗位开关。Android 直连还可提醒私聊回复和例程受阻 | ◆ | test/notify-push.test.mjs、mobile/checks/notifications.mjs。系统通知栏待真机验证 |
 | B4 | 独立手机导航、会话、审批卡、交办和文件领取 | ✔ | [触摸视口实测](UI.md)，真机 ◆ |
 | B5 | 断线（自动重连退避 1–60s、45s 停滞看门狗、未送达退回+同编号重发、重启找回会话/草稿/发送账/上次会话） | ✔ | test/sse.test.mjs + test/outbox-ledger.test.mjs（rc.3/4） |
 | B6 | 发送记账（四步账 prepared→queued→sent→delivered；no_ack/失败分态；重发同编号幂等） | ✔ | test/outbox-ledger.test.mjs |
-| B7 | 语音转写、打断、交办、审批、回执和挂断纪要 | ◆ | [本机语音实测](VOICE.md)、test/voice.test.mjs。云端供应商及真人麦克风未验 |
+| B7 | 语音转写、手工纠错、打断与续播、交办、过期后重新提审、回执和挂断纪要 | ◆ | [本机语音实测](VOICE.md)、test/voice.test.mjs。云端供应商及真人麦克风未验 |
 
 ## C. 界面与流程
 
@@ -79,8 +79,10 @@
 |---|---|---|---|
 | T1 | 按岗位隔离，加密版本、来源、纠正和恢复。设备连原主机访问同一本账 | ◆ | test/crew-collab.test.mjs、[记忆操作](UI.md)。不同主机不自动复制个人记忆 |
 | T2 | 自然语言创建暂停例程，检查并批准后由用户另行启用 | ✔ | test/crew-collab.test.mjs T2、test/routine-runs.test.mjs |
-| T3 | Tobs 与宿主 IM 接口接入 Slack、Discord、飞书、QQ、微信 | ◆ | [实际来源和绑定流程](TOBS.md)。已运行受控传输，未登录平台 |
-| T4 | Tobs Bot Network 信任、接单、核对后回传纯文本文件或摘要、去重和撤权 | ◆ | integrations/tobs/network.test.mjs。同一云机双进程已验，物理双机、Tailnet 和 Connect 未验 |
+| T3 | Tobs 与宿主 IM 接口接入 Slack、Discord、飞书、QQ、微信 | ◆ | [绑定和恢复](IM.md)。已实装与移除官方提供方，检查掉线、换号、回执不明，未登录平台 |
+| T4 | Tobs Bot Network 信任、接单、20 MiB 随单文件、领取与断点续传、核对后交付、去重和撤权 | ◆ | integrations/tobs/network.test.mjs。[隔离容器文件](evidence/isolated-files.txt)及[真实推理与复核](evidence/isolated-model.txt)已验，物理双机、Tailnet 和 Connect 未验 |
 | T5 | 总管查看全员状态、用量和任务，区分文字与文件 | ✔ | public/overview.js、[浏览器实测](UI.md) |
 | T6 | 名称、称谓、可见性和自选头像。未引入像素体系 | ◆ | public/bots.js。未实现头像描述生成。已参考 Juscite 浅色规范，未分发其素材 |
 | T7 | DSH RC2 Web 安装、具名注册、鉴权、交办、查单、禁用和移除 | ✔ | [宿主测试](DSH.md)、[本地模型](LOCAL-MODEL.md)。未改动 Juscite |
+| T8 | 写入后遇到模型连接失败时同单恢复，已发送但丢失回执时不自动重发 | ✔ | test/model-reconnect.test.mjs |
+| T9 | 登录后启动、服务异常重启、查看状态与关闭 | ◆ | [Windows 启动](WINDOWS.md)，CI 在临时目录实际运行登录启动项。用户注销、重登和系统重启未验 |

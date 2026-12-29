@@ -1,0 +1,4 @@
+Private LAN, separate storage, no mounts: http://172.18.0.2:8767 http://172.18.0.3:8767
+Qwen3-1.7B read incoming-ac12d76a1ca418c0af0c99a30c63d0ca.txt and requested receipt.txt. Same ticket and approval after SIGKILL: 6cbf6bfd-e720-44b1-b2e0-2a4d4b4b465f
+Observed tool calls: [('read_file', 'incoming-ac12d76a1ca418c0af0c99a30c63d0ca.txt'), ('create_file', 'receipt.txt')]
+PASS: input b'Delivery reference: 70114\nDestination: Shanghai\n' output receipt.txt 70114 sha256:3bd8c19bdc36ab97d83deddc5794ad71c4f2cdeb2445472dd5b24df28e85f721

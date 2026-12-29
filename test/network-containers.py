@@ -1,5 +1,5 @@
 """Isolated private bridge. Requires Docker, Node 26 dependencies and the imported fixture generators."""
-import io, json, secrets, hashlib, subprocess, time, uuid, base64
+import os, sys, io, json, secrets, hashlib, subprocess, time, uuid, base64
 from pathlib import Path
 from urllib.parse import quote
 from contextlib import ExitStack
@@ -14,6 +14,36 @@ IMAGE="node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4
 def docker(*args):
     return subprocess.check_output(['docker',*args],text=True).strip()
 
+def local_model(cid):
+    # Ubuntu x64 loader and matching dependencies in the minimal Node image.
+    cache=Path(os.environ['CREWBOT_LLM_CACHE']).resolve()
+    runtime='llama-b13801-bin-ubuntu-x64.tar.gz'
+    weights='Qwen3-1.7B-Q4_K_M.gguf'
+    for file,sha in [(runtime,'55a4deab44cd11f9543c1f081e48155137dcc11d4a887116a86aa85b0e85b48f'),
+                     (weights,'670a3c9f67783b7323c11c51a9ceebfaa1e67273111ce949cf2dee0437de1894')]:
+        with (cache/file).open('rb') as f:assert hashlib.file_digest(f,'sha256').hexdigest()==sha
+    def copy(folder,*names):
+        with subprocess.Popen(['tar','-chf','-',*names],cwd=folder,stdout=subprocess.PIPE) as archive:
+            subprocess.run(['docker','exec','-i',cid,'tar','-xf','-','-C','/tmp'],stdin=archive.stdout,check=True)
+            assert archive.wait()==0
+    copy(cache,runtime,weights)
+    copy('/lib/x86_64-linux-gnu','ld-linux-x86-64.so.2','libstdc++.so.6','libgcc_s.so.1','libc.so.6',
+         'libm.so.6','libssl.so.3','libcrypto.so.3','libgomp.so.1','libz.so.1')
+    docker('exec','-w','/tmp',cid,'tar','-xzf',runtime)
+    process=subprocess.Popen(['docker','exec','-w','/tmp/llama-b13801',cid,'/tmp/ld-linux-x86-64.so.2','--library-path','/tmp:/tmp/llama-b13801',
+           './llama-server','-m','/tmp/'+weights,'-a','Qwen3-1.7B','--host','127.0.0.1','--port','19895',
+           '--no-webui','-c','8192','-t','3','-np','1','--temp','0','--seed','42','--reasoning','off','--jinja','--log-disable'])
+    time.sleep(1)
+    assert process.poll() is None
+    docker('exec',cid,'node','--input-type=module','-e', '''
+      for(let i=0;i<100;i++){
+        if(await fetch('http://127.0.0.1:19895/health').then(r=>r.ok,()=>false))process.exit(0);
+        await new Promise(resolve=>setTimeout(resolve,250));
+      }
+      process.exit(1);
+    ''')
+    return 'Qwen3-1.7B'
+
 def host(stack,bridge,name):
     cid=docker('run','-d','--user','node','--cap-drop','ALL','--network',bridge,IMAGE,'sleep','900')
     stack.callback(docker,'rm','-f',cid)
@@ -23,7 +53,8 @@ def host(stack,bridge,name):
            'integrations/tobs/node_modules/zod']+[str(f.relative_to(ROOT)) for f in (ROOT/'integrations/tobs').glob('*.mjs')]
     archive=subprocess.check_output(['tar','-cf','-',*files],cwd=ROOT)
     subprocess.run(['docker','exec','-i',cid,'tar','-xf','-','-C','/tmp'],input=archive,check=True)
-    pipe=subprocess.Popen(['docker','exec','-i','-w','/tmp',cid,'node','test/network-container.mjs',name],
+    model=[local_model(cid)] if name=='office' and '--model' in sys.argv else []
+    pipe=subprocess.Popen(['docker','exec','-i','-w','/tmp',cid,'node','test/network-container.mjs',name,*model],
                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     stack.callback(pipe.stdin.close)
     def api(action=None,**params):
@@ -50,8 +81,8 @@ def samples():
     yield '汇报.pptx',slides.getvalue()
     yield '长文本.txt',('本周工作记录\n'*18000+uuid.uuid4().hex).encode()
 
-def send(name,data):
-    req=dict(action='send',host=office['hostId'],bot='chief',peer='math',body='请核对并回传 '+name,requestId=uuid.uuid4().hex)
+def send(name,data,goal=None):
+    req=dict(action='send',host=office['hostId'],bot='chief',peer='math',body=goal or '请核对并回传 '+name,requestId=uuid.uuid4().hex)
     file=dict(name=name,data=base64.b64encode(data).decode())
     sent=left(req,file=file)['messages'][0]
     assert sent['state']=='sent'
@@ -74,6 +105,40 @@ with ExitStack() as stack:
     print('Private LAN, separate storage, no mounts:',home['origin'],office['origin'],flush=True)
     left(dict(action='admit',peer=office));right(dict(action='admit',peer=home))
     left(dict(action='refresh'))
+    if '--model' in sys.argv:
+        code=str(10000+secrets.randbelow(90000))
+        data=('Delivery reference: '+code+'\nDestination: Shanghai\n').encode()
+        sent,msg=send('dispatch.txt',data,'请读取随单文本，把里面的五位交付编号单独写入 receipt.txt。文件中只写五位数字，不加其他内容。')
+        accepted=right(dict(action='accept',id=msg['id'],acceptHash=msg['attachment']['hash'],requireArtifact=True))['messages'][0]
+        path='/api/work/'+accepted['task']
+        def settled():
+            for _ in range(600):
+                item=right(path=path)
+                if item['state'] not in ('queued','running'):return item
+                time.sleep(.25)
+            raise TimeoutError('Task did not settle')
+        item=settled()
+        call=item.get('approval')
+        assert call and call['call']['name']=='create_file' and call['call']['args']==dict(path='receipt.txt',content=code),item
+        right(dict(action='restart'))
+        assert right(path=path)['approval']==call
+        print('Qwen3-1.7B read',accepted['workspaceName'],'and requested receipt.txt. Same ticket and approval after SIGKILL:',item['id'])
+        right(dict(allow=True,approvalId=call['approvalId'],argHash=call['argHash']),path=path+'/approval',asDevice=True)
+        result=settled()
+        assert result['state']=='completed',result
+        calls=[e['payload'] for e in right(path=path+'/events') if e['event']=='tool.call']
+        assert any(c['name']=='read_file' and c['path']==accepted['workspaceName'] for c in calls)
+        assert sum(c['name']=='create_file' for c in calls)==1
+        print('Observed tool calls:',[(c['name'],c['path']) for c in calls])
+        artifact,=result['verification']['verifiedArtifacts']
+        right(dict(action='reply',id=msg['id'],body=result['result'],requestId=uuid.uuid4().hex,transfer=True,artifact=artifact))
+        arrived=left()['messages'][0]
+        assert arrived['state']=='result' and arrived['parent']==sent['id']
+        left(dict(action='collect',id=arrived['id']),asDevice=True)
+        final=left(path=url(arrived),download=True,asDevice=True)
+        assert final==dict(hash='sha256:'+hashlib.sha256(code.encode()).hexdigest(),size=5)
+        print('PASS: input',repr(data),'output receipt.txt',code,final['hash'])
+        sys.exit(0)
     for index,(name,data) in enumerate(samples()):
         sent,msg=send(name,data)
         file=msg['attachment']

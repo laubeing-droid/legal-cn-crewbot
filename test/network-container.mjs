@@ -13,10 +13,18 @@ const address=Object.values(networkInterfaces()).flat().find(a=>!a.internal&&a.f
 const token=randomUUID(),name=process.argv[2],home='/tmp/net';
 await mkdir(home,{mode:0o700});
 await writeFile(home+'/settings.json',JSON.stringify({name,address,publish:['chief','math']}));
+const model=process.argv[3];
+if(model){
+  await writeFile(home+'/bots.json',JSON.stringify([{
+    id:'math',primary:true,name:'文员',role:'You are an assistant that uses tools to review files and create documents.',
+    backend:'api',protocol:'chat',model,baseUrl:'http://127.0.0.1:19895/v1',
+    maxOutputTokens:512,tools:['read_file','create_file']
+  }]));
+}
 let cli;
 async function start(){
   cli=spawn(process.execPath,['src/cli.mjs'],{env:{PATH:process.env.PATH,PANGDUN_TOKEN:token,
-    PANGDUN_SYNTHETIC:'1',PANGDUN_DATA:'/tmp/team',CREWBOT_TOBS_HOME:home},stdio:['ignore','pipe','inherit']});
+    ...(model?{PANGDUN_BOTS:home+'/bots.json'}:{PANGDUN_SYNTHETIC:'1'}),PANGDUN_DATA:'/tmp/team',CREWBOT_TOBS_HOME:home},stdio:['ignore','pipe','inherit']});
   await once(cli.stdout,'data',{signal:AbortSignal.timeout(10000)});
 }
 async function stop(){
@@ -57,6 +65,9 @@ async function run({path='/api/network',action,file,from,download,expect=200,int
     const grant=await (await http('/api/devices/redeem',{offer,name:'移动端测试'})).json();
     assert.ok(grant.credential);auth=grant.credential;
   }
+  if(action?.action==='restart'){
+    await stop();await start();return true;
+  }
   if(interrupt){
     const pending=http(path,action).catch(()=>null);
     let found;
@@ -81,6 +92,7 @@ async function run({path='/api/network',action,file,from,download,expect=200,int
     const sum=execFileSync('sha256sum',['/tmp/download'],{encoding:'utf8'}).split(' ')[0];
     return {hash:'sha256:'+sum,size:bytes.length};
   }
+  if(path.endsWith('/events'))return (await response.text()).trim().split('\n').map(row=>JSON.parse(row));
   return response.json();
 }
 await start();

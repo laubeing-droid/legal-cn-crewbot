@@ -87,3 +87,15 @@ python3 integrations/tobs/browser-check.py
 在仓库根目录安装 Tobs 依赖后，用 `CREWBOT_BROWSER=/usr/bin/chromium python3 integrations/tobs/browser-check.py` 复验桌面与配对手机视口。需要 Python Playwright。试用 [手机收件](evidence/file-incoming.png) 和 [桌面取件](evidence/file-returned.png) 所示流程时，确认文件来自预期岗位。
 
 另用安装了 Docker、Pillow、python-docx、openpyxl、python-pptx 和 reportlab 的 Linux 执行 `python3 test/network-containers.py`。需要能运行脚本指定摘要的 Node 26 镜像。两个独立容器只有私有网桥互通，无目录挂载，安装完成后才生成六种文件。合成岗位走接单与审批，回传操作选择承办机实际收到的原件。独立校验原件、岗位工作区和下载件，强停接收端再续传，核验撤权和篡改。[实测记录](evidence/isolated-files.txt) 只证明隔离主机间文件交接和读取权限，不代表模型读懂了文档或已在异地物理设备上验收。
+
+### 从附件提取编号并交回新建文件
+
+另一次使用 [Qwen3-1.7B 的真实工单](evidence/isolated-model.txt)。两端启动后，发件方才生成随机五位数，只写入随单文本。承办端在容器内用 llama.cpp 读取随单资料，提出新建 receipt.txt。检查文件名和完整内容才允许继续。待审时强制结束承办服务，重启后对照原工单、批准编号和参数。由新配对的测试客户端批准，任务仅写入一次。交付与发件端的下载走局域网和独立鉴权，按最初随机数字的散列严格比对。验收客户端用程序模拟配对设备的操作。未测试真人审批速度。
+
+在上述 Docker 环境中另需 Ubuntu x64、Python 3.11+ 与经过散列核验的公开权重。先在独立终端按[模型来源](DESKTOP.md)运行下方第一条，等服务加载后按 Ctrl+C 停止。第二条使用已下载的缓存，将模型装进承办容器，数据目录不挂载。模型判断不符会在批准前停止，保留失败信号。
+
+```sh
+export CREWBOT_LLM_CACHE="$HOME/.cache/crewbot/local-llm"
+CREWBOT_TOOLS_MODEL=Qwen3-1.7B bash scripts/desktop-model.sh
+python3 test/network-containers.py --model
+```
