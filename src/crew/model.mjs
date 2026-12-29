@@ -1,3 +1,4 @@
+import {modelCredentialIssue} from '../provider.mjs';
 import {toolDefinitions} from './workspace.mjs';
 
 export const CREW_MODEL_DRIVER_VERSION = '2.0.0';
@@ -221,6 +222,8 @@ export async function nextModel({bot,items,previousResponseId,env=process.env,fe
   if (bot.keyEnv != null && bot.keyEnv !== '' &&
       (typeof bot.keyEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(bot.keyEnv)))
     fail('configuration','模型密钥引用配置无效。');
+  const issue = modelCredentialIssue(bot.keyEnv, url);
+  if (issue) fail('configuration', issue);
   const key = bot.keyEnv ? env[bot.keyEnv] : undefined;
   if (bot.keyEnv && (typeof key !== 'string' || !key || key.length > 4096 || !/^[!-~]+$/.test(key)))
     fail('configuration','模型密钥未配置。');

@@ -70,7 +70,8 @@ async function main(){
   console.log(synthetic?'体验团队已启动。使用合成答复，无真实模型费用。':'正式团队已启动。调用真实模型将使用所配额度。');
   console.log('在浏览器打开',url);
   console.log('可关闭窗口，服务继续运行。停服请双击「停止服务」。');
-  system('Start-Process -FilePath $env:CREW_URL','',false,{CREW_URL:url});
+  try{system('Start-Process -FilePath $env:CREW_URL','',false,{CREW_URL:url});}
+  catch{console.log('浏览器未能自动打开。请手动打开上方本机地址。');}
   if((await ask('浏览器要求登录？按 Y 复制访问口令，直接回车跳过。仅在本机粘贴，用后清空剪贴板。')).toLowerCase()==='y'){
     system('Set-Clipboard -Value $crewValue',credentials.token);
     console.log('已复制，回到工作台粘贴。');

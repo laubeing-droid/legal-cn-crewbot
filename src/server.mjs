@@ -6,7 +6,7 @@ import { readFile, mkdir, open, rename, unlink, lstat, realpath } from 'node:fs/
 import { join, sep, resolve } from 'node:path';
 import { hostname } from 'node:os';
 import { createCore } from './core.mjs';
-import { runApi } from './provider.mjs';
+import { runApi, modelCredentialIssue } from './provider.mjs';
 import { resolveLeadingMentions } from './routing.mjs';
 import { openEvents } from './events.mjs';
 import { openCrew } from './crew/runtime.mjs';
@@ -278,6 +278,10 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         if(patch.backend==='api'&&patch.baseUrl){
           let u;
           try{u=new URL(patch.baseUrl);}catch{throw err(400,'API 地址无效');}
+          const issue=modelCredentialIssue(patch.keyEnv,u);
+          if(issue)throw err(400,issue);
+          if(previous?.keyEnv && !Object.hasOwn(bot,'keyEnv') && previous.baseUrl && URL.parse(previous.baseUrl)?.origin!==u.origin)
+            throw err(400,'接口地址已变更，请重新指定密钥变量或留空。');
           if(u.username||u.password||u.search||u.hash||!(u.protocol==='https:'||u.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(u.hostname)))throw err(400,'API 地址仅支持 HTTPS 或本机回环 HTTP，且不能嵌入凭据');
         }
         try{next=validateBots([...clean.filter(x=>x.id!==bot.id).map(x=>bot.primary?{...x,primary:false}:x),patch],synthetic||!!run);}

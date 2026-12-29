@@ -9,6 +9,10 @@ export function system(script,input='',interactive=false,extra={}) {
   if(process.platform!=='win32')throw Error('此操作需要 Windows 的用户凭据保护。');
   const exe=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   const options={windowsHide:!interactive,env:{...process.env,...extra},encoding:'utf8'};
+  // pwsh 7 can export a module path that omits Windows PowerShell 5.1's
+  // Microsoft.PowerShell.Security. Only load inbox modules for this helper.
+  for(const name of Object.keys(options.env))if(name.toUpperCase()==='PSMODULEPATH')delete options.env[name];
+  options.env.PSModulePath=join(exe,'..','Modules');
   if(interactive)options.stdio='inherit';
   else options.input=Buffer.from(input).toString('base64')+'\r\n';
   const decoder=interactive||!input?'':'$crewValue=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()));';

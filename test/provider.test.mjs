@@ -133,3 +133,17 @@ test('PIT-9 早期纪要先占预算，长窗口仍保留最近对话与唯一�
     return reply();
   }});
 });
+
+test('聊天和交办在网络请求前拦截把主机口令或 DeepSeek 默认密钥转发给兼容地址',async()=>{
+  const {nextModel}=await import('../src/crew/model.mjs');
+  let calls=0;
+  for(const keyEnv of ['DEEPSEEK_API_KEY','DeepSeek_API_KEY','PANGDUN_TOKEN','CREWBOT_MEMORY_KEY']){
+    const options={bot:{...bot,keyEnv,baseUrl:'https://api.deepseek.com.invalid/v1'},
+      env:{[keyEnv]:'fixture'},fetchImpl:()=>{calls++;return reply();}};
+    await assert.rejects(evaluate(options),hasCode('configuration'));
+    await assert.rejects(nextModel({...options,items:[{kind:'goal',text:'核对'}]}),hasCode('configuration'));
+  }
+  assert.equal(calls,0);
+  assert.equal(await evaluate({bot:{...bot,keyEnv:'DEEPSEEK_API_KEY',baseUrl:'https://api.deepseek.com/v1'},
+    env:{DEEPSEEK_API_KEY:'fixture'},fetchImpl:async()=>reply()}),'合成回复');
+});

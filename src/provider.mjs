@@ -31,6 +31,17 @@ function endpoint(baseUrl) {
   return url;
 }
 
+// Windows environment names are case-insensitive. Bind the launcher's saved
+// DeepSeek credential to its own HTTPS origin even for imported profiles.
+export function modelCredentialIssue(keyEnv, url) {
+  if (typeof keyEnv !== 'string') return;
+  const name = keyEnv.toUpperCase();
+  if (['PANGDUN_TOKEN','CREWBOT_MEMORY_KEY'].includes(name))
+    return '不能将登录口令或记忆密钥用作模型密钥。';
+  if (name === 'DEEPSEEK_API_KEY' && url.origin !== 'https://api.deepseek.com')
+    return 'DeepSeek 默认密钥仅用于官方地址。其他服务请另设专用密钥变量，本机免密服务可留空。';
+}
+
 function credentials(keyEnv, env) {
   if (keyEnv == null || keyEnv === '') return null;
   if (typeof keyEnv !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(keyEnv)) {
@@ -174,6 +185,8 @@ export async function runApi({ bot, text, messages, signal, env = process.env, f
     throw new ProviderError('configuration', '模型名称未配置或格式不正确。');
   }
   const url = endpoint(bot.baseUrl);
+  const issue = modelCredentialIssue(bot.keyEnv, url);
+  if (issue) throw new ProviderError('configuration', issue);
   const key = credentials(bot.keyEnv, env);
   const stream = bot.stream === true;
   const headers = { 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' };
