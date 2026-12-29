@@ -77,6 +77,9 @@ jobs:
             sleep 5
           done
           if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then exit 1; fi
+          # sys.boot_completed is emitted before the launcher, input service
+          # and WebView finish their first-start work on an unaccelerated AVD.
+          if [[ "$accel" == off ]]; then sleep 100; fi
           phase=device
           log=evidence/check.txt
           set -o pipefail

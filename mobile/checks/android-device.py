@@ -50,6 +50,24 @@ def node(root, name):
     return root.find(f".//node[@resource-id='{package}:id/{name}']")
 
 
+def wait_system_dialog(root):
+    # In software emulation the launcher or System UI can stall on first boot.
+    # Never click through an app failure, a permission prompt or an unknown dialog.
+    if not any(n.get('package') == 'android' for n in root.iter('node')):
+        return False
+    button = root.find(".//node[@resource-id='android:id/aerr_wait']")
+    heading = next((n.get('text','') for n in root.iter('node')
+                    if "responding" in n.get("text","")), '')
+    if button is None or not heading.startswith(('System UI ', 'Quickstep ', 'Launcher3 ')):
+        print('System window controls:', [n.get('resource-id','').split('/')[-1]
+              for n in root.iter('node') if n.get('resource-id')], flush=True)
+        return False
+    print('Waiting for slow AOSP process:', heading, flush=True)
+    touch(button)
+    time.sleep(5)
+    return True
+
+
 def capture(label, name, contains=''):
     global last
     retried_mode = False
@@ -59,6 +77,8 @@ def capture(label, name, contains=''):
         try:
             last = tree()
         except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return False
+        if wait_system_dialog(last):
             return False
         # During first boot Android may still be drawing the launcher when
         # input starts. Only retry selecting an unchecked mode, never submit.
@@ -75,7 +95,8 @@ def capture(label, name, contains=''):
     try:
         wait(ready, 220)
     except TimeoutError:
-        print('Timeout waiting for screen', label,
+        print('Timeout waiting for screen', label, flush=True)
+        print('Window state:',
               next((v.strip() for v in shell('dumpsys','power').splitlines() if 'mWakefulness=' in v), ''),
               next((v.strip() for v in shell('dumpsys','window').splitlines() if 'mCurrentFocus=' in v), ''), flush=True)
         if 'last' in globals():
@@ -104,8 +125,40 @@ def capture(label, name, contains=''):
 def tap(name):
     target = node(last, name)
     assert target is not None and target.get('enabled') == 'true', name
+    touch(target)
+
+
+def touch(target):
     x, y, right, bottom = map(int, re.findall(r'\d+', target.get('bounds')))
+    assert right>x and bottom>y
     shell('input', 'tap', (x+right)//2, (y+bottom)//2)
+
+
+def type_into(name, value):
+    # Avoid delivering text or BACK to a half-open IME or the launcher.
+    tap(name)
+    def focused():
+        try:
+            ui = tree()
+        except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return False
+        if wait_system_dialog(ui):
+            return False
+        field = node(ui, name)
+        if field is None:
+            return False
+        if field.get('focused') == 'true':
+            return True
+        touch(field)
+        return False
+    wait(focused, 220)
+    shell('input','text', value)
+    time.sleep(2)
+    # The workflow uses the AVD hardware keyboard. A soft keyboard may also
+    # be visible on local images. Hide it only when the app still has focus.
+    if 'mInputShown=true' in shell('dumpsys','input_method'):
+        if any('mCurrentFocus=' in line and package+'/' in line for line in shell('dumpsys','window').splitlines()):
+            key('BACK')
 
 
 def launch(*args):
@@ -116,6 +169,8 @@ def launch(*args):
     def visible():
         focus = next((line for line in shell('dumpsys','window').splitlines()
                       if 'mCurrentFocus=' in line), '')
+        if 'Application Not Responding' in focus or 'Not Responding:' in focus:
+            wait_system_dialog(tree())
         return package+'/' in focus and 'MainActivity' in focus
     wait(visible, 220)
 
@@ -154,11 +209,6 @@ def check_tls(folder):
 
 assert shell('getprop', 'ro.kernel.qemu') == '1'
 assert not shell('pm', 'list', 'packages', package), 'requires a fresh emulator'
-# A CPU-only AVD may take more than the default 60s to dump a screen.
-# Delay automatic sleep on the disposable AVD. The explicit sleep/wake check remains mandatory.
-print('Initial screen timeout (ms)', shell('settings','get','system','screen_off_timeout'), flush=True)
-shell('settings','put','system','screen_off_timeout','1800000')
-assert shell('settings','get','system','screen_off_timeout') == '1800000'
 print(serial, shell('getprop','ro.build.fingerprint'), flush=True)
 webview = re.search(r'versionName=([\d.]+)', shell('dumpsys','package','com.android.webview'))
 legacy29 = (shell('getprop','ro.build.version.sdk') == '29' and webview
@@ -177,13 +227,8 @@ assert node(last, 'mode_direct').get('checked') == 'true'
 tap('mode_relay')
 capture('02-relay', 'secret_label', '配对码')
 assert node(last,'mode_relay').get('checked') == 'true'
-tap('addr_input')
-time.sleep(1)
-shell('input','text','http://127.0.0.1')
-time.sleep(1)
-if 'mInputShown=true' in shell('dumpsys','input_method'):
-    key('BACK')
-capture('03-key-input','addr_input','http://127.0.0.1')
+type_into('addr_input','http://127.0.0.1')
+capture('03-address','addr_input','http://127.0.0.1')
 tap('save_button')
 capture('04-http-rejected','config_status','HTTPS')
 launch('-a', 'android.intent.action.VIEW', '-d', 'crewbot://pair?server=wss://127.0.0.1:18741')
@@ -191,12 +236,7 @@ capture('04-link','addr_input','https://127.0.0.1:18741')
 tap('mode_direct')
 capture('04-direct','secret_label','32')
 assert node(last,'mode_direct').get('checked') == 'true'
-tap('secret_input')
-time.sleep(1)
-shell('input', 'text', 'x'*32)
-time.sleep(2)
-if 'mInputShown=true' in shell('dumpsys','input_method'):
-    key('BACK')
+type_into('secret_input','x'*32)
 capture('04-masked','save_button')
 # Google AOSP's x86 API 29 r08 image has WebView 74 without document-start code.
 # It must reject the obsolete WebView before trying to pair. API 35 must test TLS.
