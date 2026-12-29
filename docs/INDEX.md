@@ -4,6 +4,8 @@
 内部账本（裁决/票台账）一律入 `docs/internal/`（gitignored，永不推远端）；
 完结历史文档入 `docs/archive-<ver>/`（随仓归档）。
 
+[当前交付与复验](DELIVERY.md) · [Windows](WINDOWS.md) · [手机](MOBILE.md) · [跨机与渠道](TOBS.md) · [界面与截图](UI.md) · [语音](VOICE.md) · [浏览器与桌面](DESKTOP.md) · [DSH](DSH.md) · [本地模型](LOCAL-MODEL.md)
+
 ## 现行工程文档（docs/ 顶层）
 
 | 文件 | 用途 | 机检守护 |

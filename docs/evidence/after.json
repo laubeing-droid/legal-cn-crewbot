@@ -1,0 +1,47 @@
+{
+  "node": "v26.13.1",
+  "median": {
+    "startupMs": 117.806,
+    "stateP50": 0.674,
+    "stateP95": 1.386,
+    "fortyMs": 473.135,
+    "rssMiB": 109.922
+  },
+  "records": [
+    {
+      "startupMs": 117.806,
+      "stateP50": 0.63,
+      "stateP95": 1.386,
+      "fortyMs": 416.262,
+      "rssMiB": 110.547
+    },
+    {
+      "startupMs": 109.924,
+      "stateP50": 0.554,
+      "stateP95": 1.005,
+      "fortyMs": 745.225,
+      "rssMiB": 109.457
+    },
+    {
+      "startupMs": 115.482,
+      "stateP50": 0.748,
+      "stateP95": 1.614,
+      "fortyMs": 598.211,
+      "rssMiB": 108.305
+    },
+    {
+      "startupMs": 139.786,
+      "stateP50": 0.674,
+      "stateP95": 1.841,
+      "fortyMs": 473.135,
+      "rssMiB": 109.922
+    },
+    {
+      "startupMs": 124.721,
+      "stateP50": 0.726,
+      "stateP95": 1.297,
+      "fortyMs": 463.237,
+      "rssMiB": 111.477
+    }
+  ]
+}

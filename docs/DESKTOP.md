@@ -20,7 +20,20 @@ npm install --prefix "$env:LOCALAPPDATA\CrewBot\dsh" @deepseek-ai/dsh@0.4.0-rc.2
 $env:CREWBOT_DSH_CLI = "$env:LOCALAPPDATA\CrewBot\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js"
 node scripts/desktop-acceptance.mjs --dsh
 ```
-工具通过官方 cua-mcp profile 的 stdio 协议调用。检查输出的工具名和权限信息，未列 cua_run_code 就没有原生操作能力。Linux 现场取得 dsh_cua 0.4.0-rc.2，调用了参考和重置，宿主明确不支持操作。原生 Windows x64 和 macOS 需要在已解锁的交互桌面执行。若有受限专用账户且接受 DSH 端自动放行应用和键鼠权限，才可由机主显式设置 DSH_CUA_CONSENT=allow 并重启服务。不要在含私人资料的日常桌面启用。CrewBot 侧仍逐次审批。只授权 computer_use 的岗位依次调用 reference、program 和 reset，先用计算器验证 6 × 7 和读回 42。程序由宿主解释，审阅完整输入，拒绝任何越界访问。撤销时删除该变量、取消岗位勾选并重启。未验证原生 Windows 或 macOS 的输入和读屏。
+工具通过官方 cua-mcp profile 的 stdio 协议调用。检查输出的工具名和权限信息，未列 cua_run_code 就没有原生操作能力。Linux 现场取得 dsh_cua 0.4.0-rc.2，调用了参考和重置，宿主明确不支持操作。原生 Windows x64 和 macOS 需要在已解锁的交互桌面执行。若有受限专用账户且接受 DSH 端自动放行应用和键鼠权限，才可由机主显式设置 DSH_CUA_CONSENT=allow 并重启服务。不要在含私人资料的日常桌面启用。CrewBot 侧仍逐次审批。只授权 computer_use 的岗位依次调用 reference、program 和 reset，先用计算器验证 6 × 7 和读回 42。程序由宿主解释，审阅完整输入，拒绝任何越界访问。撤销时删除该变量、取消岗位勾选并重启。macOS 未验。
+
+## Windows 隔离桌面实测
+
+[Windows Server 2025 的独立检查](https://github.com/laubeing-droid/legal-cn-crewbot/actions/runs/52540064852/job/162555270826)中，Edge 与 DSH 原生桌面两个步骤通过。Edge 通过 CrewBot 的工单审批与 CDP 执行网页任务。桌面脚本调用 CrewBot 的 computerUse 与官方 RC2 cua-mcp，不经过模型或工单审批。脚本创建自己专属的 Windows Forms 应用，确认会话已解锁，按随机窗名选中应用，从 UI Automation 辅助树读到 Count 41，调用按钮默认动作，从辅助树和应用写出的文件分别核实 Count 42，最后执行重置。第一次匹配遗漏聚焦标记而失败，修复后通过。
+
+仅在不含私人内容的独立测试账户中复验。按上文安装 RC2 并指定 CREWBOT_DSH_CLI。先在普通桌面运行 Edge 测试，确认隔离桌面可授权后再在新建的临时 PowerShell 中执行桌面测试。
+
+```powershell
+node scripts/desktop-acceptance.mjs --browser
+$env:DSH_HOME = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$env:DSH_CUA_CONSENT = 'allow'
+try { node scripts/windows-desktop.mjs } finally { Remove-Item Env:DSH_CUA_CONSENT,Env:DSH_HOME }
+```
 
 ## Linux 独立桌面验收
 
