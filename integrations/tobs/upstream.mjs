@@ -1,5 +1,35 @@
 // Generated from BotHarness/DeepSeekBot 4e5310f518647bb5f82009b66d7cf8cd973e151f (MIT, see BOT-HARNESS-LICENSE). Run npm run vendor -- /path/to/checkout.
 
+// packages/core/src/attachments/ref.ts
+var ATTACHMENT_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/u;
+var ATTACHMENT_FILE_ID_PATTERN = /^file:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+function isChannelAttachmentRef(value) {
+  if (typeof value !== "object" || value === null) return false;
+  const ref = value;
+  return (typeof ref["hash"] === "string" && ATTACHMENT_HASH_PATTERN.test(ref["hash"]) && ref["fileId"] === void 0 || typeof ref["fileId"] === "string" && ATTACHMENT_FILE_ID_PATTERN.test(ref["fileId"]) && ref["hash"] === void 0) && typeof ref["name"] === "string" && ref["name"].length > 0 && ref["name"].length <= 180 && !/[/\\\u0000-\u001f\u007f]/u.test(ref["name"]) && typeof ref["mime"] === "string" && /^[a-z][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/u.test(ref["mime"]) && Number.isSafeInteger(ref["size"]) && ref["size"] >= 0;
+}
+
+// packages/core/src/attachments/http.ts
+function parseRange(header) {
+  if (header === null) return void 0;
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(header.trim());
+  if (match === null || match[1] === "" && match[2] === "") return "invalid";
+  return {
+    ...match[1] === "" ? {} : { start: Number(match[1]) },
+    ...match[2] === "" ? {} : { end: Number(match[2]) }
+  };
+}
+function clampRange(range, size) {
+  if (size === 0) return void 0;
+  if (range.start === void 0) {
+    const suffix = Math.min(range.end ?? 0, size);
+    return suffix === 0 ? void 0 : { start: size - suffix, end: size - 1 };
+  }
+  if (range.start >= size) return void 0;
+  const end = Math.min(range.end ?? size - 1, size - 1);
+  return end < range.start ? void 0 : { start: range.start, end };
+}
+
 // packages/core/src/devices/bot-lan-bridge.ts
 import { z as z3 } from "zod";
 
@@ -584,7 +614,12 @@ var proof = z3.discriminatedUnion("admitted", [
 var inputSchema = z3.discriminatedUnion("kind", [
   z3.object({ kind: z3.literal("membership") }).strict(),
   z3.object({ kind: z3.literal("contacts"), offset: z3.number().int().min(0).max(1e3) }).strict(),
-  z3.object({ kind: z3.literal("message"), sender: contactSchema, message: messageSchema }).strict()
+  z3.object({
+    kind: z3.literal("message"),
+    sender: contactSchema,
+    message: messageSchema.extend({ attachment: z3.custom(isChannelAttachmentRef).optional() })
+  }).strict(),
+  z3.object({ kind: z3.literal("attachment"), messageId: z3.string().max(64), hash: z3.string().max(71), range: z3.string().max(48) }).strict()
 ]);
 function createLanBotBridge(options) {
   const routes = /* @__PURE__ */ new Map();
@@ -666,6 +701,10 @@ function createLanBotBridge(options) {
         return admitted ? { admitted: true, admissionId: admitted.id } : { admitted: false };
       }
       current(peer);
+      if (input.kind === "attachment") {
+        if (!options.readAttachment) throw denied();
+        return options.readAttachment(peer, input);
+      }
       if (input.kind === "contacts") {
         const bots = options.directory();
         return page.parse({
@@ -733,6 +772,12 @@ function createLanBotBridge(options) {
   }
   return {
     handle: channel.handle,
+    async readAttachment(host2, scope, input) {
+      const route = routes.get(host2);
+      if (!route || route.peer.membership.localAdmissionId !== scope.local || route.peer.membership.remoteAdmissionId !== scope.remote) throw denied();
+      current(route.peer);
+      return channel.request(route.peer, inputSchema.parse({ ...input, kind: "attachment" }));
+    },
     membership,
     contacts() {
       return [...routes.values()].flatMap((route) => {
@@ -4153,6 +4198,7 @@ function createDshImProvider(value, platform = "feishu") {
 }
 export {
   BOT_CONNECT_PATH,
+  clampRange,
   createBotNetworkRoutes,
   createConnectBotBridge,
   createConnectBotNetwork,
@@ -4161,8 +4207,10 @@ export {
   createLanBotDiscovery,
   createLanBotMembership,
   createTailnetBotBridge,
+  isChannelAttachmentRef,
   isLanAddress,
   messagingPlatformIds,
   noiseFingerprint,
-  noisePublicKey
+  noisePublicKey,
+  parseRange
 };

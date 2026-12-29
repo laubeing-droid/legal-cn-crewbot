@@ -15,6 +15,8 @@ process.chdir(fileURLToPath(new URL('.',import.meta.url)));
 assert.deepEqual(readFileSync('BOT-HARNESS-LICENSE'),readFileSync(resolve(root,'LICENSE')));
 const result=await build({
   stdin:{contents:`
+export {isChannelAttachmentRef} from './attachments/ref.ts';
+export {parseRange,clampRange} from './attachments/http.ts';
 export {createLanBotBridge} from './devices/bot-lan-bridge.ts';
 export {createLanBotMembership} from './devices/bot-lan-membership.ts';
 export {createLanBotDiscovery} from './devices/bot-lan-discovery.ts';
@@ -32,6 +34,43 @@ export {messagingPlatformIds} from './kernel/messaging-platform-ids.ts';
   external:['@noble/*','zod'],alias:{'@botharness/host-protocol':resolve(root,'packages/host-protocol/src')},
   banner:{js:'// Generated from BotHarness/DeepSeekBot '+rev+' (MIT, see BOT-HARNESS-LICENSE). Run npm run vendor -- /path/to/checkout.'},
   plugins:[{name:'standalone',setup(b){
+    // The original channel is responsible for authentication, admission epochs, encryption,
+    // frame size and timeouts. The LAN adapter carries one optional Tobs attachment reference
+    // and exposes read-only ranges on this same authenticated channel, only to upgraded peers.
+    b.onLoad({filter:/bot-lan-bridge\.ts$/},({path})=>{
+      let source=readFileSync(path,'utf8');
+      function adapt(anchor,replacement){
+        assert.equal(source.split(anchor).length,2,anchor);
+        source=source.replace(anchor,replacement);
+      }
+      adapt('const inputSchema =', "import {isChannelAttachmentRef} from '../attachments/ref.ts';\nconst inputSchema =");
+      adapt("sender: contactSchema, message: messageSchema }).strict(),",`
+        sender: contactSchema,
+        message: messageSchema.extend({attachment:z.custom(isChannelAttachmentRef).optional()})
+      }).strict(),
+      z.object({kind:z.literal('attachment'),messageId:z.string().max(64),hash:z.string().max(71),range:z.string().max(48)}).strict(),`);
+      adapt("if (input.kind === 'contacts') {",`if(input.kind === 'attachment'){
+          if(!options.readAttachment)throw denied();
+          return options.readAttachment(peer,input);
+        }
+        if (input.kind === 'contacts') {`);
+      adapt('handle: channel.handle,',`handle: channel.handle,
+        async readAttachment(host,scope,input){
+          const route=routes.get(host);
+          if(!route || route.peer.membership.localAdmissionId!==scope.local ||
+             route.peer.membership.remoteAdmissionId!==scope.remote)throw denied();
+          current(route.peer);
+          return channel.request(route.peer,inputSchema.parse({...input,kind:'attachment'}));
+        },`);
+      return {contents:source,loader:'ts'};
+    });
+    // Only the two HTTP Range helpers are needed from Tobs's much larger channel store.
+    b.onLoad({filter:/attachments\/http\.ts$/},({path})=>{
+      const source=readFileSync(path,'utf8');
+      const ranges=source.slice(source.indexOf('function parseRange('),source.indexOf('const IMMUTABLE'));
+      assert(ranges.includes('function clampRange('));
+      return {contents:ranges+'\nexport {parseRange,clampRange};',loader:'ts'};
+    });
     // Resolve botNetworkScopes at its definition, avoiding an unrelated channel barrel.
     b.onResolve({filter:/channels\/channel\.js$/},()=>({path:resolve(root,'packages/core/src/channels/channel-record.ts')}));
     // The standalone transport needs just the error code/message from HarnessError.

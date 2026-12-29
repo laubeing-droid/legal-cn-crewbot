@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
-import { commit, streamAttachment } from './crew/attachments.mjs';
+import { commit, streamAttachment, ATTACHMENT_MAX } from './crew/attachments.mjs';
 import { readFile, mkdir, open, rename, unlink, lstat, realpath } from 'node:fs/promises';
 import { join, sep, resolve } from 'node:path';
 import { hostname } from 'node:os';
@@ -436,7 +436,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       }:null,
       model:input=>limit(()=>(crewModel||(synthetic?testModel:nextModel))(input),input.signal)});
     if(process.env.CREWBOT_TOBS_HOME){
-      network=await (await import('./tobs.mjs')).openTobs({home:process.env.CREWBOT_TOBS_HOME,bots:viewBots,crew});
+      network=await (await import('./tobs.mjs')).openTobs({home:process.env.CREWBOT_TOBS_HOME,bots:viewBots,crew,workspaces});
     }
     // 例程事件（routine.fired/routine.blocked）按 W3 契约接入事件总线，B3 通知消费。
     routines=openRoutines({dbPath,crew,botFor:id=>clean.find(b=>b.id===id),emit:bus.emit});
@@ -491,6 +491,13 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         }
         if(!owner&&req.method!=='GET'&&/^\/api\/(bots|routines|memory)(?:\/|$)/.test(p))
           throw err(403,'请在主机修改岗位、记忆和自动化设置');
+        const shared=/^\/api\/network\/files\/([a-f0-9]{64})\/([^/]+)$/.exec(p);
+        if(req.method==='GET'&&shared&&network){
+          const {name,data}=network.file(shared[1],decodeURIComponent(shared[2]));
+          res.writeHead(200,{'content-type':'application/octet-stream','content-length':data.length,
+            'content-disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(name),'cache-control':'no-store'});
+          return res.end(data);
+        }
         const inbound=/^\/api\/network\/receipts\/([a-f0-9]{64})$/.exec(p);
         if(req.method==='GET'&&inbound&&network){
           const bytes=Buffer.from(network.receipt(inbound[1]),'utf8');
@@ -500,9 +507,24 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         if(p==='/api/network'&&['GET','POST'].includes(req.method)){
           if(!network)return json(200,{enabled:false});
           if(req.method==='GET')return json(200,network.state());
-          const action=await body(req);
-          if(!owner&&!['refresh','send','accept','dismiss','reply'].includes(action.action))throw err(403,'请在主机管理网络授权');
-          return json(200,await network.act(action));
+          let action,upload;
+          const type=req.headers['content-type']||'';
+          if(/^multipart\/form-data;/i.test(type)){
+            const limit=ATTACHMENT_MAX+128*1024;
+            if(Number(req.headers['content-length'])>limit)throw err(413,'附件不能超过 20 MiB');
+            const bytes=await rawBody(req,limit);
+            let file;
+            try{
+              const form=await new Response(bytes,{headers:{'content-type':type}}).formData();
+              action=JSON.parse(form.get('action'));
+              file=form.get('file');
+            }catch{throw err(400,'附件请求无效');}
+            if(!['reply','send'].includes(action?.action)||!(file instanceof File)||!file.size||file.size>ATTACHMENT_MAX)
+              throw err(400,'请选择一份非空、最大 20 MiB 的文件');
+            upload={name:file.name,data:Buffer.from(await file.arrayBuffer())};
+          }else action=await body(req);
+          if(!owner&&!['collect','refresh','send','accept','dismiss','reply'].includes(action.action))throw err(403,'请在主机管理网络授权');
+          return json(200,await network.act(action,upload));
         }
         const visibleBots=()=>owner?viewBots():viewBots().map(({id,name,backend,model,primary,notify,tools,voice})=>
           ({id,name,backend,model,primary,notify,tools,...(voice?{voice:{provider:voice.provider}}:{})}));

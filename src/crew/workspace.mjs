@@ -195,3 +195,22 @@ export async function useTool({ root, botId, call, approvedHash }) {
     await unlink(temp).catch(() => {});
   }
 }
+
+// The owner accepted a hash-checked attachment. Never overwrite a working copy.
+export async function importAttachment(root,botId,name,data){
+  const target=await rooted(root,botId,name);
+  const temp=join(dirname(target),'.crewbot-'+randomUUID());
+  const fd=await open(temp,'wx',0o600);
+  try{
+    try{await fd.writeFile(data);await fd.sync();}finally{await fd.close();}
+    try{await link(temp,target);}catch(e){if(e.code!=='EEXIST')throw e;}
+  }finally{await unlink(temp);}
+  const stat=await lstat(target);
+  if(!stat.isFile()||stat.nlink!==1||stat.size!==data.length)throw Error('收件目标已变化');
+  const saved=await open(target,F.O_RDONLY|(F.O_NOFOLLOW??0)|(F.O_NONBLOCK??0));
+  try{
+    const check=await saved.stat();
+    if(!check.isFile()||check.dev!==stat.dev||check.ino!==stat.ino||check.nlink!==1||
+       !(await saved.readFile()).equals(data))throw Error('收件内容与原件不符');
+  }finally{await saved.close();}
+}

@@ -7,10 +7,10 @@ c6031206aa5515c709d9d2577c90ed10ada29354314f3d6e851effe42ffc1742  packages/core/
 70105865d368b3ec867a5fa2bc15ba322226e190262cf353c27548c3aafddddb  packages/core/src/devices/bot-network-port.ts
 f4a38e7d497cee1756c68b9b9258cbb0bec8430fe56dc5ed14fdc2be4141b66d  botharness-tobs-1.8.2.tgz
 761d43a2b564d438719afa313abeb66c92a3b47c8f2b332785e22a46653f2524  im/botharness-im-provider-4.32.0-botharness.31.tgz
-a83cadac1056e225df89b2ef6b17f0024883b4f7940ee24980cd99d38898d43d  integrations/tobs/upstream.mjs
+92261e3388314dba687724f96cbafb05a19f7d3ff3d52455c9aed56a2e8b55ec  integrations/tobs/upstream.mjs
 64b2212eab3f237e7337dcec173d636467689160d7d2d8565f386c41d3dedec4  integrations/tobs/network.test.mjs
-51c44e21b8225283b030a74b289e1935d6b5b5c0773c033e566b2360f134b4f0  integrations/tobs/transport.mjs
-9a8197da288948938ca2ebeab08ec7ec0479c99c955daf3ff809b6cbafa90262  src/tobs.mjs
+463a8af4f8dc5771b5a33f21a52d9172a8efb682f6e7f5628d07b912c3104194  integrations/tobs/transport.mjs
+3140c172965a1dd4bd25d59ebeced41fd88bf5f9b2b3aa47cc88e5a8371b7290  src/tobs.mjs
 
 
 > crewbot-tobs-adapter@0.1.0 test

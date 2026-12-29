@@ -10,6 +10,7 @@ import {
   noisePublicKey, noiseFingerprint, isLanAddress, messagingPlatformIds
 } from './upstream.mjs';
 
+const attachmentCapability='crewbot-attachment';
 const localAddress = v => isIPv4(v) && (isLanAddress(v) || v === '127.0.0.1');
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const slug = z.string().min(1).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
@@ -44,7 +45,7 @@ export const settings = z.object({
 
 export const invalid = (message, status=400) => Object.assign(new Error(message),{status});
 
-export async function openTransport({db, cfg, bots, receive, tailnet, ports}) {
+export async function openTransport({db, cfg, bots, receive, readAttachment, tailnet, ports}) {
   db.exec('CREATE TABLE IF NOT EXISTS local_host(secret BLOB NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS peers(host_id TEXT PRIMARY KEY, config TEXT NOT NULL);'+
     'CREATE TABLE IF NOT EXISTS bot_lan_admissions(host_id TEXT PRIMARY KEY, public_key TEXT NOT NULL,'+
@@ -55,7 +56,7 @@ export async function openTransport({db, cfg, bots, receive, tailnet, ports}) {
   const identity={hostId:'cb-'+publicKey.slice(0,32),publicKey,name:cfg.name};
   const fingerprint=key=>noiseFingerprint(Buffer.from(key,'hex'));
   const directory=()=>bots().filter(b=>cfg.publish.includes(b.id)&&['synthetic','api'].includes(b.backend))
-    .map(b=>({hostId:identity.hostId,botSlug:b.id,displayName:b.name,device:{model:null,platform:process.platform},capabilities:[]}));
+    .map(b=>({hostId:identity.hostId,botSlug:b.id,displayName:b.name,device:{model:null,platform:process.platform},capabilities:readAttachment?[attachmentCapability]:[]}));
   const peers=()=>db.prepare('SELECT config FROM peers').all().map(p=>peerSchema.parse(JSON.parse(p.config)));
   const knownKey=host=>admission.get(host)?.publicKey;
   const admission=createLanBotMembership({
@@ -79,12 +80,22 @@ export async function openTransport({db, cfg, bots, receive, tailnet, ports}) {
       if(sender.botSlug!==message.senderBotSlug || !directory().some(b=>b.botSlug===message.recipientBotSlug))
         throw invalid('岗位不可用',403);
       receive({source:'bot', host:sender.hostId, peer:sender.botSlug, bot:message.recipientBotSlug,
-        body:message.body, remoteId:message.id, route:message.causation,
+        body:message.body, attachment:message.attachment, remoteId:message.id, route:message.causation,
         admission:{local:local.id,remote:sender.membership?.remoteAdmissionId}});
     }
   };
   const discovery=createLanBotDiscovery({identity:async()=>identity});
-  const lan=createLanBotBridge({...options,peers,admission});
+  const lan=createLanBotBridge({...options,peers,admission,readAttachment});
+  async function fileContact({host,peer,bot,admission:scope}){
+    if(!directory().some(c=>c.botSlug===bot))throw invalid('本机未开放这个岗位',403);
+    authorize(host,knownKey(host));
+    await lan.refresh();
+    const contact=lan.contacts().find(c=>c.hostId===host&&c.botSlug===peer);
+    assertContact(contact,scope);
+    if(!contact.capabilities.includes(attachmentCapability)||!contact.membership?.remoteAdmissionId)
+      throw invalid('对方未启用附件，请确认双方使用新版 CrewBot 并能通过私网直连。',409);
+    return {local:contact.membership.localAdmissionId,remote:contact.membership.remoteAdmissionId};
+  }
   const routes=createBotNetworkRoutes();
   const tail=cfg.tailscale ? createTailnetBotBridge({...options,tailnet,ports,trustKey:authorize}) : null;
   // The upstream route selector refreshes before dispatch. Recheck the actual
@@ -173,9 +184,22 @@ export async function openTransport({db, cfg, bots, receive, tailnet, ports}) {
       await routes.refresh();
       assertContact(contacts().find(c=>c.hostId===host&&c.botSlug===peer),scope);
     },
-    async send({host,peer,bot,body,remoteId,route,admission:scope}){
+    fileContact,
+    async readFile(m,range){
+      const part=await lan.readAttachment(m.host,m.admission,{messageId:m.remoteId,hash:m.attachment.hash,range});
+      const local=authorize(m.host,knownKey(m.host));
+      if(local.id!==m.admission.local||!directory().some(c=>c.botSlug===m.bot))
+        throw invalid('许可或岗位已变化，接收已停止。',403);
+      return part;
+    },
+    async send({host,peer,bot,body,remoteId,route,admission:scope,attachment}){
       if(!directory().some(c=>c.botSlug===bot))throw invalid('本机未开放这个岗位');
       const message={id:remoteId,at:new Date().toISOString(),senderBotSlug:bot,recipientBotSlug:peer,body,causation:route};
+      if(attachment){
+        const contact=lan.contacts().find(c=>c.hostId===host&&c.botSlug===peer);
+        assertContact(contact,scope);
+        return lan.send(host,{...message,attachment});
+      }
       checks.set(message,scope??{local:authorize(host,knownKey(host)).id});
       await routes.send(host,message);
     },

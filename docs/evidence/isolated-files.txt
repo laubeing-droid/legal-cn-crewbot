@@ -1,0 +1,9 @@
+Private LAN, separate storage, no mounts: http://172.18.0.2:8767 http://172.18.0.3:8767
+Receiver killed, restarted with 86016 of 1846456 bytes
+PASS 图像（原图）.png 1846456 sha256:0a835e0f803bfb5fb80f9a083cd63c02c794f75ee4f681aa5713170207a13626
+PASS 复核报告.pdf 1405 sha256:6928f2b51d3df2df771436c63628515372f3aec2fb2190ba5c0470ea517cfba1
+PASS 会议纪要.docx 36654 sha256:a570d7531365caa6067bbf85548b76198e75a008e34eda9193afa797fde4abb6
+PASS 核对表.xlsx 4869 sha256:3f90941c1de906e37dba1215bab52541a19c7538e5dd7d817fdf910e4453ce9c
+PASS 汇报.pptx 28261 sha256:d9398041fb5aa9cbe25f087e13b396e2c78b5e5381dd26456d79c1ca883a0718
+PASS 长文本.txt 342032 sha256:52bb81231cb9de408e0696d2dabaa005beafa803d5ab5931be900daa30715dd8
+PASS corruption, withdrawal, host revoke, re-pair isolation, 6 jobs
