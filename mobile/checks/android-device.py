@@ -79,6 +79,21 @@ def wait_system_dialog(root):
     return True
 
 
+def reveal(ui, name):
+    # A small screen or the soft keyboard can clip controls out of the
+    # accessibility tree. Scroll the native panel, never guess a button.
+    panel = node(ui,'config_panel')
+    if panel is None or panel.get('scrollable') != 'true':
+        return False
+    l, t, r, b = map(int,re.findall(r'\d+',panel.get('bounds')))
+    x, top, bottom = (l+r)//2, t+(b-t)//4, b-(b-t)//4
+    if name in ('mode_direct','mode_relay','addr_input'):
+        top, bottom = bottom, top
+    shell('input','swipe',x,bottom,x,top,420)
+    time.sleep(1)
+    return True
+
+
 def capture(label, name, contains=''):
     global last
     retried_mode = False
@@ -101,7 +116,11 @@ def capture(label, name, contains=''):
                 tap(choice)
                 return False
         element = node(last, name)
-        return element is not None and contains in element.get('text', '')
+        if element is None:
+            if name in ('save_button','config_status','addr_input'):
+                reveal(last, name)
+            return False
+        return contains in element.get('text', '')
 
     try:
         wait(ready, 220)
@@ -134,6 +153,22 @@ def capture(label, name, contains=''):
 
 
 def tap(name):
+    global last
+    def available():
+        global last
+        ui = tree()
+        if ui is None or wait_system_dialog(ui):
+            return False
+        last = ui
+        target = node(ui, name)
+        if target is None:
+            reveal(ui, name)
+            return False
+        return target.get('enabled') == 'true'
+    target = node(last, name)
+    if target is None or target.get('enabled') != 'true':
+        print('Locating visible control:',name,flush=True)
+        wait(available, 220)
     target = node(last, name)
     assert target is not None and target.get('enabled') == 'true', name
     touch(target)
@@ -221,6 +256,9 @@ def check_tls(folder):
 
 assert shell('getprop', 'ro.kernel.qemu') == '1'
 assert not shell('pm', 'list', 'packages', package), 'requires a fresh emulator'
+# Use the AVD keyboard for text input, like a physical keyboard on Android.
+# The separate AOSP 10 run exercises the on-screen keyboard.
+shell('settings','put','secure','show_ime_with_hard_keyboard','0')
 print(serial, shell('getprop','ro.build.fingerprint'), flush=True)
 webview = re.search(r'versionName=([\d.]+)', shell('dumpsys','package','com.android.webview'))
 legacy29 = (shell('getprop','ro.build.version.sdk') == '29' and webview
