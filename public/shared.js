@@ -17,6 +17,7 @@
   const downloadUrl = (taskId, path) => "/api/work/" + encodeURIComponent(taskId) + "/artifacts/" + String(path).split("/").map(encodeURIComponent).join("/");
   // 与 src/crew/actions.mjs 的 ACTIONS 注册表对齐（前端只读镜像，服务端仍是最终裁决）：
   // bot.auto_run 仅允许新建工作区文件自动执行，其他写操作须单独审批。
+  const TOOL_LABELS={read_file:'读取文件',web_fetch:'抓取网页',web_search:'网页搜索',browser_open:'打开网页',browser_read:'读取网页',create_file:'新建文件',edit_file:'修改文件',delete_file:'删除文件',run_command:'运行命令',mcp_call:'MCP 调用',webhook_post:'Webhook 外发',browser_click:'网页点击',browser_fill:'网页填写',browser_submit:'网页提交',create_routine:'新建暂停的例程',computer_use:'电脑操作（需本机配置）'};
   const EFFECT = {
     read_file: "read", web_fetch: "read", web_search: "read", browser_open: "read", browser_read: "read",
     create_routine: "local_write", computer_use: "command", create_file: "local_write", edit_file: "local_write", delete_file: "destructive",
@@ -153,7 +154,7 @@
     fields.append(
       kv("机器人", task.botName || task.botId || "未知"),
       kv("要做什么", task.goal || "未提供"),
-      kv("工具", call?.name || "未识别"),
+      kv("工具", TOOL_LABELS[call?.name] || call?.name || "未识别"),
     );
     // 卡面目标按动作类型取（Grok 已证口径）；取不到就明示「（无目标信息）」，不装样子。
     const [targetLabel, targetPick] = spec?.target ?? ["目标", () => null];
@@ -267,7 +268,7 @@
     if (["files","text","receipt"].includes(deliveryKind(task))) return "done";
     return "other";
   };
-  globalThis.CrewUI = { workGroup, deliveryKind, deliveryLabel, store, token, endpoints, downloadUrl, EFFECT, lastSeq, saveSeq, connectEvents, approvalCard };
+  globalThis.CrewUI = { toolLabels:TOOL_LABELS, workGroup, deliveryKind, deliveryLabel, store, token, endpoints, downloadUrl, EFFECT, lastSeq, saveSeq, connectEvents, approvalCard };
 })();
 
 // 站内导航共用原生控件。命令面板只跳转或聚焦，不能直接提交有副作用的请求。
@@ -375,7 +376,7 @@ if (typeof globalThis.document?.addEventListener === "function") document.addEve
     if(!link.hasAttribute('download') && window.CrewPreview?.postMessage){window.CrewPreview.postMessage(link.href);return;}
     if(window.CrewDownloads?.postMessage){window.CrewDownloads.postMessage(link.href);return;}
     if(link.getAttribute("aria-busy")==="true")return;
-    const note=node("span","正在读取文件…","work-muted");note.setAttribute("role","status");
+    const note=node("span"," 正在读取文件…","work-muted");note.setAttribute("role","status");
     link.after(note);link.setAttribute("aria-busy","true");
     try{
       const res=await fetch(link.href,{headers:{Authorization:"Bearer "+CrewUI.token()},redirect:"error"});
@@ -389,7 +390,7 @@ if (typeof globalThis.document?.addEventListener === "function") document.addEve
       if(preview){linkOut.target="_blank";linkOut.rel="noopener noreferrer";}
       else linkOut.download=link.download || "crewbot-file";
       linkOut.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
-      note.textContent=preview?"已请求打开文本预览":"已请求保存文件";
+      note.textContent=preview?" 已请求打开文本预览":" 已请求保存文件";
       setTimeout(()=>note.remove(),4000);
     }catch(e){note.textContent="文件未打开，请重试。"+e.message;note.className="error";}
     finally{link.removeAttribute("aria-busy");}

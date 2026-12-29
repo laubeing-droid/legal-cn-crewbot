@@ -119,10 +119,10 @@ export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = proc
       let task;
       try {
         const requestId=`voice:${id}:u${++userSeq}`;
-        const order=/^(?:请)?(?:交办|安排任务|执行任务)[\s，,:：。]*(.+)$/u.exec(text.trim());
+        const order=/^(?:请)?(安排文件任务|交办文件任务|交办|安排任务|执行任务)[\s，,:：。]*(.+)$/u.exec(text.trim());
         if (!botFor(botId)) return sendErr('该岗位已删除');
         task = order
-          ? crew.submit({roomId,botId,goal:order[1],requestId})
+          ? crew.submit({roomId,botId,goal:order[2],requestId,requireArtifact:order[1].endsWith('文件任务')})
           : core.submit({roomId,botId,text:text.slice(0,16000),requestId});
       } catch (e) {
         return sendErr('语音交办落账失败：' + String(e?.message ?? e).slice(0, 200));

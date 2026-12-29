@@ -1412,14 +1412,14 @@ function onVoiceControl(text) {
   let msg;
   try { msg = JSON.parse(text); } catch { return; }
   const event = msg?.event;
-  if (event === "started") { voice.state = "live"; $("voice-status").textContent = "通话中 · 说“交办”加任务内容可创建工单"; startVoiceTimer(); return; }
+  if (event === "started") { voice.state = "live"; $("voice-status").textContent = "通话中 · 说“交办”或“安排文件任务”，再说具体内容"; startVoiceTimer(); return; }
   if (event === "transcript") {
     if (msg.final) return addVoiceLine("user", msg.text); // 终稿（这句话已成为一笔工单）
     voiceInterruptPlayback(); // 说话自动打断播报，不用点任何东西
     if (typeof msg.text === "string" && msg.text) paintVoiceInterim(msg.text);
     return;
   }
-  if (event === "ack") { addVoiceAck(msg.ticketId); beginWavStream("已记下，正在播报确认…"); return; }
+  if (event === "ack") { addVoiceAck(msg.ticketId,msg.kind); beginWavStream("已记下，正在播报确认…"); return; }
   if (event === "approval") { addVoiceLine("assistant",msg.text); return; }
   if (event === "reply") { addVoiceLine("assistant", msg.text); beginWavStream("回执播报中…"); return; }
   if (event === "interrupted") { voiceInterruptPlayback(); return; }
@@ -1461,9 +1461,15 @@ function addVoiceLine(role, text) {
 }
 
 // 语音交办提交成功的服务端确认：转写区追加一枚确认 chip。
-function addVoiceAck(ticketId) {
+function addVoiceAck(ticketId,kind) {
   if (!ticketId) return;
   const chip = make("p", "voice-ack", "已记下 · 工单号 " + ticketId);
+  if(kind==="work"&&!window.crewbotDeviceToken){
+    const open=make("a","work-link","查看任务与审批");
+    open.href="/work?task="+encodeURIComponent(ticketId);
+    open.target="_blank";open.rel="noopener noreferrer";
+    chip.append(" ",open);
+  }
   $("voice-transcript").append(chip);
   $("voice-transcript").scrollTop = $("voice-transcript").scrollHeight;
 }

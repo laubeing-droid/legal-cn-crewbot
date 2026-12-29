@@ -198,3 +198,54 @@ test('写入完成后丢失回执，重开原单可只读核对，内容不一�
   assert.equal(writes,1);
   assert.equal(app.events(id).filter(e=>e.event==='tool.call').length,1);
 });
+
+test('真实进程在落盘后、回执前被终止，重启核对原件后同单交付', {skip:process.platform==='win32'},async t=>{
+  const {spawnSync}=await import('node:child_process');
+  const {start,path,dbPath,root}=await fixture(t);
+  const program=`
+    import {openCrew} from '${new URL('../src/crew/runtime.mjs',import.meta.url)}';
+    import {useTool} from '${new URL('../src/crew/workspace.mjs',import.meta.url)}';
+    const app=openCrew({
+      dbPath:${JSON.stringify(dbPath)},root:${JSON.stringify(root)},bots:[${JSON.stringify(bot)}],
+      model:async()=>(${JSON.stringify(write('create_file'))}),
+      tool:async input=>{await useTool(input); process.kill(process.pid,'SIGKILL');}
+    });
+    const {id}=app.submit(${JSON.stringify(job)});
+    const timer=setInterval(()=>{
+      const approval=app.get(id).approval;
+      if(!approval)return;
+      clearInterval(timer);
+      app.approve(id,{approvalId:approval.approvalId,argHash:approval.argHash,allow:true});
+    },10);`;
+  const child=spawnSync(process.execPath,['--input-type=module','-e',program],{timeout:10000});
+  assert.equal(child.signal,'SIGKILL',child.stderr?.toString());
+  assert.equal(await readFile(path,'utf8'),file.content);
+  const app=start({model:async()=>({text:'内容已确认'}),tool:async()=>assert.fail('禁止重写文件')});
+  const item=app.findRequest(job.requestId);
+  assert.equal(item.blockReason,'mutation_uncertain');
+  assert.equal(item.verification.verifiedArtifacts.length,0);
+  assert.throws(()=>app.resume(item.id,{confirm:true}),{status:409});
+  await app.recheck(item.id,{confirmed:true,argHash:item.checkFile.argHash});
+  app.resume(item.id,{confirm:true});
+  assert.equal((await state(app,item.id,'completed')).verification.state,'artifact_verified');
+  assert.equal(app.events(item.id).filter(e=>e.event==='tool.call').length,1);
+  assert.equal(app.artifact(item.id,file.path).toString(),file.content);
+});
+
+test('任务超过近期上限后，原单、原件及会话筛选仍可查',async t=>{
+  const {start}=await fixture(t);
+  const app=start({model:async({items})=>items.length===1?write('create_file'):{text:'已核对'}});
+  const {id}=app.submit({...job,roomId:'dm:writer'});
+  await allow(app,id);
+  await state(app,id,'completed');
+  for(let i=0;i<51;i++){
+    const queued=app.submit({botId:bot.id,goal:'新的任务',requestId:'query-'+i});
+    app.stop(queued.id);
+  }
+  assert.ok(!app.recent().find(t=>t.id===id));
+  const first=app.history({});
+  assert.equal(first.more,true);
+  assert.equal(app.history({before:first.tasks.at(-1).id}).tasks.at(-1).id,id);
+  assert.equal(app.history({query:'report.txt'}).tasks[0].id,id);
+  assert.equal(app.history({query:'已核对',roomId:'dm:other'}).tasks.length,0);
+});

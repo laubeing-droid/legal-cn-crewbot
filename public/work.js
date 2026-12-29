@@ -32,6 +32,21 @@ function stamp(value) {
 function requestId() {
   return globalThis.crypto.randomUUID?.() || [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((b)=>b.toString(16).padStart(2,"0")).join("");
 }
+// 服务器可能已受理，而浏览器没收到 202。仅保留这一笔未确认的随机编号和摘要。
+// 不保存任务正文，不因为页面重载而提交。明确重发相同内容时仍由服务端按原编号查单。
+async function bindDispatch(job){
+  try{
+    const input=JSON.stringify([token,job.roomId,job.botId,job.goal,Boolean(job.requireArtifact)]);
+    const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(input));
+    const key="crewbot-work-"+Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,"0")).join("");
+    const previous=localStorage.getItem(key);
+    if(previous&&/^[a-f0-9-]{32,36}$/.test(previous))job.requestId=previous;
+    localStorage.setItem(key,job.requestId);
+    return ()=>{
+      try{if(localStorage.getItem(key)===job.requestId)localStorage.removeItem(key);}catch{}
+    };
+  }catch{return null;}
+}
 function button(title, fn, cls = "quiet") {
   const el = make("button",title,cls); el.type = "button"; el.addEventListener("click",fn); return el;
 }
@@ -100,6 +115,7 @@ async function standing(task, {approvalId, argHash}) {
   } finally { active.delete(task.id); draw(known); }
 }
 
+const stepNames={...Crew.toolLabels,goal:"收到任务",model:"请求模型",file_rechecked:"复核文件内容"};
 function taskContent(task) {
   const block=make("div",undefined,"work-card-body");
   const head=make("div",undefined,"work-card-head");
@@ -124,7 +140,7 @@ function taskContent(task) {
     const stepState={done:"已做",running:"进行中",blocked:"未做"};
     for(const step of task.plan){
       const li=make("li");
-      li.append(make("span",({goal:"收到任务",model:"请求模型",create_file:"新建文件",edit_file:"修改文件",read_file:"查看文件",file_rechecked:"复核文件内容"})[step.kind]||step.kind,"work-code"),make("span",stepState[step.state]||"待定","work-muted"));
+      li.append(make("span",stepNames[step.kind]||step.kind,"work-code"),make("span",stepState[step.state]||"待定","work-muted"));
       plan.append(li);
     }
     const d=make("details",undefined,"work-plan-details"); d.append(make("summary","已做 / 未做步骤"),plan); block.append(d);
@@ -145,21 +161,24 @@ function taskContent(task) {
     if(stuckSteps.length||task.state==="awaiting_approval"){
       const why=task.error||task.approval?.reason||task.blockReason;
       const fields=make("dl",undefined,"work-fields");
-      for(const step of stuckSteps)fields.append(kv("未做步骤",({goal:"收到任务",model:"请求模型",create_file:"新建文件",edit_file:"修改文件",read_file:"查看文件",file_rechecked:"复核文件内容"})[step.kind]||step.kind,"work-code"));
-      if(task.state==="awaiting_approval")fields.append(kv("未做步骤",task.approval?.call?.name||"等待你的审批","work-code"));
+      for(const step of stuckSteps)fields.append(kv("未做步骤",stepNames[step.kind]||step.kind,"work-code"));
+      if(task.state==="awaiting_approval")fields.append(kv("未做步骤",stepNames[task.approval?.call?.name]||task.approval?.call?.name||"等待你的审批","work-code"));
       if(why)fields.append(kv("等待原因",why));
       check.append(fields);
     }
     for(const item of verification.verifiedArtifacts || []){
       const info=make("dl",undefined,"work-fields");
-      info.append(kv("文件",item.path,"work-code"),kv("字节",String(item.bytes ?? "未知")),kv("SHA-256",item.sha256,"work-code"));check.append(info);
-      if(delivery==="changed" || delivery==="missing")continue;
+      info.append(kv("文件",item.path,"work-code"),kv("字节",String(item.bytes ?? "未知")));
+      check.append(info);
+      const details=make("details");
+      details.append(make("summary","查看文件校验值"),make("p","SHA-256 "+item.sha256,"work-code"));
+      if(delivery==="changed" || delivery==="missing"){check.append(details);continue;}
       // C5：产物「打开/下载」走契约下载端点。
       const links=make("p",undefined,"work-meta");
       const href=Crew.downloadUrl(task.id,item.path);
       const open=make("a","打开产物","work-link"); open.href=href; open.target="_blank"; open.rel="noreferrer";
       const save=make("a","下载产物","work-link"); save.href=href; save.setAttribute("download",String(item.path).split("/").at(-1) || item.path);
-      links.append("产物：",open," · ",save);check.append(links);
+      links.append("产物：",open," · ",save);check.append(links,details);
     }
     block.append(check);
   }
@@ -353,8 +372,11 @@ $("work-form").addEventListener("submit",async(e)=>{
     draft={botId,goal,requestId:requestId(),...(roomId?{roomId}:{}),...(requireArtifact?{requireArtifact:true}:{})};
   }
   submitting=true;$("work-submit").disabled=true;show();
+  const acknowledged=await bindDispatch(draft);
   try{
     const submitted=await api("/api/work",draft);
+    if(!submitted?.id)throw Object.assign(Error("未收到工单编号，请先刷新核对。"),{uncertain:true});
+    acknowledged?.();
     historyQuery=null;pages=[];$("history-query").value="";
     filter.value="all";
     $("dispatch-status").textContent="已交给"+botName(botId)+"，请在任务记录中查看进度。";
@@ -366,7 +388,7 @@ $("work-form").addEventListener("submit",async(e)=>{
     if(submitted?.id){lastPoll++;draw([submitted,...known.filter(task=>task.id!==submitted.id)]);}
     await poll();
   }catch(err){
-    show(err.message+(err.uncertain?" 原样重发会沿用原请求号。":""));
+    show(err.message+(err.uncertain?(acknowledged?" 原样重发会沿用原请求号。":" 仅当前页面保留原请求号，请先核对任务记录。"):""));
     if(err.status===401)bearerExpired();
   }finally{if($("dispatch-status").textContent==="正在提交…")$("dispatch-status").textContent="未收到交办回执。";submitting=false;$("work-submit").disabled=authFailed||!$("worker").value;}
 });

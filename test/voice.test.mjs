@@ -94,6 +94,10 @@ function fakeTts() {
 }
 
 async function fixture(t, { tts = fakeTts() } = {}) {
+  // This fixture exercises the Doubao protocol even on a local speech installation.
+  const local=process.env.CREWBOT_LOCAL_VOICE;
+  delete process.env.CREWBOT_LOCAL_VOICE;
+  t.after(()=>{if(local!==undefined)process.env.CREWBOT_LOCAL_VOICE=local;});
   const doubao = await fakeDoubao(t);
   const dataDir = await mkdtemp(join(tmpdir(), 'pangdun-voice-'));
   const savedEnv = { appId: process.env.DOUBAO_VOICE_APP_ID, accessKey: process.env.DOUBAO_VOICE_ACCESS_KEY, endpoint: process.env.DOUBAO_VOICE_ENDPOINT, ttsKey: process.env.SYNTH_TTS_KEY };

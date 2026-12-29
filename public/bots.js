@@ -5,7 +5,7 @@ let revision,bots=[],saving=false;
 const fields={id:'id',name:'name',role:'role',title:'title',avatar:'avatar',visibility:'visibility',model:'model',baseUrl:'url',keyEnv:'key',protocol:'protocol'};
 // 工具注册表：镜像 src/crew/actions.mjs 的 ACTIONS 枚举（服务端仍为最终裁决）。
 const TOOLS=['read_file','web_fetch','web_search','browser_open','browser_read','create_file','edit_file','delete_file','run_command','mcp_call','webhook_post','browser_click','browser_fill','browser_submit','create_routine','computer_use'];
-const TOOL_LABELS={read_file:'读取文件',web_fetch:'抓取网页',web_search:'网页搜索',browser_open:'打开网页',browser_read:'读取网页',create_file:'新建文件',edit_file:'修改文件',delete_file:'删除文件',run_command:'运行命令',mcp_call:'MCP 调用',webhook_post:'Webhook 外发',browser_click:'网页点击',browser_fill:'网页填写',browser_submit:'网页提交',create_routine:'新建暂停的例程',computer_use:'电脑操作（需本机配置）'};
+const TOOL_LABELS=CrewUI.toolLabels;
 function report(v){$('bot-error').textContent=v||'';}
 // 密钥引用只跟随当前接口源。路径、大小写和默认端口的等价写法可保留原配置。
 const keyHint=document.createElement('p');
