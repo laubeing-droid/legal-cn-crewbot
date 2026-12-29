@@ -44,7 +44,7 @@ try{
  assert.ok(ref.tools.includes('cua_run_code'),'Windows provider unavailable');
  const program=async value=>{
   const result=await computerUse({botId,call:{args:{action:'program',value}}});
-  if(result.error)throw Error(result.error+' '+(result.text??'').slice(0,180));
+  if(result.error)throw Error(result.error+' '+(result.text??'').slice(0,440));
   return result.text;
  };
  const state=await program(`
@@ -55,8 +55,8 @@ try{
   if(!candidate)throw Error('Missing fixture')
   const testWindow=await targetApp.getWindow(candidate.windowId)
   const initial=await testWindow.getAccessibilityTree()
-  const buttonId=/\\[([\\d/\\-]+)\\] Button "Record click"/.exec(initial)?.[1]
-  if (!buttonId || !initial.includes('Count 41')) throw Error('Unexpected controls')
+  const buttonId=/\\[([\\d/\\-]+)\\] Button(?: focused)? "Record click"/.exec(initial)?.[1]
+  if (!buttonId || !initial.includes('Count 41')) throw Error('Unexpected controls '+JSON.stringify(initial.split('\\n').filter(line=>/Count 41|Record click/.test(line)).slice(0,2)))
   console.log('Ready')
  `);
  assert.match(state,/Ready/);

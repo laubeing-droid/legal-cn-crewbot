@@ -10,13 +10,18 @@ export function system(script,input='',interactive=false,extra={}) {
   const exe=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
   const options={windowsHide:!interactive,env:{...process.env,...extra},encoding:'utf8'};
   if(interactive)options.stdio='inherit';
-  else options.input=input;
-  const child=spawnSync(exe,['-NoLogo','-NoProfile','-STA','-Command',"$ErrorActionPreference='Stop';"+script],options);
-  if(child.status!==0)throw Error('Windows 用户保护操作未完成。请使用原 Windows 帐户，核对系统权限。');
+  else options.input=Buffer.from(input).toString('base64')+'\r\n';
+  const decoder=interactive||!input?'':'$crewValue=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()));';
+  const source="$ErrorActionPreference='Stop';try {"+decoder+script+"} catch {[Console]::Error.Write($_.Exception.GetType().Name);exit 1}";
+  const child=spawnSync(exe,['-NoLogo','-NoProfile','-STA','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],options);
+  if(child.status!==0){
+    const code=child.error?.code||(/^[A-Za-z]+Exception$/.test(child.stderr)?child.stderr:'退出码 '+child.status);
+    throw Error('Windows 用户保护操作未完成。请使用原 Windows 帐户，核对系统权限。'+code);
+  }
   return child.stdout;
 }
-const protect=value=>system('[Console]::Write((ConvertFrom-SecureString (ConvertTo-SecureString ([Console]::In.ReadToEnd()) -AsPlainText -Force)))',value);
-const unprotect=value=>system('$s=ConvertTo-SecureString ([Console]::In.ReadToEnd());[Console]::Write(([Net.NetworkCredential]::new("",$s)).Password)',value);
+const protect=value=>system('[Console]::Write((ConvertFrom-SecureString (ConvertTo-SecureString $crewValue -AsPlainText -Force)))',value);
+const unprotect=value=>system('$s=ConvertTo-SecureString $crewValue;[Console]::Write(([Net.NetworkCredential]::new("",$s)).Password)',value);
 const random=()=>randomBytes(32).toString('base64url');
 
 export async function saveIdentity(home,memoryKey=random()){

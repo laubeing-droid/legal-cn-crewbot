@@ -72,7 +72,7 @@ async function main(){
   console.log('可关闭窗口，服务继续运行。停服请双击「停止服务」。');
   system('Start-Process -FilePath $env:CREW_URL','',false,{CREW_URL:url});
   if((await ask('浏览器要求登录？按 Y 复制访问口令，直接回车跳过。仅在本机粘贴，用后清空剪贴板。')).toLowerCase()==='y'){
-    system('Set-Clipboard -Value ([Console]::In.ReadToEnd())',credentials.token);
+    system('Set-Clipboard -Value $crewValue',credentials.token);
     console.log('已复制，回到工作台粘贴。');
   }
 }
