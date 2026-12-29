@@ -16,11 +16,10 @@
   // 契约下载端点：产物与工作区文件按任务取，服务端做越界拒绝并带 Content-Disposition。
   const downloadUrl = (taskId, path) => "/api/work/" + encodeURIComponent(taskId) + "/artifacts/" + String(path).split("/").map(encodeURIComponent).join("/");
   // 与 src/crew/actions.mjs 的 ACTIONS 注册表对齐（前端只读镜像，服务端仍是最终裁决）：
-  // 「始终允许（自动运行）」对所有 effect≠read 的登记动作显示——常设授权已改为岗位级
-  // 自动运行总开关（bot.auto_run），旧的按动作常设资格（STANDING_ELIGIBLE）机制已移除。
+  // bot.auto_run 仅允许新建工作区文件自动执行，其他写操作须单独审批。
   const EFFECT = {
     read_file: "read", web_fetch: "read", web_search: "read", browser_open: "read", browser_read: "read",
-    create_file: "local_write", edit_file: "local_write", delete_file: "destructive",
+    create_routine: "local_write", computer_use: "command", create_file: "local_write", edit_file: "local_write", delete_file: "destructive",
     run_command: "command", mcp_call: "outbound", webhook_post: "outbound",
     browser_click: "command", browser_fill: "command", browser_submit: "command",
   };
@@ -33,6 +32,8 @@
     web_search:     { required: ["query"],             target: ["检索词", (a) => a.query] },
     browser_open:   { required: ["url"],               target: ["网址", (a) => a.url] },
     browser_read:   { required: [],                    target: ["目标", () => null] },
+    create_routine: { required: ["title", "goal"], target: ["例程", (a) => a.title] },
+    computer_use:   { required: [], target: ["电脑操作", (a) => a.action || a.instruction] },
     create_file:    { required: ["path", "content"],   target: ["对象路径", (a) => a.path] },
     edit_file:      { required: ["path", "content"],   target: ["对象路径", (a) => a.path] },
     delete_file:    { required: ["path"],              target: ["对象路径", (a) => a.path] },
@@ -81,10 +82,11 @@
           if (!response.ok || !response.body) throw Object.assign(new Error("推送通道未接通（" + response.status + "）"), { status: response.status });
           attempt = 0;
           onStatus?.("live");
+          const reader = response.body.getReader();
           const decoder = new TextDecoder();
           let buffer = "";
           for (;;) {
-            const { done, value } = await response.body.read();
+            const { done, value } = await reader.read();
             if (closed) { controller.abort(); return; }
             if (done) break;
             armWatchdog(); // 任何帧（含心跳）都算活着
@@ -125,16 +127,18 @@
     const lacking = spec ? spec.required.some((key) => typeof args?.[key] !== "string" || args[key].length === 0) : true;
     const valid = typeof approvalId === "string" && approvalId.length > 0 && isHash(hash) && !!spec && !lacking;
     const decision = data?.decision;
-    const badge = decision
+    const badge = ["granted","denied"].includes(decision?.decision)
       ? decision.decision === "denied"
         ? "已拒绝" + (decision.reason ? "：" + decision.reason : "")
         : (decision.standing ? "始终允许" : "已批准")
       : (["approval_expired", "approval_missing"].includes(task.blockReason) ? "已过期" : null);
     const box = make("section", "approval-card");
+    const failure = make("p", "error");
+    failure.setAttribute("role", "alert");
     const controls = [];
     const run = async (fn) => {
       for (const b of controls) b.disabled = true;
-      try { await fn(); } catch { /* 错误由页面处理器呈现；这里只负责恢复按钮 */ } finally { for (const b of controls) b.disabled = false; }
+      try { failure.textContent = ""; await fn(); } catch (error) { failure.textContent = "未收到审批结果，请先刷新核对。" + error.message; } finally { for (const b of controls) b.disabled = false; }
     };
     const button = (label, cls, fn) => { const b = make("button", cls, label); b.type = "button"; b.addEventListener("click", () => void run(fn)); controls.push(b); return b; };
     if (badge) box.append(make("p", "work-badge approval-final", badge));
@@ -163,12 +167,15 @@
     } else {
       fields.append(kv(targetLabel, targetText, "work-code"));
     }
-    fields.append(
+    const evidence = make("details", "work-evidence");
+    const identifiers = make("dl","work-fields");
+    identifiers.append(
       kv("哪台电脑", handlers.hostname || "本机"),
       kv("审批哈希", typeof hash === "string" ? hash : "未提供", "work-code"),
       kv("调用编号", approvalId || "未提供", "work-code"),
     );
-    box.append(fields);
+    evidence.append(make("summary","","核对设备和审批编号"), identifiers);
+    box.append(fields, evidence);
     if (typeof args?.content === "string") {
       const preview = make("pre", "work-preview", args.content);
       preview.tabIndex = 0;
@@ -184,9 +191,12 @@
     if (badge) return box; // 终态驻留：只留记录与徽标，不再可交互
     if (!valid) box.append(make("p", "work-warning", "没有足够信息核对这次调用，不能批准。"));
     const actions = make("div", "work-actions");
-    if (valid) actions.append(button("允许一次", "primary", () => handlers.allow?.()));
-    if (valid && EFFECT[call.name] !== "read") actions.append(button("始终允许（自动运行）", "quiet", () => {
-      if (!window.confirm("打开自动运行：该岗位所有动作将自动执行（含外发与删除），结果不明时仍会停下等你查实。可随时在岗位页关闭。")) return;
+    if (valid) actions.append(button("允许一次", "primary", () => {
+      if (EFFECT[call.name]!=="read" && call.name!=="create_file" && !window.confirm("确认允许此次操作？请核对目标和内容，执行后可能无法撤销。"))return;
+      return handlers.allow?.();
+    }));
+    if (valid && call.name === "create_file") actions.append(button("始终允许（自动运行）", "quiet", () => {
+      if (!window.confirm("打开自动运行："+(task.botName||task.botId)+" 将可自动新建工作区文件。修改、删除和外发等操作仍需逐次审批。可随时在岗位页关闭。")) return;
       return handlers.standing?.();
     }));
     const denyBox = make("div", "approval-deny");
@@ -212,8 +222,137 @@
       button("取消", "quiet", () => { denyBox.hidden = true; denyHint.textContent = ""; reason.value = ""; }),
     );
     denyBox.append(denyRow);
-    box.append(actions, denyBox);
+    box.append(actions, denyBox, failure);
     return box;
   }
-  globalThis.CrewUI = { store, token, endpoints, downloadUrl, EFFECT, lastSeq, saveSeq, connectEvents, approvalCard };
+  const workGroup = ({state}) => {
+    if (state === "awaiting_approval") return "review";
+    if (["queued","running","stopping"].includes(state)) return "active";
+    if (["complete","completed","delivered"].includes(state)) return "done";
+    return "other";
+  };
+  globalThis.CrewUI = { workGroup, store, token, endpoints, downloadUrl, EFFECT, lastSeq, saveSeq, connectEvents, approvalCard };
 })();
+
+// 站内导航共用原生控件。命令面板只跳转或聚焦，不能直接提交有副作用的请求。
+if (typeof document?.addEventListener === "function") document.addEventListener("DOMContentLoaded", () => {
+  const node = (tag, label, cls) => Object.assign(document.createElement(tag), {textContent:label, className:cls || ""});
+  const id = key => document.getElementById(key);
+  const routes = [
+    ["/","会话","M4 5h16v12H9l-5 4V5Zm4 4h8m-8 4h4"],
+    ["/work","任务","M5 3h14v18H5zM9 8h6m-6 6 2 2 4-5"],
+    ["/bots","同事","M8 6V3h8v3M3 7h18v13H3zM8 12v2m8-2v2"],
+    ["/routines","例程","M4 12a8 8 0 1 1 2 5M1 9l3 4 4-4m4-2v5l3 2"],
+    ["/overview","总管","M3 5h18v14H3zM8 9v6m4-4v4m4-7v7"],
+    [null,"搜索","M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"],
+  ];
+  const rail = node("nav", "", "rail");
+  rail.setAttribute("aria-label", "主导航");
+  const logo = node("a", "", "mark");
+  logo.href = "/";
+  logo.setAttribute("aria-label","CrewBot 首页");
+  rail.append(logo);
+  for(const [href,label,d] of routes) {
+    const control = node(href ? "a" : "button",label);
+    if (href) {
+      control.href = href;
+      if (location.pathname === href) control.setAttribute("aria-current","page");
+    } else {
+      control.setAttribute("aria-keyshortcuts","Control+k Meta+k");
+      control.title = "搜索同事或功能（Ctrl / ⌘ + K）";
+      control.addEventListener("click", openSearch);
+    }
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox","0 0 24 24");
+    svg.setAttribute("aria-hidden","true");
+    const path = document.createElementNS(svg.namespaceURI,"path");
+    path.setAttribute("d",d);
+    svg.append(path);
+    control.prepend(svg);
+    rail.append(control);
+  }
+  document.body.prepend(rail);
+  const dialog = node("dialog", "", "commands");
+  dialog.setAttribute("aria-labelledby","command-title");
+  const title = node("h2","搜索同事或功能");
+  title.id = "command-title";
+  const search = node("input","");
+  search.type = "search";
+  search.placeholder = "输入同事、群聊或功能名称";
+  search.setAttribute("aria-label","关键词");
+  const results = node("div","","results");
+  const status = node("small","");
+  status.setAttribute("role","status");
+  const close = node("button","关闭","quiet");
+  close.addEventListener("click",()=>dialog.close());
+  const header = node("div","","work-section-head");
+  header.append(title,close);
+  dialog.append(header,search,status,results);
+  document.body.append(dialog);
+  const links = [
+    ["/","我的会话"], ["/work","交办任务"], ["/work?show=active","进行中的任务"], ["/work?show=review","待审批"], ["/work?show=done","已交付成果"],
+    ["/bots","管理同事与工具"], ["/bots?new=1","添加机器人"], ["/bots?tab=memory","记忆与更正"], ["/bots?tab=skills","技能预设"],
+    ["/routines","自动化例程"], ["/overview","总管 · 团队状态与用量"], ["/network","跨机协作"],
+  ];
+  function filter() {
+    const query = search.value.trim().toLowerCase();
+    const matching = links.filter(([,text])=>text.toLowerCase().includes(query));
+    results.replaceChildren(...matching.map(([href,text])=>Object.assign(node("a",text),{href})));
+    for(const trigger of document.querySelectorAll(".room-link, #new-group, #voice-call, #team-work")) {
+      if (trigger.disabled || trigger.hidden) continue;
+      const label = trigger.querySelector("strong")?.textContent || trigger.textContent;
+      if (!label.toLowerCase().includes(query)) continue;
+      const option = node("button",label);
+      option.addEventListener("click",()=>{dialog.close();trigger.click();});
+      results.append(option);
+    }
+    status.textContent = results.childElementCount ? results.childElementCount+" 项 · ↑↓ 选择，Enter 打开，Esc 关闭" : "没有匹配项，试试“审批”或“同事”。";
+  }
+  function openSearch() {
+    if (document.querySelector("dialog[open]")) return;
+    search.value = ""; filter(); dialog.showModal(); search.focus();
+  }
+  search.addEventListener("input",filter);
+  dialog.addEventListener("keydown",event=>{
+    if (event.isComposing) return;
+    const rows = Array.from(results.children);
+    if (!rows.length || event.target===close) return;
+    if (event.key==="Enter" && event.target===search) {event.preventDefault();rows[0].click();}
+    if (event.key==="ArrowDown" || event.key==="ArrowUp") {
+      event.preventDefault();
+      const next = rows.indexOf(event.target) + (event.key==="ArrowDown"?1:-1);
+      (rows[next] || search).focus();
+    }
+  });
+  document.addEventListener("keydown",event=>{
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==="k") {
+      event.preventDefault(); if(dialog.open)dialog.close();else openSearch();
+    }
+  });
+  id("find")?.addEventListener("click",openSearch);
+  // 原生链接不携带控制口令。仅对同源的下载端点加请求头，正文作为本地文件保存。
+  document.addEventListener("click",async event=>{
+    const link=event.target.closest("a[href]");
+    if(!link || link.origin!==location.origin || !/^\/api\/(attachments\/|work\/[^/]+\/artifacts\/)/.test(link.pathname))return;
+    event.preventDefault();
+    if(link.getAttribute("aria-busy")==="true")return;
+    const note=node("span","正在读取文件…","work-muted");note.setAttribute("role","status");
+    link.after(note);link.setAttribute("aria-busy","true");
+    try{
+      const res=await fetch(link.href,{headers:{Authorization:"Bearer "+CrewUI.token()},redirect:"error"});
+      if(!res.ok)throw Error("读取失败（"+res.status+"）");
+      const linkOut=node("a","");
+      const data=await res.blob();
+      const preview=!link.hasAttribute("download");
+      // 只把预览当纯文本显示，避免以本应用权限运行上传内容。
+      const url=URL.createObjectURL(preview?new Blob([data],{type:"text/plain;charset=utf-8"}):data);
+      linkOut.href=url;
+      if(preview){linkOut.target="_blank";linkOut.rel="noopener noreferrer";}
+      else linkOut.download=link.download || "crewbot-file";
+      linkOut.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      note.textContent=preview?"已请求打开文本预览":"已请求保存文件";
+      setTimeout(()=>note.remove(),4000);
+    }catch(e){note.textContent="文件未打开，请重试。"+e.message;note.className="error";}
+    finally{link.removeAttribute("aria-busy");}
+  });
+});

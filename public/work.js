@@ -88,9 +88,9 @@ async function standing(task, {approvalId, argHash}) {
   if (active.has(task.id) || needsReadback.has(task.id)) return;
   active.add(task.id); draw(known); show();
   try {
-    if (!window.confirm("打开「" + botName(task.botId) + "」自动运行：该岗位所有动作将自动执行（含外发与删除），结果不明时仍会停下等你查实。可随时在岗位页关闭。")) return;
     const roster = await api("/api/bots");
     await api("/api/bots", { revision: roster.revision, bot: { id: task.botId, auto_run: true }, requestId: "auto-" + Date.now() + "-" + Math.floor(Math.random() * 1e9) });
+    active.delete(task.id);
     await change(task, "approval", {argHash, allow: true, approvalId});
   } catch (e) {
     show(e.message + (e.uncertain ? " 不要重复点；先核对任务状态和回执。" : ""));
@@ -104,7 +104,7 @@ function taskContent(task) {
   head.append(make("div",botName(task.botId),"work-bot"),make("span",stateNames[task.state] || task.state || "状态未知","work-badge"));
   if(turnLost(task))head.append(make("span","turn-lost",TURN_LOST_TEXT));
   block.append(head,make("h3",task.goal,"work-goal"));
-  const meta=[stamp(task.createdAt),Number.isInteger(task.step)?task.step+" 轮模型调用":"",task.id?"任务 "+task.id:""].filter(Boolean);
+  const meta=[stamp(task.createdAt),Number.isInteger(task.step)?task.step+" 轮模型调用":""].filter(Boolean);
   block.append(make("p",meta.join(" · "),"work-meta"));
   if(task.error)block.append(make("p",task.error,"work-warning"));
   const unknown=["interrupted","uncertain"].includes(task.state);
@@ -128,8 +128,9 @@ function taskContent(task) {
   const verification=task.verification;
   if(verification){
     const names={artifact_verified:"产物已在服务器读回核验",read_receipts:"已取得读取回执",response_only:"只有模型答复，未核实实际产物",tool_errors:"有工具错误，不能按成功验收",not_completed:"未完成验收",mutation_uncertain:"写入结果未知，需人工核对"};
-    const check=make("section",undefined,"work-verification");
-    check.append(make("h4","验收依据"),make("p",names[verification.state] || "验收状态未知","work-muted"));
+    const check=make("details",undefined,"work-verification");
+    check.open=!!verification.verifiedArtifacts?.length;
+    check.append(make("summary","验收依据"),make("p",names[verification.state] || "验收状态未知","work-muted"));
     // A6 收尾：补上当前卡住的步骤与等待原因（审批中=等本人批准；受阻=给出来因）。
     const stuckSteps=(task.plan??[]).filter(s=>s.state==="blocked");
     if(stuckSteps.length||task.state==="awaiting_approval"){
@@ -213,21 +214,39 @@ function initCard(task) {
   const evidence=make("details",undefined,"work-evidence");
   const summary=make("summary","查看证据和审批记录");
   const evidenceBody=make("div",undefined,"work-evidence-body");
-  evidence.append(summary,evidenceBody);
+  evidence.append(summary,make("p","任务 "+task.id,"work-meta"),evidenceBody);
+  element.id="task-"+task.id;
+  element.tabIndex=-1;
   element.append(content,evidence);
   const rec={id:task.id,element,content,evidence,evidenceBody,signature:"",raw:null};
   evidence.addEventListener("toggle",()=>{if(evidence.open)void loadEvents(rec);});
   return rec;
 }
+const filter=$("work-filter");
+const selected=params.get("show");
+filter.value=["active","review","done","other"].includes(selected)?selected:"all";
+if(selected || params.has("task")) $("new-task").open=false;
+filter.addEventListener("change",()=>draw(known));
+let firstTarget=params.get("task");
 function draw(tasks) {
   known=tasks;
+  if(filter.value!=="all") tasks=tasks.filter(t=>Crew.workGroup(t)===filter.value);
+  $("filter-count").textContent="当前 "+tasks.length+" 项";
+  if(firstTarget && !tasks.some(t=>t.id===firstTarget)) {
+    show("找不到这项任务，请检查会话或查看近期任务。");
+    firstTarget=null;
+  }
   const ids=new Set(tasks.map((t)=>t.id));
   for(const [id,rec] of cards)if(!ids.has(id)){rec.element.remove();cards.delete(id);}
   const list=$("work-tasks");
-  if(!tasks.length){if(list.childNodes.length!==1 || list.firstChild?.dataset.empty!=="true"){const e=make("p","还没有任务。交办后可在这里停手、审批或续办。","work-muted");e.dataset.empty="true";list.replaceChildren(e);}return;}
+  if(!tasks.length){
+    const e=make("p",filter.value==="all"?"还没有任务。交办后可在这里查看进度与成果。":"当前范围没有任务，请切换查看范围。","empty work-panel");
+    e.dataset.empty="true";list.replaceChildren(e);return;
+  }
   if(list.firstChild?.dataset.empty==="true")list.replaceChildren();
   const ordered=tasks.map((task)=>{
     const rec=cards.get(task.id) || initCard(task);cards.set(task.id,rec);
+    rec.element.dataset.group=Crew.workGroup(task);
     const next=JSON.stringify([task,active.has(task.id),needsReadback.has(task.id)]);
     if(next!==rec.signature){
       const planWasOpen=rec.content.querySelector(".work-plan-details")?.open;
@@ -238,6 +257,10 @@ function draw(tasks) {
     return rec.element;
   });
   for(const [i,el] of ordered.entries())if(list.children[i]!==el)list.insertBefore(el,list.children[i] || null);
+  if(firstTarget){
+    cards.get(firstTarget)?.element.focus();
+    firstTarget=null;
+  }
 }
 
 async function poll(){
@@ -277,11 +300,15 @@ $("work-form").addEventListener("submit",async(e)=>{
   e.preventDefault();
   if(submitting||!token)return;
   const botId=$("worker").value, goal=$("goal").value.trim();
-  if(!goal||!botId)return;
+  if(!goal||!botId){show("请先选择同事并写下任务目标。");return;}
+  if(!window.confirm("确认将任务交给 "+botName(botId)+"？提交后可能调用模型。"))return;
+  $("dispatch-status").textContent="正在提交…";
   if(draft?.goal!==goal || draft.botId!==botId)draft={botId,goal,requestId:requestId(),...(roomId?{roomId}:{} )};
   submitting=true;$("work-submit").disabled=true;show();
   try{
     const submitted=await api("/api/work",draft);
+    filter.value="all";
+    $("dispatch-status").textContent="已交给"+botName(botId)+"，请在任务记录中查看进度。";
     draft=undefined;
     if($("goal").value.trim()===goal && $("worker").value===botId)$("goal").value="";
     if(submitted?.id){lastPoll++;draw([submitted,...known.filter(task=>task.id!==submitted.id)]);}
@@ -289,7 +316,7 @@ $("work-form").addEventListener("submit",async(e)=>{
   }catch(err){
     show(err.message+(err.uncertain?" 原样重发会沿用原请求号。":""));
     if(err.status===401)bearerExpired();
-  }finally{submitting=false;$("work-submit").disabled=authFailed||!$("worker").value;}
+  }finally{if($("dispatch-status").textContent==="正在提交…")$("dispatch-status").textContent="未收到交办回执。";submitting=false;$("work-submit").disabled=authFailed||!$("worker").value;}
 });
 $("work-refresh").addEventListener("click",()=>void poll());
 $("worker").addEventListener("change",()=>{$("work-submit").disabled=authFailed||submitting||invalidRoom||!$("worker").value;});
@@ -309,10 +336,10 @@ async function launch(){
     const workers=state.bots.filter(b=>["api","synthetic"].includes(b.backend) && (!room || room.members.includes(b.id)));
     const label=room?.name;
     if(label)$("work-context").textContent="来自会话："+label+"。只将下方任务文字发给指定机器人，不附带聊天正文。";
-    if(label)$("work-back").href="/?room="+encodeURIComponent(room.id);
+    if(label)$("work-back").href="/#room="+encodeURIComponent(room.id);
     const blank=make("option","请选择机器人");blank.value="";
     $("worker").replaceChildren(blank,...workers.map((b)=>{
-      const option=make("option",b.name+(b.role?" · "+b.role:""));option.value=b.id;return option;
+      const option=make("option",b.name);option.value=b.id;return option;
     }));
     const requested=params.get("bot");
     if(workers.some(b=>b.id===requested))$("worker").value=requested;
@@ -338,7 +365,7 @@ function listen() {
     },
     onEvent(event) {
       const type = event.type || event.topic || event.event || "";
-      if (/^(task\.|approval\.|bot\.)/.test(type)) void poll();
+      if (/^(task\.state|approval\.|bot\.)/.test(type)) void poll();
     },
   });
 }

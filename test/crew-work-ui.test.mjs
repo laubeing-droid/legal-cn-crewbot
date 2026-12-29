@@ -135,7 +135,7 @@ test('CrewBot Work synthetic UI: named dispatch, exact approval, pause/resume, t
  assert.ok(follow.hidden);
 });
 
-test('审批卡通用化：写动作都有「始终允许（自动运行）」且先确认再放行，终态徽标驻留不可交互',async()=>{
+test('审批卡通用化：只有新建工作区文件能自动运行，命令和外发逐次确认，终态徽标驻留不可交互',async()=>{
  // 独立薄壳：只装 shared.js，直接驱动 CrewUI.approvalCard（存储桩与上方同一口径）。
  const confirmBox={asked:0,answer:false,msgs:[]};
  const context=vm.createContext({
@@ -156,26 +156,33 @@ test('审批卡通用化：写动作都有「始终允许（自动运行）」�
  assert.match(allText(cmdCard),/echo done/);
  assert.ok(find(cmdCard,'summary','查看命令'),'run_command 卡须有查看命令入口');
  assert.ok(find(cmdCard,'button','允许一次'));
- assert.ok(find(cmdCard,'button','始终允许（自动运行）'),'写动作都有自动运行入口');
+ assert.ok(!find(cmdCard,'button','始终允许（自动运行）'));
+ find(cmdCard,'button','允许一次').fire('click');await tick();
+ assert.equal(allowed,0,'取消命令确认时不得执行');
+ assert.equal(confirmBox.asked,1);
+ confirmBox.answer=true;
  find(cmdCard,'button','允许一次').fire('click');await tick();
  assert.equal(allowed,1);
- assert.equal(confirmBox.asked,0,'允许一次不弹自动运行确认');
- // 「始终允许（自动运行）」：先弹确认（含外发/删除与岗位页关闭口径），确认后走 handlers.standing。
- find(cmdCard,'button','始终允许（自动运行）').fire('click');await tick();
- assert.equal(confirmBox.asked,1);
+ assert.equal(confirmBox.asked,2);
+ const fileCard=Crew.approvalCard({...cmdTask,approval:{...cmdTask.approval,decision:'require_approval',call:{name:'create_file',args:{path:'new.txt',content:'合成内容'}}}},handlers);
+ assert.ok(find(fileCard,'button','始终允许（自动运行）'));
+ confirmBox.answer=false;
+ find(fileCard,'button','始终允许（自动运行）').fire('click');await tick();
+ assert.equal(confirmBox.asked,3);
  assert.equal(standing,0,'用户取消则不放行');
- assert.match(confirmBox.msgs[0],/打开自动运行/);
- assert.match(confirmBox.msgs[0],/含外发与删除/);
- assert.match(confirmBox.msgs[0],/可随时在岗位页关闭/);
+ assert.match(confirmBox.msgs[2],/打开自动运行/);
+ assert.match(confirmBox.msgs[2],/自动新建工作区文件/);
+ assert.match(confirmBox.msgs[2],/可随时在岗位页关闭/);
  confirmBox.answer=true;
- find(cmdCard,'button','始终允许（自动运行）').fire('click');await tick();
- assert.equal(standing,1,'确认后交页面处理器打开自动运行并放行本单');
- // webhook_post：外发动作同样能批（允许一次），同样给「始终允许（自动运行）」——岗位级开关管所有登记动作。
+ find(fileCard,'button','始终允许（自动运行）').fire('click');await tick();
+ assert.equal(standing,1,'确认后交页面处理器打开岗位文件新建免审并放行本单');
  const hookTask={...base,approval:{approvalId:'approval-hook',argHash:hash,call:{id:'call-hook',name:'webhook_post',args:{url:'https://example.com/hook',body:'{"ok":true}'}}}};
  const hookCard=Crew.approvalCard(hookTask,handlers);
  assert.match(allText(hookCard),/https:\/\/example\.com\/hook/);
  assert.ok(find(hookCard,'button','允许一次'));
- assert.ok(find(hookCard,'button','始终允许（自动运行）'),'外发动作也在自动运行覆盖内');
+ assert.ok(!find(hookCard,'button','始终允许（自动运行）'),'外发不允许自动运行');
+ confirmBox.answer=false;find(hookCard,'button','允许一次').fire('click');await tick();
+ assert.equal(allowed,1,'取消外发确认不得执行');confirmBox.answer=true;
  find(hookCard,'button','允许一次').fire('click');await tick();
  assert.equal(allowed,2);
  assert.ok(find(hookCard,'summary','查看完整输入'));
