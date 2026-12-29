@@ -1,0 +1,144 @@
+{
+  "started": "2026-12-29T13:55:06.053Z",
+  "bots": [
+    {
+      "backend": "api",
+      "protocol": "chat",
+      "model": "Qwen3-0.6B",
+      "baseUrl": "http://127.0.0.1:19891/v1",
+      "maxOutputTokens": 512,
+      "id": "chief",
+      "name": "总管",
+      "role": "只使用中文，回答简洁。",
+      "tools": [],
+      "primary": true
+    },
+    {
+      "backend": "api",
+      "protocol": "chat",
+      "model": "Qwen3-0.6B",
+      "baseUrl": "http://127.0.0.1:19891/v1",
+      "maxOutputTokens": 512,
+      "id": "clerk",
+      "name": "文员",
+      "role": "You are an assistant that uses tools to create documents.",
+      "tools": [
+        "create_file"
+      ]
+    }
+  ],
+  "elapsedMs": {
+    "chat": 593,
+    "beforeApproval": 1373,
+    "afterApproval": 1775,
+    "total": 3899
+  },
+  "serving": {
+    "id": "Qwen3-0.6B",
+    "aliases": [
+      "Qwen3-0.6B"
+    ],
+    "tags": [],
+    "object": "model",
+    "architecture": {
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "text"
+      ]
+    },
+    "created": 1798552506,
+    "owned_by": "llamacpp",
+    "meta": {
+      "vocab_type": 2,
+      "n_vocab": 151936,
+      "n_ctx": 4096,
+      "n_ctx_train": 40960,
+      "n_embd": 1024,
+      "n_params": 596049920,
+      "size": 390753280,
+      "ftype": "Q4_K - Medium"
+    }
+  },
+  "group": "group:b7267aea-b7b9-4c94-ae96-fcafe6fa05f6",
+  "chat": {
+    "state": "completed",
+    "bot": "chief",
+    "text": "一共有10本书。",
+    "error": null
+  },
+  "answerCount": 1,
+  "submission": {
+    "requestId": "local-write-1",
+    "roomId": "group:b7267aea-b7b9-4c94-ae96-fcafe6fa05f6",
+    "botId": "clerk",
+    "goal": "请新建文件 meeting.txt，内容是：周五下午三点，请到二楼会议室参加例会。"
+  },
+  "before": {
+    "id": "2e281624-6301-458f-8a17-154df6052b9c",
+    "state": "awaiting_approval",
+    "result": null,
+    "error": null,
+    "call": {
+      "id": "VZlnCjGBaQCvYRHAoESWeqJWPOeuhaKd",
+      "name": "create_file",
+      "args": {
+        "path": "meeting.txt",
+        "content": "周五下午三点，请到二楼会议室参加例会。"
+      }
+    }
+  },
+  "restored": true,
+  "done": {
+    "id": "2e281624-6301-458f-8a17-154df6052b9c",
+    "state": "completed",
+    "result": "文件 \"meeting.txt\" 已成功创建，内容为：\"周五下午三点，请到二楼会议室参加例会。\"。",
+    "error": null,
+    "verification": {
+      "state": "artifact_verified",
+      "verifiedArtifacts": [
+        {
+          "path": "meeting.txt",
+          "bytes": 57,
+          "sha256": "9f5581d44d7a791063be0c5ed7bfa44994d3768097a091a3759d1090e2ccea06"
+        }
+      ],
+      "readCount": 0,
+      "failedTools": 0
+    }
+  },
+  "artifact": {
+    "name": "meeting.txt",
+    "content": "周五下午三点，请到二楼会议室参加例会。",
+    "bytes": 57,
+    "sha256": "9f5581d44d7a791063be0c5ed7bfa44994d3768097a091a3759d1090e2ccea06"
+  },
+  "deduped": true,
+  "metrics": {
+    "bots": [
+      {
+        "botId": "clerk",
+        "tokens": {
+          "input": 635,
+          "output": 64
+        },
+        "elapsedMs": {
+          "avg": 10,
+          "max": 10,
+          "toolResults": 1
+        },
+        "failures": 0,
+        "blocked": 0,
+        "stuck": []
+      }
+    ],
+    "chat": {
+      "total": 1,
+      "byState": {
+        "completed": 1
+      }
+    }
+  },
+  "passed": true
+}
