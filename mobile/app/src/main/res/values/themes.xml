@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.CrewBot.Shell" parent="android:Theme.Material">
-        <item name="android:colorPrimary">@color/bg</item>
-        <item name="android:colorPrimaryDark">@color/bg</item>
-        <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">@color/bg</item>
+    <style name="Theme.CrewBot.Shell" parent="android:Theme.Material.Light.DarkActionBar">
+        <item name="android:colorPrimary">@color/nav</item>
+        <item name="android:colorPrimaryDark">@color/nav</item>
+        <item name="android:statusBarColor">@color/nav</item>
+        <item name="android:navigationBarColor">@color/nav</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:textColorHint">@color/muted</item>
+        <item name="android:forceDarkAllowed">false</item>
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>

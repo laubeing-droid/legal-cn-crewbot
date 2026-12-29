@@ -2,6 +2,7 @@ package app.crewbot.shell;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
@@ -9,6 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Environment;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -22,9 +24,11 @@ import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.RadioGroup;
@@ -41,18 +45,17 @@ import java.util.List;
 /**
  * CrewBot Android 薄壳：一个 WebView 加载用户配置的 CrewBot 站点。
  * 应用本身不含业务逻辑——聊天、交办、审批、收文件全部是 CrewBot Web 端自己的行为。
- * 壳只做六件事：首启配置页（含 crewbot://pair?… 配对信息带入）、口令带入、下载转发到 Downloads、
- * 权限弹窗转发、crewbot://room/<id> 深链跳原会话、渲染进程崩溃后重建 WebView。
+ * 壳负责配对、设备鉴权、下载、麦克风权限、会话跳转、审批提醒和 WebView 恢复。
  */
 public class MainActivity extends Activity {
 
-    private static final String PREFS = "crewbot-shell";
-    private static final String KEY_MODE = "mode"; // "direct" | "relay"
-    private static final String KEY_URL = "url";
-    private static final String KEY_SECRET = "secret";
+    static final String PREFS = "crewbot-shell";
+    static final String KEY_MODE = "mode";
+    static final String KEY_URL = "url";
+    static final String KEY_SECRET = "sealedCredential";
 
     // 壳与 Web 端的凭据契约：
-    // 直连模式——CrewBot 页面自身从 sessionStorage["pangdun-token"] 读口令（见 repo public/shared.js:11），
+    // 直连模式只注入可撤销的设备凭据，主机口令不传到手机。
     // 壳在文档脚本阶段写入，页面启动即登录，无需用户再敲一次。
     // 中继模式——配对信息整条（crewbot://pair?… URI 或裸码）写给 sessionStorage["crewbot-relay-offer"]，
     // 由中继侧页面读取；该键是壳侧提议的契约，见 mobile/BUILD.md。
@@ -60,13 +63,17 @@ public class MainActivity extends Activity {
     private static final String KEY_RELAY_OFFER = "crewbot-relay-offer";
 
     private static final int REQ_WEB_PERMS = 41;
+    private static final int REQ_NOTIFY = 42;
     private static final int MENU_SETTINGS = 1;
     private static final int MENU_RELOAD = 2;
+    private static final int MENU_NOTIFY = 3;
+    private static final int MENU_FORGET = 4;
 
     private SharedPreferences prefs;
     private ScrollView configPanel;
     private FrameLayout webContainer;
     private RadioGroup modeGroup;
+    private CheckBox notifyApprovals;
     private EditText addrInput;
     private EditText secretInput;
     private TextView secretLabel;
@@ -100,6 +107,7 @@ public class MainActivity extends Activity {
         configPanel = findViewById(R.id.config_panel);
         webContainer = findViewById(R.id.web_container);
         modeGroup = findViewById(R.id.mode_group);
+        notifyApprovals = findViewById(R.id.notify_approvals);
         addrInput = findViewById(R.id.addr_input);
         secretInput = findViewById(R.id.secret_input);
         secretLabel = findViewById(R.id.secret_label);
@@ -110,14 +118,17 @@ public class MainActivity extends Activity {
         modeGroup.setOnCheckedChangeListener((group, checkedId) -> paintModeHints());
 
         String savedUrl = prefs.getString(KEY_URL, "");
-        if (savedUrl.isEmpty()) {
-            showConfig();
-        } else {
-            config = new ShellConfig(
-                    "relay".equals(prefs.getString(KEY_MODE, "direct")),
-                    savedUrl,
-                    prefs.getString(KEY_SECRET, ""));
+        prefs.edit().remove("secret").apply(); // discard the old plaintext credential
+        secretInput.setSaveEnabled(false);
+        try {
+            if (!isHttpUrl(savedUrl)) throw new IllegalStateException();
+            config = new ShellConfig("relay".equals(prefs.getString(KEY_MODE,"direct")),savedUrl,
+                    DeviceKey.open(savedUrl,prefs.getString(KEY_SECRET,"")));
             openWeb();
+            if (!config.relay && ApprovalService.enabled(prefs)) setAlerts(true);
+        } catch (Exception ignored) {
+            showConfig();
+            if(isHttpUrl(savedUrl))addrInput.setText(savedUrl);
         }
         handleCrewbotIntent(getIntent());
     }
@@ -132,10 +143,11 @@ public class MainActivity extends Activity {
     // ---------- 配置页 ----------
 
     private void showConfig() {
+        notifyApprovals.setChecked(ApprovalService.enabled(prefs));
         if (config != null) {
             modeGroup.check(config.relay ? R.id.mode_relay : R.id.mode_direct);
             addrInput.setText(config.url);
-            secretInput.setText(config.secret);
+            secretInput.setText("");
         } else {
             modeGroup.check(R.id.mode_direct);
         }
@@ -148,6 +160,7 @@ public class MainActivity extends Activity {
 
     private void paintModeHints() {
         boolean relay = modeGroup.getCheckedRadioButtonId() == R.id.mode_relay;
+        notifyApprovals.setVisibility(relay ? View.GONE : View.VISIBLE);
         addrInput.setHint(relay ? R.string.addr_hint_relay : R.string.addr_hint_direct);
         secretLabel.setText(relay ? R.string.secret_label_relay : R.string.secret_label_direct);
     }
@@ -164,19 +177,46 @@ public class MainActivity extends Activity {
             configStatus.setText(getString(R.string.bad_secret, getString(relay ? R.string.secret_label_relay : R.string.secret_label_direct)));
             return;
         }
-        config = new ShellConfig(relay, url, secret);
-        prefs.edit()
-                .putString(KEY_MODE, relay ? "relay" : "direct")
-                .putString(KEY_URL, url)
-                .putString(KEY_SECRET, secret)
-                .apply();
-        openWeb();
+        String origin=originRule(Uri.parse(url));
+        if (origin==null || (!relay && !secret.matches("[a-zA-Z0-9_-]{32}"))) {
+            configStatus.setText(R.string.pair_invalid);
+            return;
+        }
+        Button save=findViewById(R.id.save_button);
+        save.setEnabled(false);
+        configStatus.setText(R.string.pair_check);
+        new Thread(() -> {
+            try {
+                String value=relay?secret:Pairing.redeem(origin,secret);
+                String target=relay?url:origin;
+                String sealed=DeviceKey.seal(target,value);
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    save.setEnabled(true);
+                    secretInput.setText("");
+                    boolean alerts = !relay && notifyApprovals.isChecked();
+                    ApprovalService.disable(this, prefs);
+                    config=new ShellConfig(relay,target,value);
+                    prefs.edit().putString(KEY_MODE,relay?"relay":"direct").putString(KEY_URL,target)
+                        .putString(KEY_SECRET,sealed).apply();
+                    openWeb();
+                    if (alerts) requestAlerts();
+                });
+            } catch(Exception ignored) {
+                runOnUiThread(()->{
+                    save.setEnabled(true);
+                    configStatus.setText(R.string.pair_failed);
+                });
+            }
+        }).start();
     }
 
     private static boolean isHttpUrl(String url) {
-        Uri uri = Uri.parse(url);
-        return ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))
-                && uri.getHost() != null && !uri.getHost().isEmpty();
+        try {
+            java.net.URI uri=new java.net.URI(url);
+            return "https".equals(uri.getScheme()) && uri.getHost()!=null && uri.getUserInfo()==null
+                && uri.getRawQuery()==null && uri.getFragment()==null;
+        } catch(Exception ignored) { return false; }
     }
 
     // ---------- WebView ----------
@@ -186,6 +226,7 @@ public class MainActivity extends Activity {
         webContainer.setVisibility(View.VISIBLE);
         if (webView != null) webView.onResume();
         rebuildWebView();
+        invalidateOptionsMenu();
     }
 
     /** 释放旧 WebView 并建新的。首次连接、改配置、渲染进程崩溃都走这里。 */
@@ -212,14 +253,32 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(false);
         s.setAllowFileAccessFromFileURLs(false);
         s.setAllowUniversalAccessFromFileURLs(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             String origin = originRule(Uri.parse(config.url));
             if (origin != null) {
                 String assignment = config.relay
                         ? "sessionStorage.setItem(\"" + KEY_RELAY_OFFER + "\", " + jsStr(config.secret) + ");"
-                        : "sessionStorage.setItem(\"" + KEY_PAGE_TOKEN + "\", " + jsStr(config.secret) + ");";
+                        : "window.crewbotDeviceToken=" + jsStr(config.secret) + ";";
+                if (!config.relay && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                    WebViewCompat.addWebMessageListener(view, "CrewSession", java.util.Collections.singleton(origin),
+                        (v, msg, source, main, reply) -> {
+                            if (main && v == webView && sameOrigin(source, Uri.parse(config.url))
+                                    && "forget".equals(msg.getData())) confirmForget();
+                        });
+                    // Sign out of the native session too, or reloading would silently sign back in.
+                    assignment += "window.addEventListener('click', function(e) {"
+                            + "if (e.isTrusted && e.target.id === 'sign-out') {"
+                            + "e.preventDefault(); e.stopImmediatePropagation(); CrewSession.postMessage('forget');"
+                            + "}}, true);";
+                    WebViewCompat.addWebMessageListener(view,"CrewDownloads",java.util.Collections.singleton(origin),
+                        (v,msg,source,main,reply)->{
+                            if(!main||v!=webView||!sameOrigin(source,Uri.parse(config.url)))return;
+                            String link=msg.getData();
+                            if(link!=null)onDownloadStart(link,v.getSettings().getUserAgentString(),null,null,0);
+                        });
+                }
                 WebViewCompat.addDocumentStartJavaScript(view,
                         "(function(){try{" + assignment + "}catch(e){}})();", java.util.Collections.singleton(origin));
             }
@@ -272,6 +331,17 @@ public class MainActivity extends Activity {
     // ---------- 深链 crewbot://room/<id> 与 crewbot://pair?… ----------
 
     private void handleCrewbotIntent(Intent intent) {
+        if (intent != null && ApprovalService.OPEN.equals(intent.getAction())) {
+            if (config == null || config.relay || webView == null) return;
+            String task = ApprovalService.task(prefs, intent.getIdentifier());
+            if (task == null) {
+                Toast.makeText(this, R.string.notification_changed, Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (configPanel.getVisibility() == View.VISIBLE) openWeb();
+            webView.loadUrl(config.url + "/work?task=" + task);
+            return;
+        }
         if (intent == null || intent.getData() == null) return;
         Uri data = intent.getData();
         if (!"crewbot".equals(data.getScheme())) return;
@@ -320,7 +390,7 @@ public class MainActivity extends Activity {
     private static String roomJumpJs(String roomIdJson) {
         return "(function(){var rid=" + roomIdJson + ",tries=0,timer=setInterval(function(){"
                 + "tries++;"
-                + "fetch('/api/state',{headers:{'Authorization':'Bearer '+(sessionStorage.getItem('" + KEY_PAGE_TOKEN + "')||'')},cache:'no-store'})"
+                + "fetch('/api/state',{headers:{'Authorization':'Bearer '+(window.crewbotDeviceToken||sessionStorage.getItem('" + KEY_PAGE_TOKEN + "')||'')},cache:'no-store'})"
                 + ".then(function(r){return r.ok?r.json():null})"
                 + ".then(function(st){"
                 + "if(!st||!st.rooms){if(tries>=12)clearInterval(timer);return;}"
@@ -340,6 +410,9 @@ public class MainActivity extends Activity {
 
     private void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
         try {
+            Uri target=Uri.parse(url);
+            if(config==null||!sameOrigin(target,Uri.parse(config.url))||target.getUserInfo()!=null||
+               target.getPath()==null||!target.getPath().matches("/api/(attachments/[^/]+/[^/]+|work/[^/]+/artifacts/.+)"))return;
             String fileName = URLUtil.guessFileName(url, contentDisposition, mimetype);
             DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
             request.setTitle(fileName);
@@ -369,13 +442,74 @@ public class MainActivity extends Activity {
     public boolean onCreateOptionsMenu(Menu menu) {
         menu.add(0, MENU_SETTINGS, 0, R.string.menu_settings);
         menu.add(0, MENU_RELOAD, 0, R.string.menu_reload);
+        menu.add(0, MENU_NOTIFY, 0, R.string.notify_on);
+        menu.add(0, MENU_FORGET, 0, R.string.forget);
         return true;
     }
 
     @Override
+    public boolean onPrepareOptionsMenu(Menu menu) {
+        menu.findItem(MENU_NOTIFY).setVisible(config != null && !config.relay)
+                .setTitle(ApprovalService.enabled(prefs) ? R.string.notify_off : R.string.notify_on);
+        menu.findItem(MENU_FORGET).setVisible(config != null);
+        return super.onPrepareOptionsMenu(menu);
+    }
+
+    private void requestAlerts() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+        } else setAlerts(true);
+    }
+
+    private void confirmForget() {
+        new AlertDialog.Builder(this).setTitle(R.string.forget).setMessage(R.string.forget_warning)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.forget, (dialog, which) -> {
+                    ApprovalService.disable(this, prefs);
+                    prefs.edit().clear().apply();
+                    if (webView != null) {
+                        webView.clearCache(true);
+                        webContainer.removeView(webView);
+                        webView.destroy();
+                        webView = null;
+                    }
+                    WebStorage.getInstance().deleteAllData();
+                    CookieManager.getInstance().removeAllCookies(null);
+                    config = null;
+                    pendingRoom = null;
+                    pendingPermRequest = null;
+                    secretInput.setText("");
+                    addrInput.setText("");
+                    showConfig();
+                    invalidateOptionsMenu();
+                    configStatus.setText(R.string.forgot);
+                }).show();
+    }
+
+    private void setAlerts(boolean enable) {
+        if (config == null || config.relay) return;
+        if (!enable || !ApprovalService.enable(this, prefs)) {
+            ApprovalService.disable(this, prefs);
+            Toast.makeText(this, enable ? R.string.notify_denied : R.string.notify_stopped, Toast.LENGTH_LONG).show();
+        }
+        notifyApprovals.setChecked(ApprovalService.enabled(prefs));
+        invalidateOptionsMenu();
+    }
+
+    @Override
     public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == MENU_FORGET) {
+            confirmForget();
+            return true;
+        }
         if (item.getItemId() == MENU_SETTINGS) {
             showConfig();
+            return true;
+        }
+        if (item.getItemId() == MENU_NOTIFY) {
+            if (ApprovalService.enabled(prefs)) setAlerts(false);
+            else requestAlerts();
             return true;
         }
         if (item.getItemId() == MENU_RELOAD) {
@@ -481,6 +615,10 @@ public class MainActivity extends Activity {
 
     /** 把页面的采集权限请求翻译成 Android 运行时权限弹窗；已授权的直接放行。 */
     private void answerPermissionRequest(PermissionRequest request) {
+        if(config==null||config.relay||!sameOrigin(request.getOrigin(),Uri.parse(config.url))){
+            request.deny();
+            return;
+        }
         List<String> missing = new ArrayList<>();
         List<String> grantable = new ArrayList<>();
         for (String res : request.getResources()) {
@@ -500,13 +638,17 @@ public class MainActivity extends Activity {
 
     private static String androidPermFor(String res) {
         if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) return "android.permission.RECORD_AUDIO";
-        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) return "android.permission.CAMERA";
+
         return null;
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIFY) {
+            setAlerts(true);
+            return;
+        }
         if (requestCode != REQ_WEB_PERMS || pendingPermRequest == null) return;
         PermissionRequest request = pendingPermRequest;
         pendingPermRequest = null;
