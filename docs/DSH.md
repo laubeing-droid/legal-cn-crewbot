@@ -1,43 +1,94 @@
-# 可选接入：DeepSeek Harness
+# DeepSeek Harness 0.4.0 RC2 与 CrewBot
 
-胖蹲本体、聊天、群聊、任务账和直连 API 不依赖 DSH。只有明确选 `backend: "dsh"` 的岗位才调用它；默认关闭。当前接入限一轮文本应答，不是 DSH 桌面插件，不使用云电脑，也不做写文件、发消息或其他有外部副作用的代理动作。
+普通用户直接运行 CrewBot 即可。已在使用 DSH 的用户可把同一个工作台安装到 Web 宿主。也可让独立版 Linux 岗位调用隔离的 DSH 进程。
 
-## 已验什么
+## 在 DSH Web 中使用团队
 
-- 实装并查过官方 npm 包 `@deepseek-ai/dsh@0.2.2-rc.5` 的版本和 `headless --help`。
-- Linux 云开发机用实际 DSH、Node 24 和 `bubblewrap`，配置测试密钥、只连合成的本机 Messages SSE 服务，完成一轮。抓到恰好一条模型 POST、请求没有工具声明、返回 `DSH_LOOPBACK_OK`。没有接真实模型、真密钥、真实账号或真实材料。
-- 合成子进程另外验证：关闭时拒绝启动、包版本核对、固定命令与 stdin、不传胖蹲令牌及其他密钥、取消等到本地进程退出、超时、隐藏诊断、限制输出、拒绝符号链接工作目录。
-- **未验 Windows 真机 DSH、WSL2、真实模型、跨设备网络。** rc.5 的加载器需要原生扩展；在 Windows 不以 Node 权限开关假装有操作系统隔离。Windows 主应用照常直连 API，待有单独隔离环境再启用 DSH。
-
-## Linux 选配启动
-
-前置：Node 24、可运行的 `/usr/bin/bwrap`（系统允许用户命名空间）、全新的独立目录。不得把 DS Bot 的现有配置、仓库、卷宗或生产密钥放进这个目录。以下只适用于已授权的安装环境：
+在运行 DSH 的电脑准备 Node.js 26、pnpm 和官方 CLI。已有 RC2 时跳过第一条安装命令。
 
 ```sh
-export PANGDUN_DSH_SANDBOX=/absolute/path/to/pangdun-dsh-box
+npm install --global @deepseek-ai/dsh@0.4.0-rc.2
+dsh --version
+pnpm --version
+```
+
+核对版本为 0.4.0-rc.2。若从源码安装，在 Git 检出根目录执行 `npm run package:dsh`。如果已有压缩包，请保留 tgz 文件，进入其所在目录，以下路径相应去掉 `./dist/`。可先对照同名 .sha256 文件核验下载。
+
+```sh
+dsh web --dump-config
+dsh plugin --profile web add ./dist/crewbot-0.2.0-rc.5.tgz
+dsh web
+```
+
+1. 用 DSH 启动时给出的私人登录链接登录 Web，不要转发该链接。首次使用请在 DSH 设置里配好可用模型。
+2. 在同一浏览器、同一端口，将登录后的地址路径改成 `/api/crewbot/ui`。点「复制口令」，再点「进入 CrewBot 工作台」，粘贴口令并连接。入口只给已认证的宿主所有者使用。工作台监听本机环回端口，重启后从 DSH 入口重新进入。
+3. 初始岗位为「总管」，可在同事页增设岗位。没有单独填写接口或凭据引用的 API 岗位使用宿主模型。可以单独设该供应商支持的模型名、推理强度和输出预算。若配置了独立 API 地址或凭据引用，则使用 CrewBot 的直连 API 配置。实际费用跟随所选模型。
+4. 在 DSH 标准会话中要求「用 crewbot_assign 交办一项任务给 chief，返回工单号」。确认宿主的一次性交办请求。也可直接在工作台交办。文件写入等动作仍走 CrewBot 自身的授权和审批，建议先试写一个新文件并下载核对。
+5. 原 DSH 会话可用 `crewbot_ticket_status` 和工单号查询交付，工作台「任务」可查看全部进度。工具仅查本 DSH 会话交办的工单。重发同一任务沿用原请求号。没有审批渠道时，宿主工具拒绝新交办。
+
+[DSH 入口](evidence/dsh-entrance.png) · [进入工作台](evidence/dsh-team.png)
+
+### 禁用、恢复和移除
+
+先停 DSH Web。临时禁用时，新建独立文件 `crewbot-off.yml`，内容如下。
+
+```yaml
+- id: crewbot
+  disabled: true
+```
+
+执行 `dsh web --patch ./crewbot-off.yml`。下次用普通 `dsh web` 即可恢复。要卸载时，停服后执行以下命令。
+
+```sh
+dsh plugin --profile web remove crewbot
+dsh web --dump-config
+```
+
+配置中应不再有 `crewbot/dsh-rc2`。本机账本、工作区、产物和角色记忆会保留。首次启动前可用 `CREWBOT_DSH_DATA` 指定一个新目录。默认位置是进程的 `DSH_HOME/crewbot-dsh-data`，没有 DSH_HOME 时使用用户主目录下的 `crewbot-dsh-data`。不能与正在运行的独立实例共用同一目录。备份前请完全停服。配置 `CREWBOT_MEMORY_KEY` 后，恢复记忆仍需原密钥。
+
+### 技术边界
+
+- 入口 `src/dsh-rc2.mjs` 从宿主解析 `@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-llm`，使用 RC2 的 `defineTool`、`tools/pre-execute`、`agentDefaultModel.currentSelection`、`llm.prepareCall` 和 `BlockAssembler`。团队与界面由同一 `startServer` 实例提供。宿主通过 `ctx.effect` 管理实例与 HTTP 路由的卸载。
+- Web 所有者可用 `GET /api/crewbot/state`、`GET|POST /api/crewbot/tickets`、`GET /api/crewbot/ticket?id=工单号`。交办需 JSON，字段含 `goal`、可选的 `botId`、`requestId`。宿主登录和工作台令牌分别校验。勿把 DSH 所有者权限授予不受信任的远程用户。
+- DSH 标准 Agent 负责宿主工具调用及其权限。工单内的模型请求只提供当前岗位获准的 CrewBot 工具，不会给后台任务继承任意 DSH Shell。DSH IM 服务如已安装，可由可选网络适配器使用。插件模式不自动连接独立版的手机中继。
+- 仅针对 RC2 的 Web profile 验收。未验证原生 Windows、DSH Desktop、生产账户或真实付费端点。插件工作台需在运行 DSH 的设备上打开。关闭页面不会停止任务，结束 DSH 进程会停止插件。重启后由持久化账本处理续作与未知写入。
+
+## 复验插件
+
+在 Node 26、pnpm 11 和 PATH 中有 dsh 的环境执行。脚本生成新的临时 DSH HOME，在本机启动 Web 宿主、验证并清理。需要网络安装依赖，不使用个人模型密钥。
+
+```sh
+npm run package:dsh
+node --test test/plugin-dsh.test.mjs
+node scripts/dsh-rc2-smoke.mjs
+```
+
+可选真实浏览器步骤需要已有 Node Playwright 与 Chromium。Linux 示例：
+
+```sh
+mkdir -p dist/dsh-check
+CREWBOT_DSH_BROWSER=/usr/bin/chromium CREWBOT_DSH_CAPTURE=dist/dsh-check node scripts/dsh-rc2-smoke.mjs
+```
+
+云端已在 Linux x64、Node 26.13.1、pnpm 11.25.0、官方 DSH 0.4.0 RC2 上执行。安装、加载、匿名 401、登录、Chromium 键盘进入工作台、宿主 LLM 请求去重、无审批时工具拒绝、状态工具查询、标准 Agent 交办、工单审批、真实文件写入和下载核对、禁用 404 与移除均通过。模型返回使用本地 Messages SSE 测试服务。一次性批准由仅挂在测试代理的受限应答器返回，写入由脚本按审批编号和参数散列批准，未模拟真人点击。测试插件只在一次性 profile 内生成，不进入安装包。
+
+## 独立版的可选 Linux 文本岗位
+
+需要可运行的 /usr/bin/bwrap 与单独的新目录。无需同时启动 DSH Web。设置后在机器人配置里选择 `backend: "dsh"`，用 `keyEnv` 指向有权限的岗位密钥变量名，如 `DSH_NOTES_KEY`。不要把密钥正文写入文件或提交到仓库。
+
+```sh
+export PANGDUN_DSH_SANDBOX="$HOME/crewbot-text-box"
 mkdir -p "$PANGDUN_DSH_SANDBOX/install"
-npm --prefix "$PANGDUN_DSH_SANDBOX/install" install --save-exact --ignore-scripts @deepseek-ai/dsh@0.2.2-rc.5
+npm --prefix "$PANGDUN_DSH_SANDBOX/install" install --save-exact --ignore-scripts @deepseek-ai/dsh@0.4.0-rc.2
 export PANGDUN_DSH_PACKAGE="$PANGDUN_DSH_SANDBOX/install/node_modules/@deepseek-ai/dsh"
-export PANGDUN_DSH_VERSION=0.2.2-rc.5
+export PANGDUN_DSH_VERSION=0.4.0-rc.2
 export PANGDUN_DSH_ENABLE=1
 export PANGDUN_DSH_ISOLATION=linux-bwrap
+PANGDUN_TEST_DSH_ROOT="$PANGDUN_DSH_SANDBOX" node --test test/dsh.test.mjs test/dsh-optional.test.mjs
 ```
 
-明确配置要走 DSH 的岗位，例如 `{"id":"dsh-notes","name":"DSH 摘要员","role":"将已授权的输入整理成文本摘要","backend":"dsh","keyEnv":"DSH_NOTES_KEY"}`。由管理员在启动环境提供该密钥。代码只把它映射到子进程需要的 `DEEPSEEK_API_KEY`，不继承主应用登录令牌、用户目录或其他岗位的模型密钥。DSH 模型由其独立组合配置决定，岗位上的模型显示名不会武断地改写 DSH 内部模型。
+Linux 验收 8/8 通过。实际 CLI 在隔离目录使用 `--profile headless --permission-mode read-only --approval-policy never -`，本机合成 Messages 服务收到一条 POST、零工具声明，回执为 `DSH_LOOPBACK_OK`。仅挂载本岗位数据目录可写，使用独立主目录、只读安装树、固定补丁。保留旧版 0.2.2-rc.5 的独立策略文件。网络仍可访问指定模型端点，bwrap 不提供出站隔离。取消不会撤回外部已收请求或费用。
 
-开发机的合成环境可复跑：
+## 官方依据
 
-```sh
-PANGDUN_TEST_DSH_ROOT="$PANGDUN_DSH_SANDBOX" node --test test/dsh.test.mjs
-```
-
-未设置 `PANGDUN_TEST_DSH_ROOT` 时，真运行时＋假模型那一项明确跳过，其余夹具仍运行。测试临时启动本机假模型服务。运行器只接受 `http://127.0.0.1:明确端口` 形式的 `PANGDUN_DSH_LOOPBACK_BASE_URL`；实际连官方模型时不设此变量。尚未对真实 API 发请求。
-
-## 执行边界
-
-- 按官方 CLI 约定固定执行 `dsh --profile headless --permission-mode read-only --approval-policy never -`；任务和有限的会话历史走 stdin，不拼 shell 命令。
-- 隔离执行挂载独立安装树为只读，只挂载该岗位的独立数据目录为可写，另外提供系统运行必需的只读文件、临时目录、独立进程命名空间。固定补丁关闭 rc.5 的模型文件、终端、网页、插件管理、子代理和工作流工具；若版本不符则不运行。启动凭据只发给选用的 DSH 后端。
-- **网络不是 bubblewrap 隔离边界**：为让 DSH 访问配置的模型，进程保留出站网络。应只用受信安装与用户自己控制的部署网络，勿挂载陌生插件。开发试验只使用环回假模型；若需要强制出站白名单由部署环境另行落实。不要把网络共享解释为允许访问私有资料。
-- 主应用把停止与失败保存在自己的任务账。取消只结束本地 DSH 进程，不能承诺撤回已经发给模型的请求或费用；超时和未确认不自动重发。新版会话按胖蹲现有历史生成新的一轮，不绑定或覆盖 DS Bot 原会话。未实现 DSH 内部工具执行、在线审批或已发生外部操作的断点恢复。
-
-官方依据：[headless 文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/bundle/headless)、[CLI 帮助](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cli-help.md)、[sandbox 边界](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/sandbox.md)。固定版本的参数和补丁行以实际 npm 包复核，不用滚动 master 代替运行验收。
+[DeepSeek Harness 0.4.0 RC2 源码](https://github.com/deepseek-ai/deepseek-harness/tree/29eacede0b60be1d4943f53ab40854d55a207ffd)（MIT，Copyright © 2026 DeepSeek），[发行说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2)，[安装与组合包](https://github.com/deepseek-ai/deepseek-harness/blob/29eacede0b60be1d4943f53ab40854d55a207ffd/docs/user/develop/basic/publish.zh.md)，[工具注册契约](https://github.com/deepseek-ai/deepseek-harness/blob/29eacede0b60be1d4943f53ab40854d55a207ffd/docs/cordis-tutorial/07-into-the-harness.zh.md)。npm 发行包为 `@deepseek-ai/dsh@0.4.0-rc.2`，其 dist.integrity 是 `sha512-n5YMXGD3N7V6EtogLmrHo7zGZvLMU6NbLnDn5yFBEaZAyGocSGbWIiLa/Yr0mksP9BAbniGJtEMszHIwIQPNyg==`。使用宿主提供的 API 与实际运行时，无需分发 DSH 安装树。

@@ -12,7 +12,7 @@ const user = text => ({role:'user',content:[{type:'text',text}]});
 async function generate(ctx, {bot, signal, items, messages, text}) {
   const selected = ctx.agentDefaultModel.currentSelection();
   const route = {provider:selected.provider, model:bot.model||selected.model};
-  const call = await ctx.llm.prepareCall({...selected,...route,maxTokens:bot.maxOutputTokens||4096},signal);
+  const call = await ctx.llm.prepareCall({...selected,...route,...(bot.reasoningEffort&&{reasoningEffort:bot.reasoningEffort}),maxTokens:bot.maxOutputTokens||4096},signal);
   const history = items ? items.map(item=>{
     if(item.kind==='goal')return user(item.text);
     if(item.kind==='call')return createAssistantMessage({source:route,content:[{

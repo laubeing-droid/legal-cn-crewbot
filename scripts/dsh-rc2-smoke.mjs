@@ -4,6 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -31,6 +32,17 @@ const model=createServer(async(req,res)=>{
     {type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:5}},
     {type:'message_stop'},
   ];
+  if(input.tools?.some(t=>t.name==='crewbot_assign') && !JSON.stringify(input.messages).includes('receipt-demo-234')) {
+    events[1].content_block={type:'tool_use', id:'receipt-demo-234', name:'crewbot_assign', input:{}};
+    events[2].delta={type:'input_json_delta',partial_json:JSON.stringify({goal:'由 DSH 委派工单',requestId:'agent-ticket'})};
+    events[4].delta.stop_reason='tool_use';
+  }
+  if(input.tools?.some(t=>t.name==='create_file') && !input.tools.some(t=>t.name==='crewbot_assign') &&
+     JSON.stringify(input.messages).includes('由 DSH 委派工单') && !JSON.stringify(input.messages).includes('write-321')) {
+    events[1].content_block={type:'tool_use',id:'write-321',name:'create_file',input:{}};
+    events[2].delta={type:'input_json_delta',partial_json:JSON.stringify({path:'receipt.txt',content:'RC2 smoke receipt'})};
+    events[4].delta.stop_reason='tool_use';
+  }
   res.writeHead(200,{'content-type':'text/event-stream'});
   res.end(events.map(event=>'event: '+event.type+'\ndata: '+JSON.stringify(event)+'\n\n').join(''));
 });
@@ -63,7 +75,7 @@ async function start(patch){
     method:data?'POST':'GET',headers:{cookie,origin,'content-type':'application/json'},body:data&&JSON.stringify(data),
   });
   assert.equal((await fetch(origin+'/api/crewbot/state')).status,401);
-  return api;
+  return Object.assign(api,{origin,cookie});
 }
 async function stop(){
   const p=processHandle;
@@ -83,11 +95,36 @@ try {
   // Disposable observer executing the RC2 registry, never included in the plugin.
   await writeFile(join(home,'check.mjs'),`
     export const name='crewbot-test-client';
-    export const inject=['connection','tools'];
+    export const inject=['connection','tools','agents','agentPresets','agentDefaultModel'];
     export function apply(ctx){
       ctx.effect(()=>ctx.connection.fetch.register({
         path:'/api/crewbot/test',methods:['GET'],requestBody:'buffered',
         async fetch(req){
+          if(new URL(req.url).searchParams.has('agent')){
+            try{
+              const preset=await ctx.agentPresets.resolve('standard');
+              const active=await ctx.agentPresets.acquireScope(preset.id);
+              const handle=await ctx.agents.create({
+                sessionId:'crewbot-test',meta:{cwd:process.cwd(),agentPreset:preset.id},
+                agentOptions:ctx.agentDefaultModel.currentSelection(),
+                setup: async child=>{await ctx.agentPresets.mount(child,preset.id)},
+              });
+              const {agent}=handle;
+              const receipts=[];
+              try{
+                agent.ctx.on('approval/request',async(req,next)=>{
+                  if(req.toolName!=='crewbot_assign'||req.callId!=='receipt-demo-234')return 'rejected';
+                  return 'allowed-once';
+                },{prepend:true});
+                agent.ctx.on('session/event', (session,event)=>{
+                  if(session===agent.session&&event.type==='approval/decided')receipts.push(event.data.outcome);
+                });
+                agent.followup({id:'test-1',role:'user',content:[{type:'text',text:'验收一次岗位交办'}],source:{kind:'user'}});
+                await agent.whenIdle();
+                return Response.json({receipts});
+              } finally{await handle.dispose(); await active[Symbol.asyncDispose]();}
+            }catch(e){return Response.json({reason:String(e.message).slice(0,300)});}
+          }
           const ticketId=new URL(req.url).searchParams.get('id');
           const invoke=async(name,args)=>{
             const batch=await ctx.tools.execute({calls:[{name,id:'test-'+name,type:'tool-call',arguments:JSON.stringify(args)}],signal:AbortSignal.timeout(5000)});
@@ -116,6 +153,30 @@ try {
   assert.equal(state.status,200);
   assert.equal((await state.json()).bots[0].id,'chief');
   console.log('PASS owner auth + UI + local team');
+  if(process.env.CREWBOT_DSH_BROWSER){
+    const {chromium}=createRequire(import.meta.url)('playwright');
+    const browser=await chromium.launch({executablePath:process.env.CREWBOT_DSH_BROWSER,chromiumSandbox:true});
+    try{
+      const context=await browser.newContext({viewport:{width:1240,height:790},locale:'zh-CN'});
+      await context.addCookies(api.cookie.split('; ').map(pair=>{
+        const at=pair.indexOf('=');
+        return {url:api.origin,name:pair.slice(0,at),value:pair.slice(at+1),httpOnly:true};
+      }));
+      const page=await context.newPage();
+      await page.goto(api.origin+'/api/crewbot/ui');
+      assert.match(await page.locator('main').ariaSnapshot(),/进入 CrewBot 工作台/);
+      assert.equal(await page.getByLabel('访问口令').getAttribute('type'),'password');
+      const dir=process.env.CREWBOT_DSH_CAPTURE;
+      if(dir)await page.screenshot({path:join(dir,'dsh-entrance.png')});
+      await page.getByRole('link',{name:'进入 CrewBot 工作台'}).focus();
+      const [team]=await Promise.all([context.waitForEvent('page'),page.keyboard.press('Enter')]);
+      await team.getByLabel('访问口令').fill(token);
+      await team.keyboard.press('Enter');
+      await team.locator('#contacts').getByText('总管').first().waitFor({timeout:6000});
+      if(dir)await team.screenshot({path:join(dir,'dsh-team.png')});
+      console.log('PASS Chromium accessible landing page + keyboard launch + CrewBot login');
+    }finally{await browser.close();}
+  }
   const payload={goal:'交付 RC2 结果',requestId:'receipt-1'};
   const submitted=await api('tickets',payload);
   assert.equal(submitted.status,202);
@@ -138,6 +199,32 @@ try {
   assert.match(JSON.stringify(probe.status.content),/CREW_RC2_OK/);
   assert.equal((await (await api('tickets')).json()).tickets.length,1);
   console.log('PASS host tools.execute + denial without approval channel + receipt');
+  const approval=await (await api('test?agent=1')).json();
+  assert.deepEqual(approval,{receipts:['allowed-once']});
+  const second=await until(async()=>{
+    const tickets=(await (await api('tickets')).json()).tickets;
+    const job=tickets.find(t=>t.goal==='由 DSH 委派工单');
+    if(job?.state==='failed')throw Error('CrewBot 交办失败');
+    return job?.state==='awaiting_approval'&&job;
+  });
+  const {approvalId,argHash,call}=second.approval;
+  assert.equal(call.name,'create_file');
+  assert.deepEqual(call.args,{path:'receipt.txt',content:'RC2 smoke receipt'});
+  const action=link+'api/work/'+second.id;
+  const headers={Authorization:'Bearer '+token,'content-type':'application/json'};
+  const grant=await fetch(action+'/approval',{headers,method:'POST',body:JSON.stringify({approvalId,argHash,allow:true})});
+  assert.equal(grant.status,200);
+  const done=await until(async()=>{
+    const job=await (await api('ticket?id='+second.id)).json();
+    if(job.state==='failed')throw Error('CrewBot 回灌失败');
+    return job.state==='completed'&&job;
+  });
+  assert.equal(done.result,'CREW_RC2_OK');
+  assert.equal(done.verification.state,'artifact_verified');
+  const artifact=await fetch(action+'/artifacts/receipt.txt',{headers});
+  assert.equal(artifact.status,200);
+  assert.equal(await artifact.text(),'RC2 smoke receipt');
+  console.log('PASS DSH standard agent + allowed-once responder + owner-approved file + verified download');
   await stop();
   await writeFile(join(home,'disabled.yml'),'- id: crewbot\n  disabled: true\n');
   const disabled=await start(join(home,'disabled.yml'));
