@@ -78,6 +78,10 @@
   <div class="identity"><span class="mark" aria-hidden="true"></span>CrewBot</div>
   <h1 id="auth-title">进入团队工作区</h1>
   <p id="auth-help">请输入主机上的 CrewBot（胖蹲）访问口令。此浏览器将保持登录，共用设备上请记得退出。</p>
+  <div id="preview-entry" hidden>
+    <label for="login-file">本机登录文件</label>
+    <input id="login-file" type="file" accept=".crewbot" aria-describedby="auth-help auth-error">
+  </div>
   <label for="auth-token">访问口令</label><input id="auth-token" type="password" autocomplete="off" aria-describedby="auth-help auth-error" required>
   <p id="auth-error" class="error" role="alert"></p><button class="primary" type="submit" id="auth-submit">连接工作区</button>
   <a href="/network" class="button">手机配对登录</a>

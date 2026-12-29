@@ -19,9 +19,9 @@
       "view": "home",
       "width": 1300,
       "height": 820,
-      "controls": 21,
+      "controls": 22,
       "roles": {
-        "link": 12,
+        "link": 13,
         "button": 8,
         "DisclosureTriangle": 1
       },
@@ -47,9 +47,9 @@
       "view": "chat",
       "width": 1300,
       "height": 820,
-      "controls": 26,
+      "controls": 27,
       "roles": {
-        "link": 12,
+        "link": 13,
         "button": 10,
         "DisclosureTriangle": 1,
         "textbox": 1,
@@ -63,9 +63,9 @@
       "view": "attachment",
       "width": 1300,
       "height": 820,
-      "controls": 29,
+      "controls": 30,
       "roles": {
-        "link": 13,
+        "link": 14,
         "button": 11,
         "DisclosureTriangle": 1,
         "textbox": 1,
@@ -219,9 +219,9 @@
       "view": "group-check",
       "width": 1300,
       "height": 820,
-      "controls": 29,
+      "controls": 30,
       "roles": {
-        "link": 13,
+        "link": 14,
         "button": 13,
         "DisclosureTriangle": 1,
         "textbox": 1,
@@ -458,9 +458,9 @@
       "view": "home",
       "width": 390,
       "height": 844,
-      "controls": 18,
+      "controls": 19,
       "roles": {
-        "link": 10,
+        "link": 11,
         "button": 7,
         "DisclosureTriangle": 1
       },
@@ -894,9 +894,9 @@
       "view": "home",
       "width": 320,
       "height": 640,
-      "controls": 18,
+      "controls": 19,
       "roles": {
-        "link": 10,
+        "link": 11,
         "button": 7,
         "DisclosureTriangle": 1
       },

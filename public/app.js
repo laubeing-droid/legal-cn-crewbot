@@ -1011,11 +1011,33 @@ if(window.crewbotDeviceToken){
   $("auth-help").textContent="检查私网连接。若设备授权失效，请在连接设置重新配对，无需主机口令。";
   $("auth-submit").textContent="打开连接设置";
 }
+if(window.location?.hostname==="127.0.0.1" && new URLSearchParams(location.search).get("preview")==="1" && !window.crewbotDeviceToken){
+  $("preview-entry").hidden=false;
+  $("auth-title").textContent="进入本机体验团队";
+  $("auth-help").textContent="请选择启动时提示的 login.crewbot 文件，再点连接。请只用样例资料。停止体验前记得下载文件。";
+  $("login-file").onchange=async e=>{
+    const file=e.target.files[0];
+    $("auth-token").value="";
+    if(!file)return;
+    try{
+      if(file.size>512 || file.name!=="login.crewbot")throw Error();
+      const {origin,token}=JSON.parse(await file.text());
+      if(e.target.files[0]!==file)return;
+      if(origin!==location.origin||typeof token!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(token))throw Error();
+      $("auth-token").value=token;
+      $("auth-error").textContent="";
+      $("auth-submit").focus();
+    }catch{
+      e.target.value="";
+      $("auth-error").textContent="请选本次体验生成的登录文件，并核对启动窗口中的地址。";
+    }
+  };
+}
 $("auth-form").addEventListener("submit",async (e)=>{
   e.preventDefault(); $("auth-error").textContent="";
   if(window.crewbotDeviceToken){window.CrewSession?.postMessage("reconnect");return;}
   if (busy) return;
-  rememberToken($("auth-token").value.trim()); $("auth-token").value="";
+  rememberToken($("auth-token").value.trim()); $("auth-token").value="";$("login-file").value="";
   $("auth-submit").disabled=true;
   await refresh();
   $("auth-submit").disabled=false;

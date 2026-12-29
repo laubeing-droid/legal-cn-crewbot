@@ -88,7 +88,7 @@ ${missingApk}
 ## 上手
 
 1. Windows 10/11 x64 用户解压便携包，双击“验证安装.cmd”，再双击“双击启动.cmd”。内含 Node 26.13.1。第一次可离线体验，正式团队请配置自己的模型。验收和停服备份见 docs/WINDOWS.md。
-2. Android 10 以上可自装 0.2.0 调试签名 APK。在电脑生成一次性配对码，手机使用私网 HTTPS 地址与配对码连接。主机不开放公网。见 docs/MOBILE.md。
+2. Android 10 以上可自装 ${version} 调试签名 APK。在电脑生成一次性配对码，手机使用私网 HTTPS 地址与配对码连接。主机不开放公网。见 docs/MOBILE.md。
 3. DSH 0.4.0 RC2 用户在 tgz 所在目录运行以下命令，按 docs/DSH.md 登录后打开 /api/crewbot/ui。
 
        dsh plugin --profile web add ./crewbot-${version}.tgz
