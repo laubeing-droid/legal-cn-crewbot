@@ -3,7 +3,7 @@ const status=message=>{el('device-status').textContent=message;};
 let timer;
 async function api(input,redeem=false){
   const headers={'Content-Type':'application/json'};
-  if(!redeem)headers.Authorization='Bearer '+localStorage.getItem('pangdun-token');
+  if(!redeem)headers.Authorization='Bearer '+(window.crewbotDeviceToken || localStorage.getItem('pangdun-token'));
   const result=await fetch('/api/devices'+(redeem?'/redeem':''),{
     headers,cache:'no-store',...(input?{method:'POST',body:JSON.stringify(input)}:{})
   });
@@ -75,7 +75,7 @@ el('redeem').onsubmit=e=>perform(e,async()=>{
   location.replace('/');
 });
 try{
-  if(localStorage.getItem('pangdun-token'))await refresh();
+  if((window.crewbotDeviceToken || localStorage.getItem('pangdun-token')))await refresh();
   else el('redeem').hidden=false;
 }catch(e){
   if(e.status===401)el('redeem').hidden=false;

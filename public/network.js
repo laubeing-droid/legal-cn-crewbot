@@ -12,7 +12,7 @@ const label=peer=>peer.name+' · '+peer.origin;
 let busy=false, view, retry, revision;
 
 async function api(payload){
-  const token=localStorage.getItem('pangdun-token');
+  const token=(window.crewbotDeviceToken || localStorage.getItem('pangdun-token'));
   if(!token)throw Error('请在本页绑定手机或回会话登录。');
   const response=await fetch('/api/network',{
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},

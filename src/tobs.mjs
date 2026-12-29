@@ -58,11 +58,13 @@ export async function openTobs({home,bots,crew}){
     let {host,peer,bot,body}=input, source='bot',parent=null;
     let route={rootSourceEventId:requestId,parentSourceEventId:requestId,hop:1};
     if(action==='reply'){
+      if(!text(input.id,64))throw invalid('请指定一条来信');
       const msg=get(input.id);
       if(!msg?.task||msg.direction!=='in')throw invalid('请选择已接单的来信');
       const item=crew.get(msg.task);
       if(!item||item.state!=='completed'||body!==item.result)throw invalid('请核对最新工单回执',409);
       ({host,peer,bot,source}=msg);
+      if(source!=='bot'&&body.length>4000)throw invalid('渠道回执不能超过 4000 字，请先让岗位压缩回复后再交付。');
       parent=msg.id;
       route=JSON.parse(msg.route);
       if(source==='bot')route={...route,hop:route.hop+1,parentSourceEventId:msg.remoteId};
