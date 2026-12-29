@@ -1,0 +1,25 @@
+- dialog "语音通话":
+  - heading "语音通话" [level=1]
+  - timer: 02:05
+  - status: 通话中 · 正在倾听
+  - paragraph: 你：新建文件，内容是李明签到
+  - paragraph: 已记下 · 工单号 ef9577f6-77ed-4c44-84b9-0683cfe9f32a
+  - heading "待审批：仅这次调用" [level=4]
+  - paragraph: 没答复就不会执行：你决定之前，这次调用不会发生。
+  - paragraph: 写入会改变工作区，须由当前用户确认实际路径和内容。
+  - term: 机器人
+  - definition: 记录员
+  - term: 要做什么
+  - definition: 新建文件，内容是李明签到
+  - term: 工具
+  - definition: 新建文件
+  - term: 对象路径
+  - definition: report.txt
+  - group: 核对设备和审批编号
+  - text: 精确写入正文 · 12 字节 李明签到
+  - group: 查看完整输入
+  - paragraph: 这次审批已过期，操作尚未执行。重新提审后仍需批准。
+  - button "重新提审原操作"
+  - alert
+  - button "口述任务"
+  - button "挂断"

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startServer } from '../src/server.mjs';
 import { accept } from '../src/crew/ws.mjs';
@@ -130,7 +131,7 @@ async function fixture(t, { tts = fakeTts() } = {}) {
     });
     return { status: res.status, json: await res.json().catch(() => null) };
   };
-  return { server, request, doubao, tts };
+  return { server, request, doubao, tts, dataDir };
 }
 
 const waitEvent = (c, pred, label, ms = 20000) => until(() => c.events.find(pred), label, ms);
@@ -301,6 +302,85 @@ test('短时凭证只能用一次，口述交办进入工作台，批准后实�
   c.send({event:'stop'});
   await waitEvent(c,e=>e.event==='summary','纪要');
   await c.closed;
+});
+
+test('分段口述只发核准正文，拒绝过时草稿、二次提交和自动提审，断线重拨同一单',async t=>{
+  const {server,request,doubao,dataDir}=await fixture(t);
+  const dial=async bot=>{
+    const c=voiceClient(t,voiceUrlOf(server,{room:'dm:'+bot,bot}));
+    await c.opened;c.send({event:'start'});
+    await waitEvent(c,e=>e.event==='started','接通');
+    return c;
+  };
+  const c=await dial('voicey');
+  const say=text=>doubao.push(EV.asrResponse,{results:[{text,is_interim:false}]});
+  c.send({event:'dictate'});
+  const {draftId}=await waitEvent(c,e=>e.event==='draft','编辑草稿');
+  say('新件文件');
+  say('内容是黎明签到');
+  await waitEvent(c,e=>e.event==='draft'&&e.revision===2,'第二段');
+  const text='新建文件，内容是李明签到';
+  const order={event:'submit',draftId,text,revision:2,confirmed:true,requireArtifact:true};
+  c.send({...order,revision:1});
+  c.send({...order,confirmed:false});
+  await waitEvent(c,e=>e.event==='notice'&&e.message.includes('最新'),'拒绝旧转写');
+  await waitEvent(c,e=>e.event==='notice'&&e.message.includes('8000'),'拒绝未确认');
+  assert.equal(server.crew.recent().length,0);
+  assert.equal(server.core.getRoom('dm:voicey').messages.length,0);
+  doubao.push(EV.asrResponse,{results:[{text:'还有',is_interim:true}]});
+  await waitEvent(c,e=>e.event==='transcript'&&!e.final,'半句话');
+  c.send(order);
+  await waitEvent(c,e=>e.event==='notice'&&e.message.includes('正在识别'),'拒绝抢在下一句前提交');
+  doubao.push(EV.asrEnded,{});
+  await until(()=>doubao.state.interrupts>=3,'识别完毕');
+  c.send(order);c.send(order);
+  const {ticketId}=await waitEvent(c,e=>e.event==='ack'&&e.draftId===draftId,'已接收唯一一单');
+  await waitEvent(c,e=>e.event==='approval','初次审批');
+  assert.equal(c.events.filter(e=>e.event==='ack').length,1);
+  assert.equal(server.crew.get(ticketId).goal,text);
+  assert.equal(server.crew.get(ticketId).requireArtifact,true);
+  c.ws.close();await c.closed;
+  await until(()=>doubao.state.finished.includes(EV.finishSession),'第一路断开');
+  const other=await dial('voicey2');
+  other.send({event:'stop'});await other.closed;
+  assert.equal(other.events.some(e=>e.ticketId===ticketId),false);
+  const again=await dial('voicey');
+  await waitEvent(again,e=>e.event==='ack'&&e.resumed&&e.ticketId===ticketId,'接续原工单');
+  await waitEvent(again,e=>e.event==='approval','恢复待审操作');
+  const {approvalId,argHash}=server.crew.get(ticketId).approval;
+  const db=new DatabaseSync(join(dataDir,'pangdun.sqlite'));
+  try{db.prepare('UPDATE approvals SET expires_at=? WHERE approval_id=?').run(new Date(0).toISOString(),approvalId);}
+  finally{db.close();}
+  await waitEvent(again,e=>e.event==='approval'&&e.text.includes('失效'),'原审批过期');
+  const path='/api/work/'+ticketId+'/approval';
+  const stale={approvalId,argHash,allow:true};
+  assert.equal((await request(path,{body:stale})).status,409);
+  assert.equal(server.crew.events(ticketId).filter(e=>e.event==='tool.call').length,0);
+  const fresh=(await request(path+'/renew',{body:{approvalId,confirmed:true}})).json.approval;
+  assert.notEqual(fresh.approvalId,approvalId);
+  assert.equal((await request(path,{body:stale})).status,409);
+  await request(path,{body:{...stale,approvalId:fresh.approvalId}});
+  await waitEvent(again,e=>e.event==='reply'&&e.ticketId===ticketId&&e.final,'回到同单');
+  assert.equal(server.crew.recent().length,1);
+  assert.equal(server.crew.events(ticketId).filter(e=>e.event==='tool.call').length,1);
+  assert.ok(!JSON.stringify(server.core.getRoom('dm:voicey').messages).includes('黎明'));
+  again.send({event:'stop'});await again.closed;
+});
+
+test('仅说交办方式时允许停顿，撤回未提交的原文不进入纪要',async t=>{
+  const {server,doubao}=await fixture(t);
+  const c=voiceClient(t,voiceUrlOf(server,{room:'dm:voicey',bot:'voicey'}));
+  await c.opened;c.send({event:'start'});
+  await waitEvent(c,e=>e.event==='started','接通');
+  doubao.push(EV.asrResponse,{results:[{text:'安排文件任务。',is_interim:false}]});
+  const {draftId}=await waitEvent(c,e=>e.event==='draft'&&e.requireArtifact,'文件任务草稿');
+  doubao.push(EV.asrResponse,{results:[{text:'尚未核对的内容',is_interim:false}]});
+  await waitEvent(c,e=>e.event==='draft'&&e.revision===1,'转写');
+  c.send({event:'discard',draftId,revision:1});
+  await waitEvent(c,e=>e.event==='draft_closed','已放弃');
+  c.send({event:'stop'});await c.closed;
+  assert.equal(server.crew.recent().length,0);
+  assert.ok(!JSON.stringify(server.core.getRoom('dm:voicey').messages).includes('尚未核对'));
 });
 
 test('Tobs VAD 对静音不打断，有声时保留句首',async()=>{

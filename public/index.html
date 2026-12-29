@@ -23,6 +23,7 @@
       </nav>
       <div class="section-heading"><h2>我的机器人</h2><a href="/bots?new=1">＋ 新增</a></div>
       <div id="contacts" class="roster"></div>
+      <a class="network-entry" href="/network">跨机协作与手机配对 <span aria-hidden="true">→</span></a>
       <div class="section-heading"><h2>群聊</h2><button id="new-group" class="quiet" type="button" disabled>＋ 建群</button></div>
       <div id="groups" class="roster"></div>
       <details id="new-chat-panel" class="new-chat-panel">
@@ -93,13 +94,29 @@
 </dialog>
 <dialog id="voice-dialog" aria-labelledby="voice-title">
 <section class="modal">
-  <h1 id="voice-title">语音通话</h1>
-  <span id="voice-avatar" class="avatar" aria-hidden="true"></span>
-  <p id="voice-timer" role="timer">00:00</p>
+  <div class="voice-heading">
+    <span id="voice-avatar" class="avatar" aria-hidden="true"></span>
+    <h1 id="voice-title">语音通话</h1>
+    <p id="voice-timer" role="timer">00:00</p>
+  </div>
   <p id="voice-status" role="status">连接中…</p>
   <p id="voice-error" class="error" role="alert" hidden></p>
   <div id="voice-transcript" aria-live="polite" aria-label="实时转写" tabindex="0"></div>
-  <button id="voice-hangup" class="primary" type="button">挂断</button>
+  <div id="voice-draft" hidden>
+    <label for="voice-goal">可分段口述，核对姓名、数字和同音字后再交办</label>
+    <textarea id="voice-goal" rows="4" aria-describedby="voice-hint" placeholder="直接说任务内容或在这里修改"></textarea>
+    <p id="voice-hint" role="status"></p>
+    <label><input type="checkbox" id="voice-file"> 必须交付文件</label>
+    <div class="button-row">
+      <button id="voice-discard" type="button">放弃草稿</button>
+      <button id="voice-submit" class="primary" type="button">确认交办</button>
+    </div>
+  </div>
+  <div class="voice-buttons">
+    <button id="voice-dictate" type="button" hidden>口述任务</button>
+    <button id="voice-playback" type="button" hidden>暂停播报</button>
+    <button id="voice-hangup" class="primary" type="button">挂断</button>
+  </div>
 </section>
 </dialog>
 </body>

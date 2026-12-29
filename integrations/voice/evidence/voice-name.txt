@@ -1,0 +1,14 @@
+- dialog "语音通话":
+  - heading "语音通话" [level=1]
+  - timer: 00:07
+  - status: 口述中 · 停顿后可接着说，确认前不会建单
+  - text: 可分段口述，核对姓名、数字和同音字后再交办
+  - textbox "可分段口述，核对姓名、数字和同音字后再交办":
+    - /placeholder: 直接说任务内容或在这里修改
+    - text: 新件文件 内容是黎明签到
+  - status: 草稿未发送 · 12 / 8000
+  - checkbox "必须交付文件"
+  - text: 必须交付文件
+  - button "放弃草稿"
+  - button "确认交办"
+  - button "挂断"

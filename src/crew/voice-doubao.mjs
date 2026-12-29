@@ -101,7 +101,7 @@ export function openDoubaoVoice({ config, onEvent, connect = defaultConnect, end
     return { sendAudio() { throw new Error('豆包语音会话未就绪'); }, interrupt() {}, stop() {} };
   }
   const sessionId = randomUUID();
-  let open = false, started = false, finished = false;
+  let open = false, started = false, finished = false, pending = false;
   const sendEvent = (event, payload, withSid) => {
     ws.send(encodeEvent(event, payload, { json: true, sessionId: withSid ? sessionId : undefined }));
   };
@@ -128,15 +128,18 @@ export function openDoubaoVoice({ config, onEvent, connect = defaultConnect, end
       case EV.sessionFailed:
         return onEvent('error', { message: String(frame.json?.error ?? '豆包会话失败') });
       case EV.asrInfo: // 识别到首字 → 通知客户端停掉当前播放，让位给用户
+        pending=true;
         return onEvent('interrupted', {});
       case EV.asrResponse:
         for (const r of frame.json?.results ?? []) {
           if (typeof r?.text !== 'string') continue;
+          pending=!!r.is_interim;
           onEvent(r.is_interim ? 'transcript.delta' : 'transcript.completed', { text: r.text });
           if (!r.is_interim) sendEvent(EV.clientInterrupt, {}, true); // final 后立刻取消豆包自己的应答生成
         }
         return;
       case EV.asrEnded: // 用户说完 → 同样取消豆包应答（音频我们本来就丢弃）
+        pending=false;
         return void sendEvent(EV.clientInterrupt, {}, true);
       case EV.dialogCommonError:
         onEvent('error', { code: frame.json?.status_code, message: String(frame.json?.message ?? '豆包通话错误') });
@@ -165,6 +168,7 @@ export function openDoubaoVoice({ config, onEvent, connect = defaultConnect, end
   ws.addEventListener('error', ev => onEvent('error', { message: String(ev?.error?.message ?? ev?.message ?? '连接豆包失败') }));
   ws.addEventListener('close', () => { open = false; onEvent('closed', {}); });
   return {
+    get pending(){return pending;},
     sendAudio(pcm) {
       if (!Buffer.isBuffer(pcm)) throw new TypeError('上行音频须为 Buffer（PCM 16k 单声道 int16 小端）');
       if (!started) throw new Error('豆包语音会话未就绪');

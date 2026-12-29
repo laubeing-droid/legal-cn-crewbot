@@ -39,9 +39,10 @@ export function localVoice(root) {
   }
   function openProvider({onEvent}){
     const detector=createVad({minVoicedMs:150});
-    let stopped=false;
+    let stopped=false,recognizing=0;
     queueMicrotask(()=>{if(!stopped)onEvent('started',{});});
     return {
+      get pending(){return recognizing>0||detector.speaking;},
       sendAudio(frame){
         if(stopped)return;
         if(frame.length%2||frame.length>32000)throw Error('需要 16 kHz 单声道 PCM');
@@ -49,9 +50,10 @@ export function localVoice(root) {
         for(const event of detector.push(pcm)){
           if(event.type==='speech-start')onEvent('interrupted',{});
           if(event.type==='utterance'){
+            recognizing++;
             request({pcm:event.pcm}).then(text=>{
-              if(text&&!stopped)onEvent('transcript.completed',{text});
-            },e=>{if(!stopped)onEvent('error',{message:e.message});});
+              if(text&&!stopped)onEvent('transcript.completed',{text,cut:event.cut});
+            },e=>{if(!stopped)onEvent('error',{message:e.message});}).finally(()=>recognizing--);
           }
         }
       },

@@ -396,3 +396,24 @@ dialog::backdrop{background:#00000055;backdrop-filter:blur(5px)}
   .crew-work h1{font-size:24px}
   .crew-work h2,.chat-title h1{font-size:18px;line-height:1.25}
 }
+.voice-heading,.voice-buttons{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.voice-heading #voice-avatar{width:44px;height:44px;font-size:1.2rem}
+.voice-heading #voice-timer{font-size:1.2rem;margin-left:auto}
+.voice-buttons button{flex:auto;padding-inline:8px}
+#voice-dialog .modal,#voice-transcript{grid-template-columns:minmax(0,1fr)}
+#voice-transcript{overflow-wrap:anywhere}
+#voice-dialog:has(#voice-draft:not([hidden])) #voice-transcript{max-height:16dvh;min-height:0}
+#voice-dialog:has(#voice-draft:not([hidden])) #voice-transcript:empty{display:none}
+#voice-draft{display:grid;gap:8px}
+#voice-goal{min-height:90px;max-height:30dvh;resize:vertical}
+#voice-draft label:has(input){display:flex;align-items:center;gap:6px;min-height:38px}
+#voice-dialog .voice-line{min-width:0;white-space:pre-wrap}
+#voice-dialog .approval-card{white-space:normal}
+.voice-ack button{display:block;margin-top:4px}
+.network-file{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:6px;justify-items:start}
+.network-file .work-code,.work-evidence input[type=file]{max-width:100%;overflow-wrap:anywhere}
+.work-evidence input[type=file]{display:block;margin:8px 0}
+
+.network-entry{display:flex;justify-content:space-between;align-items:center;min-height:44px;margin-top:12px;padding:0 8px;border-block:1px solid var(--line);font-size:.9rem;text-decoration:none}
+.network-entry:hover{background:var(--info-bg)}
+#mail article[aria-current=true]{outline:2px solid var(--accent,#225cb9);scroll-margin:72px}

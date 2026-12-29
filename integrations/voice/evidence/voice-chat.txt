@@ -1,0 +1,11 @@
+- dialog "语音通话":
+  - heading "语音通话" [level=1]
+  - timer: 00:09
+  - status: 说“交办”直接派活。点“口述任务”可分段说、改字后再发。
+  - paragraph: 你：今天的工作是检查设备仅写一份日报
+  - paragraph:
+    - text: 普通聊天 · 未派工作单
+    - button "更正并交办"
+  - paragraph: 记录员：今天的工作是检查设备仅写一份日报。
+  - button "口述任务"
+  - button "挂断"

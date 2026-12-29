@@ -1,0 +1,16 @@
+- dialog "语音通话":
+  - heading "语音通话" [level=1]
+  - timer: 00:12
+  - status: 通话结束 · 00:12 · 纪要已存会话
+  - paragraph: 你：今天的工作是检查设备仅写一份日报
+  - paragraph: 普通聊天 · 未派工作单
+  - paragraph: 记录员：今天的工作是检查设备仅写一份日报。
+  - paragraph: 你：今天检查设备，请写一份日报。
+  - paragraph:
+    - text: 已记下 · 工单号 f495678d-7c45-4582-b671-d59f670ad07a
+    - link "查看任务与审批":
+      - /url: /work?task=f495678d-7c45-4582-b671-d59f670ad07a
+  - paragraph: 记录员：今天检查设备，设备运行正常，无异常情况。
+  - paragraph: 通话纪要
+  - paragraph: 用户：今天检查设备，设备运行正常，无异常情况。
+  - button "关闭"

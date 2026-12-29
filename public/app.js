@@ -225,7 +225,7 @@ $("cancel-handoff").addEventListener("click",()=>{handoffs.delete(roomId);displa
 $("group-notice-ok").addEventListener("click",()=>{ local.set("pangdun-group-notice-dismissed","1"); $("group-notice").hidden=true; });
 
 // C4：在场标记按动作细分（Grok 口径）：task.phase {phase,name} 映射文案，name 缺失回落「在干活…」。
-const phaseLabels = {generating:"正在思考…", web_search:"正在搜索…", browser_open:"正在浏览网页…", browser_read:"正在浏览网页…", run_command:"正在运行命令…", create_file:"正在写文件…", edit_file:"正在写文件…", webhook_post:"正在发送…", mcp_call:"正在发送…"};
+const phaseLabels = {reconnecting:"暂时连不上模型，正在重连…",generating:"正在思考…", web_search:"正在搜索…", browser_open:"正在浏览网页…", browser_read:"正在浏览网页…", run_command:"正在运行命令…", create_file:"正在写文件…", edit_file:"正在写文件…", webhook_post:"正在发送…", mcp_call:"正在发送…"};
 function activityLabel(phase, name) {
   return phaseLabels[phase === "tool" ? name : phase] || "在干活…";
 }
@@ -756,7 +756,7 @@ function onTaskState(payload) {
 // task.phase：generating/tool=按动作细分在场标记（{phase,name}）；idle=停笔。只动在场标记，不刷账。
 function onTaskPhase(payload) {
   if (!payload.botId) return;
-  if (payload.phase === "generating" || payload.phase === "tool") setPresence({botId: payload.botId}, activityLabel(payload.phase, payload.name));
+  if (payload.phase === "reconnecting" || payload.phase === "generating" || payload.phase === "tool") setPresence({botId: payload.botId}, activityLabel(payload.phase, payload.name));
   else setPresence({botId: payload.botId}, null);
 }
 function onMessage(payload) {
@@ -1226,6 +1226,10 @@ async function startVoice() {
   voice.seconds = 0; voice.startedAt = 0; voice.resamplePos = 0;
   voice.playQueue = []; voice.playing = false; voice.uplinkOpen = false; voice.box = null; voice.speaker = null;
   voice.interimRow = null;
+  voice.saved=null;voice.prefill="";
+  voice.reviews=new Map();
+  resetVoiceDraft();
+  $("voice-playback").hidden=true;
   $("voice-error").hidden = true; $("voice-error").textContent = "";
   $("voice-transcript").replaceChildren();
   $("voice-avatar").textContent = avatar(room.name, false, bot);
@@ -1382,17 +1386,25 @@ function onWavAudio(bytes) {
     const ch = buf.getChannelData(c);
     for (let i = 0; i < frames; i++) ch[i] = pcm[i * channels + c] / 32768;
   }
+  if(voice.saved && voice.state==="live"){
+    if(voice.saved.rest.reduce((seconds,part)=>seconds+part.duration,0)+buf.duration<=60)
+      voice.saved.rest.push(buf);
+    else $("voice-status").textContent="播报暂停较久，后续回复请查看文字。";
+    return;
+  }
   const wasIdle = !voice.playing && !voice.playQueue.length;
   voice.playQueue.push(buf);
   if (!voice.playing) playNextVoiceBuffer();
   if (wasIdle && voice.playing && voice.streamStatus) $("voice-status").textContent = voice.streamStatus;
 }
-function playNextVoiceBuffer() {
+function playNextVoiceBuffer(offset=0) {
   const ctx = voice.ctx;
   const buf = voice.playQueue.shift();
   if (!buf || !ctx || ctx.state === "closed") {
     voice.playing = false;
     voice.speaker = null;
+    paintVoicePlayback();
+    if(voice.state==="live")$("voice-status").textContent=voice.draft?"口述中 · 确认前不会建单":"通话中 · 正在倾听";
     if (voice.state === "live") voice.uplinkOpen = true; // 半双工：下行播完，自动恢复上行采集
     summaryMaybeFinish(false); // 纪要场景：队列收尾即落最终状态
     return;
@@ -1404,7 +1416,80 @@ function playNextVoiceBuffer() {
   src.connect(ctx.destination);
   src.onended = () => playNextVoiceBuffer();
   voice.speaker = src;
-  src.start();
+  voice.bufferStart=ctx.currentTime-offset;
+  src.start(0,offset);
+  paintVoicePlayback();
+}
+
+function paintVoicePlayback(){
+  $("voice-playback").hidden=voice.state!=="live"||(!voice.playing&&!voice.saved);
+  $("voice-playback").textContent=voice.saved?"继续播报":"暂停播报";
+}
+$("voice-playback").onclick=()=>{
+  if(!voice.saved)return voiceInterruptPlayback();
+  const {buffer,offset,rest}=voice.saved;
+  voiceInterruptPlayback();
+  voice.saved=null;
+  voice.playQueue=[buffer,...rest];
+  playNextVoiceBuffer(offset);
+  $("voice-status").textContent="从打断处继续播报";
+};
+
+function resetVoiceDraft(){
+  voice.draft=null;
+  voice.edit=null;
+  $("voice-goal").value="";
+  $("voice-goal").readOnly=false;
+  $("voice-discard").disabled=false;
+  $("voice-draft").hidden=true;
+  $("voice-dictate").hidden=voice.state!=="live";
+  $("voice-dictate").disabled=false;
+}
+function voiceNotice(message){
+  $("voice-error").hidden=false;
+  $("voice-error").textContent=message;
+  $("voice-submit").disabled=false;
+}
+function sendVoiceAction(event,options={}){
+  if(voice.state!=="live"||voice.ws?.readyState!==1)return voiceNotice("连接已断开，请复制未发的文字并核对任务列表。");
+  $("voice-error").hidden=true;
+  voice.ws.send(JSON.stringify({event,...voice.draft,...options}));
+}
+function dictate(prefill="",edit=null){
+  if(voice.draft||$("voice-dictate").disabled)return voiceNotice("请先核对当前草稿。");
+  voiceInterruptPlayback();
+  voice.edit=edit;
+  voice.prefill=prefill;
+  $("voice-dictate").disabled=true;
+  sendVoiceAction("dictate");
+}
+$("voice-dictate").onclick=()=>dictate();
+$("voice-goal").oninput=()=>{
+  const length=$("voice-goal").value.length;
+  $("voice-submit").disabled=!$("voice-goal").value.trim()||length>8000;
+  $("voice-hint").textContent=length>8000?"超过 8000 字，精简后才能交办。":"草稿未发送 · "+length+" / 8000";
+};
+$("voice-discard").onclick=()=>{
+  if(!$("voice-goal").value||confirm("放弃未提交的口述任务？"))sendVoiceAction("discard");
+};
+$("voice-submit").onclick=()=>{
+  $("voice-submit").disabled=true;
+  sendVoiceAction("submit",{text:$("voice-goal").value,requireArtifact:$("voice-file").checked,confirmed:true});
+};
+function receiveVoiceDraft(msg){
+  if(!voice.draft){
+    $("voice-goal").value=voice.prefill;
+    voice.prefill="";
+    $("voice-file").checked=msg.requireArtifact;
+    $("voice-draft").hidden=false;
+    $("voice-dictate").hidden=true;
+    $("voice-status").textContent="口述中 · 停顿后可接着说，确认前不会建单";
+  }
+  voice.draft={draftId:msg.draftId,revision:msg.revision};
+  if(voice.interimRow){voice.interimRow.remove();voice.interimRow=null;}
+  const input=$("voice-goal");
+  if(msg.text)input.value+=(input.value?"\n":"")+msg.text;
+  input.oninput();
 }
 
 // 服务端 JSON 控制帧（协议见 src/crew/voice.mjs）。坏帧属外边界输入，丢弃不中断通话。
@@ -1412,20 +1497,49 @@ function onVoiceControl(text) {
   let msg;
   try { msg = JSON.parse(text); } catch { return; }
   const event = msg?.event;
-  if (event === "started") { voice.state = "live"; $("voice-status").textContent = "通话中 · 说“交办”或“安排文件任务”，再说具体内容"; startVoiceTimer(); return; }
+  if (event === "started") { voice.state = "live"; $("voice-dictate").hidden=false; $("voice-status").textContent = "说“交办”直接派活。点“口述任务”可分段说、改字后再发。"; startVoiceTimer(); return; }
+  if (event === "draft") return receiveVoiceDraft(msg);
+  if (event === "draft_closed") { resetVoiceDraft(); $("voice-status").textContent="已放弃草稿 · 通话中";return; }
+  if (event === "notice") return voiceNotice(msg.message);
+  if (event === "audio_start") return beginWavStream("播报中…");
+  if (event === "progress") {
+    const progress=make("p","voice-progress",msg.text);
+    progress.dataset.ticket=msg.ticketId;
+    progress.setAttribute("role","status");
+    $("voice-transcript").append(progress);
+    return;
+  }
   if (event === "transcript") {
     if (msg.final) return addVoiceLine("user", msg.text); // 终稿（这句话已成为一笔工单）
     voiceInterruptPlayback(); // 说话自动打断播报，不用点任何东西
     if (typeof msg.text === "string" && msg.text) paintVoiceInterim(msg.text);
     return;
   }
-  if (event === "ack") { addVoiceAck(msg.ticketId,msg.kind); beginWavStream("已记下，正在播报确认…"); return; }
+  if (event === "ack") {
+    if(msg.draftId&&msg.draftId===voice.draft?.draftId){
+      voice.edit?.remove();
+      resetVoiceDraft();
+      $("voice-status").textContent="已交办 · 通话中";
+    }
+    addVoiceAck(msg.ticketId,msg.kind,msg.resumed,msg.goal);
+    return;
+  }
   if (event === "approval") {
-    if (window.crewbotDeviceToken && Crew) void reviewVoiceTask(msg.ticketId);
+    if (Crew) void reviewVoiceTask(msg.ticketId);
     else addVoiceLine("assistant",msg.text);
     return;
   }
-  if (event === "reply") { addVoiceLine("assistant", msg.text); beginWavStream("回执播报中…"); return; }
+  if(event==="review_closed"){
+    const row=voice.reviews.get(msg.ticketId);
+    if(row?.querySelector("button"))row.textContent="审批已处理，请查看任务进度。";
+    voice.reviews.delete(msg.ticketId);
+    return;
+  }
+  if (event === "reply") {
+    for(const p of $("voice-transcript").querySelectorAll(".voice-progress"))if(p.dataset.ticket===msg.ticketId)p.remove();
+    addVoiceLine("assistant", msg.text);
+    return;
+  }
   if (event === "interrupted") { voiceInterruptPlayback(); return; }
   if (event === "summary") { addVoiceSummary(msg.text); beginWavStream("纪要已生成，正在播报"); return; }
   if (event === "summary_audio_done") { voice.summaryDone = true; summaryMaybeFinish(false); return; }
@@ -1436,6 +1550,11 @@ function onVoiceControl(text) {
 // 说话自动打断播报：清空播放队列、停当前播放源，并恢复上行采集（已提交工单的 ack 与落账不受影响）。
 function voiceInterruptPlayback() {
   if (!voice.playing && !voice.playQueue.length) return;
+  const current=voice.speaker;
+  if(current&&voice.state==="live"){
+    const offset=Math.max(0,voice.ctx.currentTime-voice.bufferStart);
+    if(offset<current.buffer.duration)voice.saved={buffer:current.buffer,offset,rest:voice.playQueue};
+  }
   voice.playQueue = []; // 打断清队列标记
   const speaker = voice.speaker;
   if (speaker) {
@@ -1445,6 +1564,8 @@ function voiceInterruptPlayback() {
   }
   voice.playing = false;
   if (voice.state === "live") voice.uplinkOpen = true; // 半双工暂停解除，恢复采集
+  if(voice.saved)$("voice-status").textContent="播报已暂停 · 可以继续说话";
+  paintVoicePlayback();
 }
 
 function paintVoiceInterim(text) {
@@ -1460,6 +1581,7 @@ function addVoiceLine(role, text) {
   if (typeof text !== "string" || !text) return;
   if (voice.interimRow) { voice.interimRow.remove(); voice.interimRow = null; }
   const who = role === "user" ? "你" : botLabel(voice.botId);
+  if(role==="user")voice.lastText=text;
   $("voice-transcript").append(make("p", "voice-line", who + "：" + text));
   $("voice-transcript").scrollTop = $("voice-transcript").scrollHeight;
 }
@@ -1467,13 +1589,25 @@ function addVoiceLine(role, text) {
 // 壳里没有第二个标签页。在通话内复用同一张审批卡，不导航、不扩大岗位权限。
 async function reviewVoiceTask(id) {
   const transcript=$("voice-transcript"), row=make("div","voice-line","正在读取审批…");
-  transcript.append(row);
+  const prior=voice.reviews.get(id);
+  if(prior?.isConnected)prior.replaceWith(row);else transcript.append(row);
+  voice.reviews.set(id,row);
   try {
-    const {tasks}=await api("/api/work?task="+encodeURIComponent(id));
+    const path="/api/work/"+encodeURIComponent(id);
+    const task=await api(path);
     if (!row.isConnected) return;
-    const task=tasks.find(t=>t.id===id);
+    const renew=async()=>{
+      await api(path+"/approval/renew",{confirmed:true,approvalId:task.reviewId});
+      if(voice.state==="live")row.textContent="已重新提审，请核对新审批单。";
+      else await reviewVoiceTask(id);
+    };
     if(task?.state!=="awaiting_approval" || !task.approval){
       row.textContent="审批状态已变化，请在任务里核对。";
+      if(task?.reviewId){
+        const button=make("button","quiet","重新提审原操作");
+        button.onclick=()=>renew().catch(()=>voiceNotice("提审未确认，请核对原任务。"));
+        row.append(button);
+      }
       return;
     }
     const {approvalId,argHash}=task.approval;
@@ -1482,7 +1616,7 @@ async function reviewVoiceTask(id) {
       row.textContent=allow?"已允许这一次操作。":"已拒绝这一次操作。";
     };
     row.replaceChildren(Crew.approvalCard({...task,canManage:false,botName:botLabel(task.botId)},
-      {hostname,allow:()=>decide(true),deny:reason=>decide(false,reason)}));
+      {hostname,allow:()=>decide(true),deny:reason=>decide(false,reason),renew}));
   } catch {
     row.textContent="未能读取审批，挂断后可在任务中处理。";
   }
@@ -1490,9 +1624,17 @@ async function reviewVoiceTask(id) {
 }
 
 // 语音交办提交成功的服务端确认：转写区追加一枚确认 chip。
-function addVoiceAck(ticketId,kind) {
+function addVoiceAck(ticketId,kind,resumed,goal) {
   if (!ticketId) return;
   const chip = make("p", "voice-ack", "已记下 · 工单号 " + ticketId);
+  if(resumed)chip.textContent="接续在办任务 · "+goal+" · 工单号 "+ticketId;
+  if(kind==="chat"){
+    chip.textContent="普通聊天 · 未派工作单";
+    const text=voice.lastText;
+    const edit=make("button","quiet","更正并交办");
+    edit.onclick=()=>dictate(text,edit);
+    chip.append(" ",edit);
+  }
   if(kind==="work"&&!window.crewbotDeviceToken){
     const open=make("a","work-link","查看任务与审批");
     open.href="/work?task="+encodeURIComponent(ticketId);
@@ -1521,6 +1663,10 @@ function stopVoiceTimer() {
 // 浮层在 summary_audio_done 且队列播完前不落最终状态、不关。
 function enterSummary(seconds) {
   voice.state = "summary";
+  for(const edit of $("voice-transcript").querySelectorAll(".voice-ack button"))edit.remove();
+  $("voice-dictate").hidden=true;
+  $("voice-playback").hidden=true;
+  $("voice-draft").hidden=true;
   $("voice-hangup").textContent = "关闭";
   stopVoiceTimer();
   const secs = Number.isFinite(seconds) && seconds > 0 ? seconds : voice.seconds;
@@ -1584,6 +1730,7 @@ function summaryMaybeFinish(force) {
 // 客户端立即转入摘要态（麦克风关、浮层保留），70 秒兜底后按现有内容收尾。
 function stopVoice() {
   if (voice.state !== "live" && voice.state !== "connecting") return;
+  if(voice.draft&&$("voice-goal").value&&!confirm("口述草稿尚未交办。放弃草稿并挂断？"))return;
   const ws = voice.ws;
   if (voice.state==="connecting")return abortVoice();
   if (ws && ws.readyState === 1) {
@@ -1610,6 +1757,16 @@ function voiceEnded(seconds, note) {
 }
 
 function voiceTeardownGraph() {
+  for(const edit of $("voice-transcript").querySelectorAll(".voice-ack button"))edit.remove();
+  $("voice-dictate").hidden=true;
+  $("voice-playback").hidden=true;
+  voice.saved=null;
+  if(voice.draft&&$("voice-goal").value&&!$("voice-draft").hidden){
+    $("voice-hint").textContent="连接已结束，请复制未发的文字并核对任务列表。";
+    $("voice-submit").disabled=true;
+    $("voice-goal").readOnly=true;
+    $("voice-discard").disabled=true;
+  }
   if(voice.summaryTimer){clearTimeout(voice.summaryTimer);voice.summaryTimer=0;}
   if (voice.ws) {
     voice.ws.onopen = voice.ws.onmessage = voice.ws.onerror = voice.ws.onclose = null;
@@ -1639,6 +1796,9 @@ function abortVoice() {
   voiceTeardownGraph();
   stopVoiceTimer();
   voice.state = "idle"; voice.roomId = null; voice.botId = null; voice.seconds = 0;
+  voice.reviews?.clear();voice.lastText="";voice.prefill="";
+  $("voice-transcript").replaceChildren();
+  resetVoiceDraft();
   voice.summaryReceived = false; voice.summaryDone = false; voice.streamMeta = null; voice.streamCarry = null; voice.wavStream = null;
   if ($("voice-dialog").open) $("voice-dialog").close();
 }

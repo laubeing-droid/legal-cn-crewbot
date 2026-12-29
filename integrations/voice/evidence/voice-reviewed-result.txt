@@ -1,0 +1,11 @@
+- dialog "语音通话":
+  - heading "语音通话" [level=1]
+  - timer: 02:12
+  - status: 通话结束 · 02:12 · 纪要已存会话
+  - paragraph: 你：新建文件，内容是李明签到
+  - paragraph: 已记下 · 工单号 ef9577f6-77ed-4c44-84b9-0683cfe9f32a
+  - text: 已允许这一次操作。
+  - paragraph: 记录员：文件已成功创建，路径为 report.txt，内容为 "李明签到"。
+  - paragraph: 通话纪要
+  - paragraph: 李明签到已创建，路径为 report.txt。
+  - button "关闭"

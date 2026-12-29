@@ -3,7 +3,7 @@ import { openDoubaoVoice } from './voice-doubao.mjs';
 
 // 语音通话会话管理器：豆包只当耳朵（流式 ASR + 原生打断），大脑与手脚全程是主 Agent 岗位。
 // 普通终稿送入聊天。明确说“交办”时建工作单，沿用工作台的权限和审批。
-// 回嘴两段：提交成功立即 DeepSeek TTS 确认语，工单完成（轮询 ≤90s）再念最终回执（≤300 字）；
+// 聊天最多等 90 秒。工作单在通话中持续跟进，再次接通时按同一私聊和岗位找回在办单。
 // 451 首字打断只通知客户端停播，不取消已提交工单（停手是显式动作，走工单台）。
 // 挂断后：全程转写整包出纪要（≤60s）+ TTS 播报 + 时长留痕（纪要已生成/未生成原因）。
 // 主机↔客户端协议：二进制帧 = PCM 16k 上行 / WAV 分段下行（TTS/纪要音频）；JSON 控制帧走
@@ -60,6 +60,7 @@ export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = proc
     let connClosed = false;
     let adapter = null;
     let userSeq = 0;
+    let draft = null;
     const polls = new Set();
     const archive = []; // {role:'user'|'assistant', text} —— 纪要素材
 
@@ -80,16 +81,19 @@ export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = proc
       try {
         const turn=playback;
         const data=await tts({ key: ttsKey(), text });
-        if (!ended && turn===playback) pushWav(data);
+        if (!ended && turn===playback) {
+          send({event:'audio_start'});
+          pushWav(data);
+        }
       } catch (e) {
         // TTS 失败如实降级：文字照发，只少一段音频；留痕不静默。
         emit('voice.tts_failed', { sessionId: id, roomId, stage: 'call', error: String(e?.message ?? e).slice(0, 200) });
       }
     };
 
-    function pollTicket(taskId, timeoutMs, onDone) {
+    function pollTicket(taskId, timeoutMs, onDone, work=false) {
       const begin = Date.now();
-      let timer = null, announced;
+      let timer = null, announced, extended=false;
       const finish = value => {
         clearInterval(timer);
         polls.delete(timer);
@@ -97,45 +101,83 @@ export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = proc
       };
       timer = setInterval(() => {
         let task;
-        try { task = core.getTask(taskId) ?? crew?.get(taskId); } catch { return finish(''); } // 服务关停等：停止轮询，不挂住连接
-        if(task?.state==='awaiting_approval' && task.approval?.approvalId!==announced){
-          announced=task.approval.approvalId;
-          send({event:'approval',ticketId:taskId,text:'需要你在任务中核对并批准。挂断后也可以处理。'});
+        try { task = work ? crew.get(taskId) : core.getTask(taskId); } catch { return finish(''); }
+        if(!task)return finish('');
+        if(work && (task.approval || task.reviewId)){
+          const review=task.reviewId?'expired:'+task.reviewId:task.approval.approvalId;
+          if(review!==announced){
+            announced=review;
+            send({event:'approval',ticketId:taskId,text:task.reviewId?'原审批已失效，请重新提审。':'需要你在任务中核对并批准。挂断后也可以处理。'});
+          }
+          return;
         }
+        if(announced){send({event:'review_closed',ticketId:taskId});announced=null;}
         if ((task?.state ?? task?.status) === 'completed') return finish(task.result ?? '');
-        if (['blocked','failed','cancelled'].includes(task?.state ?? task?.status)){
-          if(task.kind==='work')send({event:'reply',ticketId:taskId,text:'任务没有完成，请在任务中查看原因并处理。'});
+        if (['blocked','failed','cancelled','stopped'].includes(task.state ?? task.status)){
+          if(work)send({event:'reply',ticketId:taskId,text:task.state==='stopped'?'任务已停手。':'任务没有完成，请在任务中查看原因并处理。'});
           return finish('');
-        } // 失败不念：结果走会话消息与既有通知
-        if (Date.now() - begin > timeoutMs) return finish(''); // 超时不念，不打断通话干等
+        }
+        if (Date.now() - begin > timeoutMs){
+          if(!work)return finish('');
+          if(!extended)send({event:'progress',ticketId:taskId,text:'任务仍在办理，挂断后可在任务页继续查看。'});
+          extended=true;
+        }
       }, POLL_INTERVAL_MS);
       timer.unref();
       polls.add(timer);
       return timer;
     }
 
-    function handleFinal(text) {
-      archive.push({ role: 'user', text });
-      let task;
-      try {
-        const requestId=`voice:${id}:u${++userSeq}`;
-        const order=/^(?:请)?(安排文件任务|交办文件任务|交办|安排任务|执行任务)[\s，,:：。]*(.+)$/u.exec(text.trim());
-        if (!botFor(botId)) return sendErr('该岗位已删除');
-        task = order
-          ? crew.submit({roomId,botId,goal:order[2],requestId,requireArtifact:order[1].endsWith('文件任务')})
-          : core.submit({roomId,botId,text:text.slice(0,16000),requestId});
-      } catch (e) {
-        return sendErr('语音交办落账失败：' + String(e?.message ?? e).slice(0, 200));
-      }
-      send({ event: 'ack', ticketId: task.id, kind:task.kind??'chat' });
-      void speak(dispose ? '已记下。' : `已记下，工单号 ${task.id}。`);
+    function follow(task,work,resumed=false,draftId) {
+      send({event:'ack',ticketId:task.id,kind:work?'work':'chat',resumed,draftId,
+        ...(resumed?{goal:task.goal}:{})});
+      if(!resumed)void speak(dispose ? (work?'已记下。':'按聊天接收。') : `已记下，工单号 ${task.id}。`+(work?'':'仅作聊天。'));
       pollTicket(task.id, RECEIPT_TIMEOUT_MS, result => {
         const receipt = String(result ?? '').trim().slice(0, RECEIPT_MAX);
         if (!receipt) return;
         archive.push({ role: 'assistant', text: receipt });
         send({ event: 'reply', ticketId:task.id, final: true, text: receipt });
         void speak(receipt);
-      });
+      },work);
+    }
+
+    const notice = message => send({event:'notice',message});
+    function openDraft(requireArtifact=false) {
+      draft={draftId:randomUUID(),revision:0,requireArtifact};
+      send({event:'draft',...draft,text:''});
+    }
+    function submit(text,order) {
+      const draftId=draft?.draftId;
+      const requestId='voice:'+id+':'+(draftId??'u'+(++userSeq));
+      let task;
+      try {
+        if(!botFor(botId))return notice('该岗位已删除');
+        task = order
+          ? crew.submit({roomId,botId,requestId,...order})
+          : core.submit({roomId,botId,text:text.slice(0,16000),requestId});
+      }catch(e){return notice('未确认接单，请核对任务列表。'+String(e?.message??e).slice(0,200));}
+      if(draftId)send({event:'transcript',final:true,text});
+      draft=null;
+      archive.push({role:'user',text});
+      follow(task,!!order,false,draftId);
+    }
+    function handleFinal({text,cut}) {
+      if(typeof text!=='string'||!text.trim())return;
+      // Never guess a homophone. In dictation mode every segment belongs to
+      // one editable instruction, regardless of trigger words or punctuation.
+      const order=/^(?:请)?(安排文件任务|交办文件任务|交办|安排任务|执行任务)[\s，,:：。]*([\s\S]*)$/u.exec(text.trim());
+      const requireArtifact=order?.[1].endsWith('文件任务')??false;
+      if(!draft && (cut || (order&&!order[2]) || (order&&order[2].length>8000)))openDraft(requireArtifact);
+      if(draft){
+        const fragment=!draft.revision&&order?order[2]:text;
+        if(fragment){
+          draft.revision++;
+          send({event:'draft',...draft,text:fragment});
+        }
+        return;
+      }
+      send({event:'transcript',final:true,text});
+      submit(text,order&&{goal:order[2],requireArtifact});
     }
 
     // 挂断后：纪要工单 + TTS 播报 + 时长留痕。纪要出不来不影响转写已落账。
@@ -217,14 +259,19 @@ export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = proc
       try {
         if(ended)return;
         if (type === 'started') {
+          if(phase==='live')return;
           phase = 'live';
           startedAt ??= Date.now();
           send({ event: 'started' });
+          for(const item of crew?.recent?.(roomId)??[]){
+            if(item.botId===botId && item.roomId===roomId && item.requestId?.startsWith('voice:') &&
+              (['queued','running','awaiting_approval','stopping'].includes(item.state)||item.reviewId))
+              follow(item,true,true);
+          }
         } else if (type === 'transcript.delta') {
           send({ event: 'transcript', final: false, text: payload.text });
         } else if (type === 'transcript.completed') {
-          send({ event: 'transcript', final: true, text: payload.text });
-          handleFinal(payload.text);
+          handleFinal(payload);
         } else if (type === 'interrupted') {
           playback++;
           send({ event: 'interrupted' }); // 只停播放，不动已提交的工单
@@ -251,6 +298,19 @@ export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = proc
           beginDoubao();
         } else if (msg.event === 'stop') {
           end();
+        } else if (phase==='live' && msg.event==='dictate') {
+          if(draft)return notice('已经在口述任务，请核对当前草稿。');
+          playback++;
+          openDraft();
+        } else if (phase==='live' && ['discard','submit'].includes(msg.event)) {
+          if(!draft||draft.draftId!==msg.draftId||draft.revision!==msg.revision)
+            return notice('转写已更新或已处理。请核对最新内容。');
+          if(adapter?.pending)return notice('还有语音正在识别，请等转写结束。');
+          if(msg.event==='discard'){
+            draft=null;send({event:'draft_closed'});
+          }else if(msg.confirmed===true&&typeof msg.text==='string'&&msg.text.trim()&&msg.text.length<=8000&&typeof msg.requireArtifact==='boolean'){
+            submit(msg.text.trim(),{goal:msg.text.trim(),requireArtifact:msg.requireArtifact});
+          }else notice('请核对任务内容，最多 8000 字。');
         } else {
           sendErr('未知控制事件');
         }
