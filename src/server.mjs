@@ -30,6 +30,10 @@ import { accept as wsAccept } from './crew/ws.mjs';
 import { createVoiceHub } from './crew/voice.mjs';
 
 const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/shared.js',['shared.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']], ['/routines',['routines.html','text/html; charset=utf-8']], ['/routines.js',['routines.js','text/javascript; charset=utf-8']]]);
+for(const page of ['overview','network']){
+  assets.set('/'+page,[page+'.html','text/html; charset=utf-8']);
+  assets.set('/'+page+'.js',[page+'.js','text/javascript; charset=utf-8']);
+}
 const privateKeys = ['baseUrl','keyEnv','protocol','store','stream','maxOutputTokens','chatTokenField'];
 const originsFor = () => (process.env.PANGDUN_ALLOWED_ORIGINS || '').split(',').map(s=>s.trim()).filter(Boolean);
 const TOOL_NAMES = Object.keys(ACTIONS);
@@ -315,7 +319,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
   }
   await mkdir(dataDir,{recursive:true,mode:0o700});
   const limit=createConcurrencyGate(modelConcurrency);
-  let core, server, crew, router, memory, team, routines, bus, dbPath, relay, voiceHub;
+  let core, server, network, crew, router, memory, team, routines, bus, dbPath, relay, voiceHub;
   let closed=false;
   let ticketsDb=null;
   const close=async()=>{
@@ -323,7 +327,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     voiceHub?.close();
     if(server?.listening){const done=new Promise(resolve=>server.close(resolve)); server.closeAllConnections();await done;}
     await writer;
-    try{relay?.close();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();try{ticketsDb?.close();}catch{}await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
+    try{relay?.close();await network?.close();await closeBrowser().catch(()=>{});routines?.close();team?.close();router?.close();try{ticketsDb?.close();}catch{}await crew?.close();}finally{bus?.close();try{memory?.close();}finally{await core?.close();}}
   };
   // A10 观测：只读聚合（独立只读连接、纯 SELECT），不写任何账。
   // 口径：token 用量与 elapsedMs 取自 crew_events 的 model.responded/tool.result 明细；
@@ -419,8 +423,15 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       const {text,...meta}=await runLocalTool({root:anchor,action:'read_text',args:{path:params.call.args.path}});
       return {...meta,content:text};
     };
-    crew=openCrew({dbPath,root:workspaces,bots:clean,tool:safeTools,emit:bus.emit,recall:memory.enabled?(botId,ids)=>ids?memory.byIds(botId,ids):memory.list(botId,{onlyApproved:true}):null,
+    crew=openCrew({dbPath,root:workspaces,bots:clean,tool:safeTools,emit:bus.emit,recall:memory.enabled?(botId,ids,roomId)=>{
+        const group=roomId && core.getRoom(roomId)?.kind==='group' ? roomId : null;
+        if(ids)return memory.byIds(botId,ids,group);
+        return group ? memory.groupList(group,botId,{onlyApproved:true}) : memory.list(botId,{onlyApproved:true});
+      }:null,
       model:input=>limit(()=>(crewModel||(synthetic?testModel:nextModel))(input),input.signal)});
+    if(process.env.CREWBOT_TOBS_HOME){
+      network=await (await import('./tobs.mjs')).openTobs({home:process.env.CREWBOT_TOBS_HOME,bots:viewBots,crew});
+    }
     // 例程事件（routine.fired/routine.blocked）按 W3 契约接入事件总线，B3 通知消费。
     routines=openRoutines({dbPath,crew,botFor:id=>clean.find(b=>b.id===id),emit:bus.emit});
     team=openTeam({dbPath,crew,roomFor:id=>core.getRoom(id),botFor:id=>clean.find(b=>b.id===id)});
@@ -452,6 +463,10 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         if(req.method==='GET'&&p==='/healthz')return json(200,{state:'ok'});
         if (!p.startsWith('/api/')) throw err(404,'未找到');
         if (!safeEqual(req.headers.authorization,proof)) throw err(401,'先输入控制口令');
+        if(p==='/api/network'&&['GET','POST'].includes(req.method)){
+          if(!network)return json(200,{enabled:false});
+          return json(200,req.method==='GET'?network.state():await network.act(await body(req)));
+        }
         const vault=/^\/api\/memory\/([a-z][a-z0-9_-]{0,39})$/.exec(p);
         if(vault){
           const botId=vault[1];if(!clean.some(b=>b.id===botId))throw err(404,'岗位不存在');
@@ -666,6 +681,6 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       const {openRelayClient}=await import('./relay-client.mjs');
       relay=await openRelayClient({dataDir,relayUrl:process.env.CREWBOT_RELAY_URL,url,token,hostName:hostname()});
     }
-    return {url,close};
+    return {url,close,core,crew,network};
   }catch(e){await close();throw e;}
 }

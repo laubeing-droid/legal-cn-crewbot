@@ -141,7 +141,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
   if(!roster.has(botId))fail(400,'此 Bot 尚未配置可用的工作流后端');
   if(typeof goal!=='string'||!goal.trim()||goal.length>8000||typeof requestId!=='string'||!/^[a-zA-Z0-9_.:-]{1,128}$/.test(requestId))fail(400,'任务或请求编号无效');
   goal=goal.trim();
-  const noteIds=recall?.(botId)?.slice(0,10).map(x=>x.id)??[];
+  const noteIds=recall?.(botId,null,roomId)?.slice(0,10).map(x=>x.id)??[];
   let fresh=false;
   const out=tx(()=>{
    const prev=db.prepare('SELECT * FROM tickets WHERE request_id=?').get(requestId);
@@ -264,8 +264,13 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
    .all(id,Math.max(0,after||0),limit).map(r=>({seq:r.seq,taskId:r.task_id,botId:r.bot_id,time:r.time,event:r.event,payload:decode(r.payload),prev:r.prev,hash:r.hash}));
  }
  function recent(roomId){
-   return (roomId?db.prepare("SELECT * FROM tickets WHERE kind IN ('work','routine','team') AND room_id=? ORDER BY rowid DESC LIMIT 50").all(roomId):
-    db.prepare("SELECT * FROM tickets WHERE kind IN ('work','routine','team') ORDER BY rowid DESC LIMIT 50").all()).map(statusRow);
+   // 不让近期大量已结案记录挤走仍待处理的工单。
+   const scope = "kind IN ('work','routine','team')" + (roomId ? ' AND room_id=?' : '');
+   const args = roomId ? [roomId] : [];
+   return db.prepare(`SELECT * FROM tickets WHERE ${scope} AND
+     (state IN (${activeState},'blocked') OR rowid IN
+       (SELECT rowid FROM tickets WHERE ${scope} ORDER BY rowid DESC LIMIT 50))
+     ORDER BY rowid DESC`).all(...args,...args).map(statusRow);
  }
  function schedule(){if(!closed&&!ticker)ticker=setImmediate(()=>{ticker=null;pump();});}
  function pump(){

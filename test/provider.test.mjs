@@ -119,3 +119,17 @@ test('bounds older context without removing final input', async () => {
   };
   assert.equal(await evaluate({ fetchImpl, messages }), '合成回复');
 });
+
+test('PIT-9 早期纪要先占预算，长窗口仍保留最近对话与唯一当前输入', async () => {
+  const messages = [{id:'summary:1',role:'user',text:'早期纪要'}];
+  for(let i=0;i<60;i++) messages.push({role:'user',text:i+' '+ '长'.repeat(7000)});
+  messages.push({role:'user',text:'核对回执'});
+  await evaluate({messages,fetchImpl:async (_,req)=>{
+    const list=JSON.parse(req.body).messages;
+    assert.equal(list[1].content,'早期纪要');
+    assert.match(list.at(-2).content,/^59 /);
+    assert.equal(list.filter(x=>x.content==='核对回执').length,1);
+    assert.ok(list.slice(1).reduce((n,x)=>n+x.content.length,0)<=32000);
+    return reply();
+  }});
+});

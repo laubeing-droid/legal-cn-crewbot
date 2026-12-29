@@ -105,3 +105,28 @@ test('启用 Linux 隔离后，经应用入口的文件读取有实物但日志�
  }finally{db.close();}
  // Actual binding read-only/no socket is checked by separate kernel probe as well.
 });
+
+test('PIT-10 群工单只召回当前群获授权的笔记，私人笔记不混入',async t=>{
+ const calls=[];
+ const f=await setup(t,{memoryKey:randomBytes(32).toString('base64url'),crewModel:async({items})=>{
+  calls.push(items[0].text);return {text:'已完成'};
+ }});
+ const [,room]=await f.req('/api/groups',{name:'验收群',members:['a7','x9']});
+ const note={kind:'project_fact',source:'本人',sendToModel:true};
+ assert.equal((await f.req('/api/memory/a7',{...note,text:'私人记录'}))[0],201);
+ const path='/api/memory/group/'+encodeURIComponent(room.id);
+ for(const [text,sendToModel] of [['群共享',true],['仅保存',false]]){
+  assert.equal((await f.req(path,{...note,botId:'x9',text,sendToModel}))[0],201);
+ }
+ await f.restart();
+ for(const roomId of [room.id,'dm:a7']){
+  const [code,task]=await f.req('/api/work',{roomId,botId:'a7',requestId:randomUUID(),goal:'核对'});
+  assert.equal(code,202);
+  for(let i=0;i<100&&(await f.req('/api/work/'+task.id))[1].state!=='completed';i++)await nap(20);
+ }
+ assert.equal(calls.length,2);
+ assert.match(calls[0],/群共享/);
+ assert.doesNotMatch(calls[0],/私人记录|仅保存/);
+ assert.match(calls[1],/私人记录/);
+ assert.doesNotMatch(calls[1],/群共享/);
+});

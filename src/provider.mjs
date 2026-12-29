@@ -49,7 +49,12 @@ function payloadMessages(bot, text, messages) {
   }
   const result = [];
   let budget = MAX_HISTORY_CHARS - text.length;
-  const source = Array.isArray(messages) ? messages.slice(-MAX_HISTORY_MESSAGES) : [];
+  // Core 以 summary: 前缀标记纪要。先为其留出窗口，再从最近一轮往前填。
+  const history = Array.isArray(messages) ? messages : [];
+  const summary = m => m?.role === 'user' && m.id?.startsWith?.('summary:') && typeof m.text === 'string';
+  const pinned = history.filter(summary).slice(-4).map(m => ({role:'user', content:m.text.slice(0, 2400)}));
+  for (const note of pinned) budget -= note.content.length;
+  const source = history.filter(m => !summary(m)).slice(-MAX_HISTORY_MESSAGES);
   // The task core records the current user message ahead of execution.
   if (source.at(-1)?.role === 'user' && source.at(-1)?.text === text) source.pop();
   for (const item of source.reverse()) {
@@ -67,6 +72,7 @@ function payloadMessages(bot, text, messages) {
   return [
     { role: 'system', content: '你是机器人“' + name + '”。' + (role ? '\n你的职责：' + role : '') +
         '\n只生成当前对话的回复，不宣称已执行外部操作。' },
+    ...pinned,
     ...result.reverse(),
     { role: 'user', content: text },
   ];

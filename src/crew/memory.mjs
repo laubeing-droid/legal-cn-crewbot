@@ -77,14 +77,17 @@ export function openMemory({dbPath,keyText}){
   try{return db.prepare(sql).all(botId,onlyApproved?10:50).map(unseal);}
   catch{fail(409,'记忆校验失败，可能不是原加密密钥；未发送或改写数据。');}
  }
- function byIds(botId,ids){
+ function byIds(botId,ids,roomId=null){
   validateBot(botId);assertKey();
   if(!Array.isArray(ids)||ids.length>10)fail(400,'记忆绑定数量无效');
-  // 召回绑定只认私档；群条目须经房间维度的闸门，不得借绑定旁路。
-  const get=db.prepare('SELECT * FROM crew_memory WHERE id=? AND bot=? AND model=1 AND scope IS NULL');
+  // 工单只在受理时绑定的范围内回查。群内禁止读取私人笔记。
+  if(roomId)groupMember(roomId,botId);
+  const get=db.prepare(roomId
+   ? 'SELECT * FROM crew_memory WHERE id=? AND scope=? AND model=1'
+   : 'SELECT * FROM crew_memory WHERE id=? AND bot=? AND model=1 AND scope IS NULL');
   try{
    return ids.map(id=>{
-    const record=get.get(id,botId);
+    const record=get.get(id,roomId||botId);
     if(!record)throw Error('missing binding');
     return unseal(record);
    });

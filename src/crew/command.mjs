@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { isAbsolute } from 'node:path';
 
 // Linux 复用 local-exec 的 bwrap 沙箱；Windows 没有等价沙箱，
@@ -53,15 +52,22 @@ export async function runCommand({ bot, call, env = process.env, timeoutMs = TIM
   const rendered = resolveTemplate(raw, call.args.command);
   const parts = rendered.match(/(?:[^\s"]+|"[^"]*")+/g).map(s => s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s);
   const [file, ...args] = parts;
-  if (process.platform === 'linux' && await stat(BWRAP).then(() => true, () => false)) {
-    args.unshift('--unshare-user', '--unshare-net', '--unshare-pid', '--die-with-parent', '--cap-drop', 'ALL',
-      '--ro-bind', '/usr', '/usr', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp');
-    return execute(BWRAP, args, timeoutMs);
-  }
-  if (isAbsolute(file) || file.includes('/') || file.includes('\\')) {
+  if (!/^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$/.test(file) || isAbsolute(file)) {
     throw Error('命令必须是白名单模板里的可执行名，未执行。');
   }
-  return execute(file, args, timeoutMs, sanitizedEnv(env));
+  const safe = sanitizedEnv(env);
+  if (process.platform === 'linux') {
+    if (!(await stat(BWRAP).catch(() => null))?.isFile()) throw Error('缺少 bwrap，未执行本机命令。');
+    // 只挂载系统运行库和当前 Node。禁止从请求者的 PATH 或仓库加载同名程序。
+    const cmd = file === 'node' ? '/runtime/node' : '/usr/bin/' + file;
+    const flags = ['--unshare-user','--unshare-net','--unshare-pid','--unshare-uts','--unshare-ipc',
+      '--die-with-parent','--new-session','--cap-drop','ALL','--ro-bind','/usr','/usr',
+      '--ro-bind-try','/lib','/lib','--ro-bind-try','/lib64','/lib64',
+      '--ro-bind',process.execPath,'/runtime/node','--proc','/proc','--dev','/dev','--tmpfs','/tmp','--chdir','/tmp'];
+    return execute(BWRAP, [...flags,'--',cmd,...args], timeoutMs,
+      {PATH:'/runtime:/usr/bin',HOME:'/tmp',LANG:safe.LANG});
+  }
+  return execute(file, args, timeoutMs, safe);
 }
 
 function execute(file, args, timeoutMs, env) {
