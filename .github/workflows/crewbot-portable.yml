@@ -1,4 +1,4 @@
-name: Verify CrewBot on Windows
+name: Verify Windows and package CrewBot
 on:
   push:
     branches: [codex/cloud-crewbot-optimization]
@@ -9,6 +9,11 @@ on:
       - scripts/windows*.*
       - scripts/desktop-acceptance.mjs
       - src/**
+      - mobile/**
+      - integrations/**
+      - scripts/package*.mjs
+      - package*.json
+      - cordis.patch.yml
 permissions:
   contents: read
 jobs:
@@ -75,3 +80,41 @@ jobs:
             Write-Output "::error title=Desktop::$($output -join ' ')"
             exit $status
           }
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.13.1
+      - name: Build and check the Android debug application
+        working-directory: mobile
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+          bash gradlew --no-daemon --max-workers=2 assembleDebug lintDebug
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/crewbot-shell-debug.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/crewbot-shell-debug.apk
+      - name: Build Windows, DSH and source packages and verify all checksums
+        run: |
+          npm run package:dsh
+          python3 scripts/windows-package.py
+          node scripts/package.mjs --all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: CrewBot-${{ github.sha }}
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/PACKAGE.md
+            dist/crewbot-windows-x64.zip
+            dist/crewbot-shell-debug.apk
+            dist/crewbot-*.tgz
+            dist/crewbot-src-*.zip
+            dist/crewbot-*.sha256

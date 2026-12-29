@@ -27,12 +27,20 @@ function run(file,answers){
       if(answers.length&&printed.includes(answers[0])){
         answers.shift();
         printed='';
-        child.stdin.write('\r\n');
+        if(answers.length)child.stdin.write('\r\n');
+        else child.stdin.end('\r\n');
       }
     });
     if(!answers.length)child.stdin.end('\r\n');
     child.on('error',reject);
-    child.on('close',code=>code===0&&!answers.length?resolve():reject(Error(file+' 退出码 '+code+'，未经过的提示数 '+answers.length)));
+    child.on('exit',code=>{
+      // A browser child can keep inherited handles open after cmd has exited.
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if(code===0&&!answers.length)resolve();
+      else reject(Error(file+' 退出码 '+code+'，未经过的提示数 '+answers.length));
+    });
   });
 }
 try{
