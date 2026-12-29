@@ -1,0 +1,66 @@
+name: CrewBot Android emulator
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/cloud-crewbot-optimization]
+    paths:
+      - mobile/**
+      - .github/workflows/crewbot-android-device.yml
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    env:
+      ANDROID_SERIAL: emulator-5560
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Prepare AOSP API 35 and build the debug APK
+        working-directory: mobile
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;default;x86_64'
+          "$tools/sdkmanager" 'platforms;android-34' 'build-tools;34.0.0' emulator platform-tools "$image"
+          echo no | "$tools/avdmanager" create avd -n crewbot -k "$image" --device pixel_6
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash gradlew --no-daemon --max-workers=2 assembleDebug
+          mkdir -p dist evidence
+          cp app/build/outputs/apk/debug/app-debug.apk dist/crewbot-shell-debug.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/crewbot-shell-debug.apk
+          sha256sum dist/crewbot-shell-debug.apk | tee evidence/apk.sha256
+      - name: Install APK and exercise Android controls, lifecycle and TLS refusal
+        working-directory: mobile
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          adb start-server
+          accel=off
+          if [[ -r /dev/kvm && -w /dev/kvm ]] && emulator -accel-check; then accel=on; fi
+          echo "Emulator acceleration $accel" | tee evidence/acceleration.txt
+          if [[ "$accel" == off ]]; then export ANDROID_I_WANT_MY_TCG=yes; fi
+          emulator -avd crewbot -port 5560 -no-window -gpu swiftshader_indirect -no-boot-anim \
+            -accel "$accel" -no-audio -no-snapshot > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..260}; do
+            if ! kill -0 "$pid"; then tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if [[ "$(timeout 2 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            if (( attempt % 12 == 0 )); then echo "Waiting for Android ($attempt)"; fi
+            sleep 5
+          done
+          if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then tail -60 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+          python3 checks/android-device.py dist/crewbot-shell-debug.apk evidence | tee evidence/check.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: CrewBot-Android-${{ github.sha }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            mobile/evidence/
+            mobile/dist/crewbot-shell-debug.apk
