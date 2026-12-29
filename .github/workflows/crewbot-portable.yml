@@ -53,14 +53,7 @@ jobs:
         shell: pwsh
         run: |
           $dest = Join-Path $env:RUNNER_TEMP "便携包验证/CrewBot"
-          $output = node scripts/windows-launch.mjs $dest 2>&1
-          $status = $LASTEXITCODE
-          $output
-          if ($status -ne 0) {
-            $note = ($output | Select-String -Pattern 'Error|\.mjs:' | Select-Object -Last 8) -join " "
-            Write-Output "::error title=Launcher::$note"
-            exit $status
-          }
+          node scripts/windows-launch.mjs $dest
       - name: Verify a loopback browser task in Edge
         if: ${{ !cancelled() }}
         run: node scripts/desktop-acceptance.mjs --browser

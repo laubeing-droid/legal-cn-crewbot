@@ -14,7 +14,12 @@ export function system(script,input='',interactive=false,extra={}) {
   for(const name of Object.keys(options.env))if(name.toUpperCase()==='PSMODULEPATH')delete options.env[name];
   options.env.PSModulePath=join(exe,'..','Modules');
   if(interactive)options.stdio='inherit';
-  else options.input=Buffer.from(input).toString('base64')+'\r\n';
+  else if(extra.CREW_URL){
+    // The default browser can keep inherited pipe handles open indefinitely.
+    // The launcher already prints the local URL and can offer manual login.
+    options.stdio='ignore';
+    options.timeout=10000;
+  }else options.input=Buffer.from(input).toString('base64')+'\r\n';
   const decoder=interactive||!input?'':'$crewValue=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()));';
   const source="$ErrorActionPreference='Stop';try {"+decoder+script+"} catch {[Console]::Error.Write($_.Exception.GetType().Name);exit 1}";
   const child=spawnSync(exe,['-NoLogo','-NoProfile','-STA','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],options);
