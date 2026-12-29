@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { accessSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 
 // A5 浏览器自动化：零依赖，Node 26 内置 WebSocket 客户端直连 Chrome DevTools Protocol。
@@ -38,6 +39,19 @@ export function browserExecutable(bot, env = process.env) {
 
 const sessions = new Map();
 
+// 等浏览器停止写入后再移除独立配置，避免退出时又生成缓存和偏好文件。
+async function disposeSession({child,profile}) {
+  if (child.exitCode === null && !child.signalCode && child.pid) {
+    const exited=new Promise(resolve=>child.once('exit',resolve));
+    child.kill();
+    if(!await Promise.race([exited.then(()=>true),delay(1500,false,{ref:false})])){
+      child.kill('SIGKILL');
+      await Promise.race([exited,delay(500,undefined,{ref:false})]);
+    }
+  }
+  await rm(profile,{recursive:true,force:true,maxRetries:4}).catch(()=>{});
+}
+
 async function newSession(bot, env) {
   const executable = browserExecutable(bot, env);
   const profile = await mkdtemp(join(tmpdir(), 'crewbot-browser-'));
@@ -67,9 +81,18 @@ async function newSession(bot, env) {
   // 调试 HTTP 端点挂在 origin 根上（/json/list）；ws 地址带的 /devtools/browser/<id>
   // 路径不能拼进去，否则 404 空响应导致 JSON 解析失败。
   const origin = new URL(endpoint.replace('ws://', 'http://')).origin;
-  const list = await (await fetch(origin + '/json/list', { signal: AbortSignal.timeout(3000) })).json();
-  const page = list.find(t => t.type === 'page');
-  if (!page?.webSocketDebuggerUrl) throw Error('浏览器未提供页面调试通道。');
+  child.stdout.resume();
+  child.stderr.resume();
+  // 调试服务可能早于首个标签页就绪。只轮询页面清单，不重放任何业务动作。
+  const signal = AbortSignal.timeout(3000);
+  let page;
+  while (!signal.aborted && child.exitCode === null && !child.signalCode) {
+    const list = await (await fetch(origin + '/json/list', {signal})).json();
+    page = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+    if (page) break;
+    await delay(50);
+  }
+  if (!page) throw Error('浏览器未提供页面调试通道。');
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     ws.addEventListener('open', resolve, { once: true });
@@ -78,8 +101,7 @@ async function newSession(bot, env) {
   const client = { child, ws, profile, seq: 0 };
   return client;
   }catch(error){
-    child.kill();
-    await rm(profile,{recursive:true,force:true,maxRetries:3}).catch(()=>{});
+    await disposeSession({child,profile});
     throw error;
   }
 }
@@ -223,6 +245,5 @@ export async function closeBrowser(key) {
   clearTimeout(current?.idle);
   if (!current) return;
   try { current.ws.close(); } catch {}
-  current.child.kill();
-  await rm(current.profile, { recursive: true, force: true }).catch(() => {});
+  await disposeSession(current);
 }
