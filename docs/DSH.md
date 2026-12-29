@@ -16,7 +16,7 @@ pnpm --version
 
 ```sh
 dsh web --dump-config
-dsh plugin --profile web add ./dist/crewbot-0.2.0-rc.5.tgz
+dsh plugin --profile web add ./dist/crewbot-0.2.0-rc.6.tgz
 dsh web
 ```
 

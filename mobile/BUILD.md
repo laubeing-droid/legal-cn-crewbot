@@ -1,4 +1,4 @@
-# CrewBot Android 0.2.0
+# CrewBot Android 0.2.0-rc.6
 
 适用 Android 10 或以上。自用测试包 `crewbot-shell-debug.apk` 采用调试签名。安装前请核对本次交付包里的 SHA-256，保持 Android System WebView 为最新版。旧版本若使用不同签名，先在主机撤销旧设备，再卸载重装。
 
@@ -51,7 +51,7 @@ sha256sum dist/crewbot-shell-debug.apk
 
 ## 云端复验
 
-当前云端本机构建的调试 APK 共 3,299,453 字节，SHA-256 为 `436c3c1282cc293ec04626be7aec7afed607d89528f38c243b23afa1342c541f`。Gradle 构建成功，Android Lint 显示 `No issues found`，apksigner 验证 v2 签名成功，aapt 读出包名 `app.crewbot.shell`、版本 0.2.0、最低 API 29、目标 API 34。CI 或自行构建使用的调试签名和散列可能不同，请对照各自交付清单。云机 `adb devices` 列表为空。
+当前云端本机构建的调试 APK 共 3,215,287 字节，SHA-256 为 `89b291ec1a16b52dfc4667b4d44be3d9133dbdc885a47e4b606ec0bb11f32c61`。Gradle 构建成功，Android Lint 显示 `No issues found`，apksigner 验证 v2 签名成功，aapt 读出包名 `app.crewbot.shell`、版本 0.2.0-rc.6（3）、最低 API 29、目标 API 34。CI 或自行构建使用的调试签名和散列可能不同，请对照各自交付清单。云机 `adb devices` 列表为空。
 
 以下命令从仓库根目录运行。最后一项另需 JDK 17、OpenSSL 和 curl。仅为在桌面 JVM 执行 Android 的 Java 源文件，脚本从 Maven Central 取 `org.json:json:20250517` 并校验 SHA-256，也可用 `CREWBOT_JSON_JAR` 指向对应文件的绝对路径。它不会进入 APK。
 
