@@ -85,12 +85,13 @@ try{
  console.log(record.first);
  assert.equal(first.state,'completed');
  assert.match(first.result,/10|十/);
- const request={botId:'clerk',goal:'请新建文件 meeting.txt，内容是：周五下午三点，请到二楼会议室参加例会。',requestId:'two'};
+ const request={botId:'clerk',goal:'请新建文件 meeting.txt，内容是：周五下午三点，请到二楼会议室参加例会。',requestId:'two',requireArtifact:true};
  const task=await api('tickets',request);
  const pending=await run('ticket?id='+task.ticketId);
- record.before={id:pending.id,result:pending.result,state:pending.state,error:pending.error,call:pending.approval?.call};
+ record.before={requireArtifact:pending.requireArtifact,id:pending.id,result:pending.result,state:pending.state,error:pending.error,call:pending.approval?.call};
  console.log(record.before);
  assert.equal(pending.state,'awaiting_approval');
+ assert.equal(pending.requireArtifact,true);
  const {approvalId,argHash,call}=pending.approval;
  assert.equal(call.name,'create_file');
  assert.deepEqual(call.args,{path:'meeting.txt',content:'周五下午三点，请到二楼会议室参加例会。'});

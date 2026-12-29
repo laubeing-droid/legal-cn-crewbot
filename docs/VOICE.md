@@ -36,3 +36,7 @@ node integrations/voice/check.mjs --doubao order.pcm
 ## 实际检查
 
 Linux 云机用 MeloTTS 合成输入，经 20 ms PCM 帧、WebSocket、Tobs 断句、Paraformer、Qwen3-0.6B、工单和纪要返回。工单 959448a5-a61f-4651-a9e1-0c6abc73c183，识别为“安排任务今天的工作是检查设备仅写一份日报”，其中“请”误作“仅”。回执与原工单内容一致，纪要 18 字，收取三段 WAV，分别为 56364、275500、260760 字节。首次测试另有“请交办”识成“新交办”而进入普通聊天，保留明确前缀规则以免误操作。未测试真人麦克风、物理扬声器或真实豆包账号。带审批写文件的协议测试用模拟豆包和合成岗位，命令为 `node --test test/voice*.test.mjs`。
+
+### 浏览器采集实测
+
+已安装 Node Playwright 和 Chromium，且启动了上述本机模型时，还可运行 `CREWBOT_BROWSER=/usr/bin/chromium node integrations/voice/browser-check.mjs`。脚本将合成 WAV 接入 Chromium 的模拟麦克风，走网页实际采集、重采样、一次性鉴权和后台工单，按 Esc 挂断，等播报结束再关闭弹窗。通过后截图在 dist/voice-mobile.png。[触摸视口实际截图](evidence/voice-mobile.png)记录了本次工单 d89d5d71-5b5f-4fb9-97b8-1b1f483c49db。转写将“工作是”误作“工作室”，小模型也可能只复述任务。重要内容请核对后再授权。

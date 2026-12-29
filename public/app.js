@@ -1274,7 +1274,11 @@ async function openVoiceSocket() {
   };
   ws.onerror = () => { if (voice.state === "connecting") voiceFail("通话通道连接失败（服务器未接通 /api/voice）。"); };
   ws.onclose = () => {
-    if (voice.state === "summary") summaryMaybeFinish(true); // 服务端提前断开：按现有内容收尾
+    if (voice.state === "summary") {
+      // 服务端发送最后一段 WAV 即关闭连接，本地播放队列仍需排空。
+      voice.summaryDone = true;
+      summaryMaybeFinish(false);
+    }
     else if (voice.state === "live" || voice.state === "connecting") voiceEnded(voice.seconds, "连接已断开");
   };
 }
@@ -1316,8 +1320,8 @@ function startVoiceAudio() {
 // 线性插值重采样到 16k；跨采集回调的位置余量存 voice.resamplePos（恒在 [0, ratio) 内）。
 function voiceResample(input, inRate) {
   const ratio = inRate / VOICE_UP_RATE;
-  const out = new Int16Array(Math.max(0, Math.floor(input.length / ratio)));
-  let pos = voice.resamplePos;
+  const pos = Math.max(0,voice.resamplePos);
+  const out = new Int16Array(Math.max(0, Math.ceil((input.length - pos) / ratio)));
   for (let i = 0; i < out.length; i++) {
     const p = pos + i * ratio;
     const i0 = Math.floor(p), i1 = Math.min(i0 + 1, input.length - 1), frac = p - i0;
@@ -1351,6 +1355,7 @@ function onWavAudio(bytes) {
     voice.streamMeta = meta;
     u8 = u8.subarray(meta.dataStart);
   }
+  if(voice.streamMeta.dead)return;
   if (voice.streamCarry) { // 上一帧落下的半个样本字节，接到本帧开头
     const merged = new Uint8Array(voice.streamCarry.length + u8.length);
     merged.set(voice.streamCarry); merged.set(u8, voice.streamCarry.length);
@@ -1472,6 +1477,7 @@ function stopVoiceTimer() {
 // 浮层在 summary_audio_done 且队列播完前不落最终状态、不关。
 function enterSummary(seconds) {
   voice.state = "summary";
+  $("voice-hangup").textContent = "关闭";
   stopVoiceTimer();
   const secs = Number.isFinite(seconds) && seconds > 0 ? seconds : voice.seconds;
   voice.seconds = secs;
@@ -1490,6 +1496,7 @@ function enterSummary(seconds) {
 function addVoiceSummary(text) {
   if (typeof text !== "string" || !text) return;
   voice.summaryReceived = true;
+  $("voice-status").textContent = "纪要已存会话，正在准备播报…";
   $("voice-transcript").append(make("p", "voice-summary-title", "通话纪要"));
   $("voice-transcript").append(make("p", "voice-line", text));
   $("voice-transcript").scrollTop = $("voice-transcript").scrollHeight;
@@ -1534,12 +1541,13 @@ function summaryMaybeFinish(force) {
 function stopVoice() {
   if (voice.state !== "live" && voice.state !== "connecting") return;
   const ws = voice.ws;
+  if (voice.state==="connecting")return abortVoice();
   if (ws && ws.readyState === 1) {
     try { ws.send(JSON.stringify({event:"stop"})); }
     catch (e) { $("voice-status").textContent = "挂断指令未发出：" + e.message; }
   }
   enterSummary(voice.seconds);
-  setTimeout(() => { if (voice.state === "summary") summaryMaybeFinish(true); }, 70000);
+  voice.summaryTimer=setTimeout(() => { if (voice.state === "summary") summaryMaybeFinish(true); }, 70000);
 }
 
 // 结束：显示时长与转写摘要（转写落账由后端完成，前端只展示）。
@@ -1558,6 +1566,7 @@ function voiceEnded(seconds, note) {
 }
 
 function voiceTeardownGraph() {
+  if(voice.summaryTimer){clearTimeout(voice.summaryTimer);voice.summaryTimer=0;}
   if (voice.ws) {
     voice.ws.onopen = voice.ws.onmessage = voice.ws.onerror = voice.ws.onclose = null;
     voice.ws.close();
@@ -1590,6 +1599,10 @@ function abortVoice() {
   if ($("voice-dialog").open) $("voice-dialog").close();
 }
 
+$("voice-dialog").addEventListener("cancel", e => {
+  e.preventDefault();
+  if(voice.state==="live")stopVoice();else abortVoice();
+});
 $("voice-call").addEventListener("click", () => {
   if (window.confirm("开始语音通话？每句最终转写都会发给当前同事，可能产生费用。")) void startVoice();
 });

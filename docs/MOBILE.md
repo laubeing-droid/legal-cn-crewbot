@@ -1,56 +1,15 @@
-# 手机（Android 壳）构建、安装与配对（docs/MOBILE.md）
+# 在手机交办和审批
 
-`mobile/` 是 CrewBot 的 Android **WebView 薄壳**：业务全部在自托管的 CrewBot Web 端，壳只做首启配置、口令带入、下载转发、权限弹窗转发、深链和渲染进程崩溃自愈。构建细节与全部已知限制的权威记录是 [mobile/BUILD.md](../mobile/BUILD.md)；本文是使用者视角的入口。
+电脑需保持开机并能访问私网。CrewBot 管理端始终监听回环地址。请使用自己的私网 HTTPS 入口，禁止把管理端口直接映射到公网。推荐优先验证手机浏览器，再装 Android 版。
 
-## 构建
+1. 在电脑和手机登录同一受控的 Tailscale 网络，限制访问成员。电脑可运行 `tailscale serve --bg 8765`，记下返回的完整 HTTPS 源。不要启用 Funnel。也可用已有的私网反向代理，保留原始 Host 和 WebSocket，关掉事件流缓冲及请求查询串记录。
+2. 在启动 CrewBot 的环境设置 `PANGDUN_ALLOWED_ORIGINS`，值为上一步的完整 HTTPS 源，不含路径和末尾斜杠。重启正式团队。Windows 可在本人账户的“环境变量”中设置，关闭原启动窗口再运行“重启正式团队”。电脑可以先用浏览器打开该地址确认显示登录页。
+3. 在已登录的电脑上搜索“跨机协作”，生成一次性配对码。手机浏览器进入同一个 HTTPS 源的 `/network`，输入设备名和配对码。也可安装 Android 10+ 自用调试包，首屏选择直连，输入 HTTPS 源和 32 位配对码。配对码十分钟有效，只能使用一次。手机不需要主机控制口令。
+4. 点同事，发消息或交办。工作台中的“待审批”显示目标、内容及工具，确认无误再允许一次。在“已交付”内打开或下载成果。网络断开时先查同一工单，切勿重复外发。点私聊“通话”后才授予麦克风权限。详见[语音说明](VOICE.md)。
+5. Android 可开启后台审批提醒，点通知回到任务。提醒使用前台服务，强停、休眠和厂商限制都可能延迟消息。普通聊天、例程和进度可在应用内查。手机不提供常驻授权设置。丢失设备时，在电脑“跨机协作”撤销凭据。已保存到公共下载目录的文件不会被远程清除。
 
-要求：JDK 17、Android SDK（platforms;android-34 + build-tools;34.0.0 + platform-tools，已接受 licenses）、能访问 google()/mavenCentral()（或按 BUILD.md 附录 A 换国内镜像）。**AGP 拒绝非 ASCII 项目路径**，中文路径机器请在 ASCII 路径副本构建。
+[构建、验签、安装和真机复验](../mobile/BUILD.md)列出权限和调试包限制。原生版按主机使用 Android Keystore 保护设备凭据。浏览器凭据保存在本机站点数据中。只在本人设备使用，避免在同源部署任何不受信任的页面。
 
-```sh
-cd mobile
-./gradlew assembleDebug        # 产物：app/build/outputs/apk/debug/app-debug.apk
-```
+[旧中继](RELAY.md)仍依赖自备兼容页面，未做公网端到端验收。Android 原生通知只支持直连。iOS 使用私网浏览器，未交付原生 iOS 应用。
 
-发行包已带一枚本机构建的 `mobile/dist/crewbot-shell-debug.apk`（debug 签名，自用直装；`aapt dump badging` 口径：`app.crewbot.shell` v0.1.0，minSdk 29 / targetSdk 34，仅 INTERNET 权限）。需要 CI 兜底时用 BUILD.md 附录 B 的 GitHub Actions 配方。
-
-## 安装与首启
-
-1. `adb install app-debug.apk`，或把 APK 传到手机直接点开（debug 签名自用，不上架）。
-2. 首启见配置页，二选一：
-   - **直连模式**：填 `http://<主机IP>:<端口>` + 控制口令（`PANGDUN_TOKEN`）。壳把口令写进页面的 `sessionStorage["pangdun-token"]`，页面启动即登录；壳菜单「连接设置」就是登出入口。
-   - **中继模式**：填整条 `crewbot://pair?…` 配对 URI（或裸配对码），壳按 `server` 参数猜页面地址（ws→http、wss→https），可手改。
-3. 前提：主机侧已在跑（见 README「启动」），远程直连须有你自己的私网 HTTPS 入口（[部署文档](CREWBOT-DEPLOY.md)），中继模式见 [docs/RELAY.md](RELAY.md)。
-
-### 最简路径（Tailscale，零代码，家内外通吃）
-
-主机服务按安全设计**只监听本机回环**（`server.mjs` 硬闸：非环回地址拒绝启动），所以手机连电脑必须经一个 HTTPS 入口。最省事的入口是 [Tailscale](https://tailscale.com)（免费）：
-
-1. 电脑与手机都装 Tailscale 并登同一账号（各自获得仅你账号可达的虚拟域名）；
-2. 电脑上执行 `tailscale serve 8765`（把 127.0.0.1:8765 挂成 `https://<机器名>.ts.net`，自动带有效证书）；
-3. 启动服务时设 `PANGDUN_ALLOWED_ORIGINS=https://<机器名>.ts.net`（让前门认该来源）；
-4. 手机壳直连模式填 `https://<机器名>.ts.net` + 控制口令。
-
-不想装 Tailscale：用自有反向代理（Caddy/nginx）监听私网地址转发到 127.0.0.1:8765，`PANGDUN_ALLOWED_ORIGINS` 照配——**不要**让端口绕过入口直接暴露（服务有硬闸，这是设计而非缺陷）。
-
-## 权限行为
-
-- **下载**：交办产物点「下载产物」→ 壳转发给系统下载管理器 → 落公共 `Downloads/`；壳对同源下载自动补 `Authorization: Bearer` 头（仅直连模式持有口令时）。
-- **麦克风/摄像头**：页面发起采集时弹 Android 运行时权限框，允许/拒绝回填页面；**定位一律拒绝**。
-- 除此之外壳只声明 `INTERNET` 一个权限（见 `AndroidManifest.xml`），不申请存储、联系人或通知权限。
-
-## 深链
-
-- `crewbot://room/<会话id>`：跳回原会话（如 `dm:chief`、`group:<uuid>`）。会话 id 依赖会话名唯一匹配；约 5 秒未命中停留当前页，不崩。前台/后台/未启动三种状态都会进。
-- `crewbot://pair?…`：把配对 URI 带进配置页的中继模式。
-
-## 通知：如实边界
-
-**壳未实现系统通知栏。** Android WebView 不支持 Web Notification API，页面内的 `new Notification` 在壳内不会触发系统通知；`AndroidManifest.xml` 也未声明通知权限。中继推送（`pushSealed`）的加密信封协议已就绪（[docs/RELAY.md](RELAY.md)），但「推送 → 系统通知」的壳侧承接与页面侧契约**未交付**，深链入口已就位。当前版本看通知 = 打开页面自己看。
-
-## 配对流程（含未完成项）
-
-主机生成一次性配对 URI → 手机深链/粘贴进中继模式 → 端到端握手（配对码只出现在加密明文，中继不可见）。**如实**：主机侧配对码生成的界面/HTTP 入口与壳侧中继页面的消费端在本交付里都还没有接通（见 [docs/RELAY.md](RELAY.md) 的「如实边界」与 mobile/BUILD.md「已知限制」），所以中继模式端到端在真机上**未联调**；已可验的是配置链路与凭据透传。
-
-## 手测清单
-
-验收以 [mobile/BUILD.md](../mobile/BUILD.md) 的「W7 手测清单」为准（首启免登录、错误地址提示、下载、权限框、深链三态、返回键、渲染崩溃自愈）。真机链路未验的项不得记为已验。
+云端实际验证了 [Tobs 双主机通信与浏览器配对](TOBS.md)、Android 调试包编译和签名、Java 客户端通过临时 HTTPS 处理审批事件、重连和撤权。未连接实体手机，真实 Tailscale 路由和 Android 系统通知栏未验。
