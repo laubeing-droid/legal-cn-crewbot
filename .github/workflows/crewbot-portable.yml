@@ -1,0 +1,36 @@
+name: Verify CrewBot on Windows
+on:
+  push:
+    branches: [codex/cloud-crewbot-optimization]
+    paths:
+      - .github/workflows/crewbot-portable.yml
+      - windows/**
+      - scripts/windows-package.py
+      - src/**
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 26.13.1
+      - name: Build and check the extracted ZIP on Windows
+        shell: pwsh
+        run: |
+          python scripts/windows-package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dest = Join-Path $env:RUNNER_TEMP "便携包验证"
+          Expand-Archive -LiteralPath dist/crewbot-windows-x64.zip -DestinationPath $dest
+          Push-Location (Join-Path $dest "CrewBot")
+          try {
+            & .\runtime\node.exe .\windows\verify.mjs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
+      - name: Verify a loopback browser task in Edge
+        run: node scripts/desktop-acceptance.mjs --browser
