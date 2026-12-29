@@ -1,0 +1,71 @@
+# 手机、跨机同事和消息渠道
+
+## 用手机登录
+
+1. 在主机登录，在搜索里找「跨机协作」，点击「生成一次性配对码」。新码会替代旧码，十分钟后过期，使用一次即作废。配对码和登录口令都请保密。
+2. 手机通过[私网 HTTPS 入口](MOBILE.md)打开同一主机的 `/network`，填写设备名和配对码。配对码只在 HTTPS 或本机的页面提交。不要把管理口令复制到手机，不要在公网暴露 CrewBot 端口。语音连接参数含鉴权信息，私网反向代理禁止记录请求查询串。
+3. 配对成功后，手机能接收消息、聊天、交办、逐单审批、查看进度、通话和下载文件。手机无权签发其他设备凭据、扩大授权、增改岗位和例程、改写记忆或配对新主机。请只授权自己的设备。
+4. 手机丢失或换机，在主机「跨机协作 → 刷新设备」中找对应设备，选择「撤销」。现有事件流和语音连接会断开，已下载文件无法收回。清除手机浏览器数据会丢失本地凭据，需重新配对。恢复快照后请重新授权全部设备。
+
+该功能直接复用官方设备配对模块，不需要安装网络扩展。主机只保留凭据摘要和设备状态。仅未使用的配对码存在当前进程，重启失效。
+
+## 两台电脑交换任务
+
+两端需要 Node.js 26。首次在各自的 CrewBot 目录运行以下命令，选择私网地址、名称和对外开放的岗位。安装和设置脚本不会启动服务。
+
+```sh
+npm ci --prefix integrations/tobs --omit=dev --ignore-scripts
+node integrations/tobs/setup.mjs
+```
+
+1. 在启动 CrewBot 的同一终端执行向导打印的变量设置，照 [README](../README.md) 启动主机。开机启动的服务应在服务环境配置同一个 `CREWBOT_TOBS_HOME`。每台设备、每个独立实例各用一个私有目录，不能共用、复制或放到仓库中。
+2. 打开「跨机协作 → 添加电脑」。同一局域网可选附近的设备，也可在两台电脑间交换配对信息。通过另一条可信渠道核对完整公钥，双方各自批准一次。若只批准一边，双方不能接收任务。
+3. 刷新，选择本机发件岗位和对方承办岗位，输入交付要求并确认。对方点击「接单」后才会创建本地工单，进入常规审批流程。对于社区来源的任务，建议只给承办岗位配置必要工具。查看真实回执并确认隐私后，点击「回传结果」。消息中不携带本机密钥、对话历史或个人记忆。工作区文件保存在承办主机，当前自动回传对象仅为工单文本结果。
+4. 如果联系中断，来信与本地工单仍可查询。实际发送前先记账，断线或重启时若无法确认对方是否已收到，状态标为「送达待核对」，不会自动重发。撤销主机许可立即阻止后续新消息。正在执行的本地工单请另行停手。
+
+网络配置在 `CREWBOT_TOBS_HOME/settings.json`，可停服后编辑。相同目录的 `tobs.sqlite` 单独保存本机身份私钥、授权、渠道绑定与跨机往来，必须限制本机文件访问权限。该目录独立于主实例快照，备份时请停服并单独保护。每台主机都要有自己的身份。Tobs 兼容的岗位 ID 只用小写字母和数字，允许单个连字符分隔。未列入 `publish` 的岗位不公布。
+
+- **局域网**。环回地址只用于本机联调。跨机请选实际的 RFC1918 私网 IPv4 地址，默认端口 8767，只接收经 Tobs Noise 握手的消息，不提供管理接口。可选 `"discovery":true` 启用官方组播发现，会在局域网公布主机名、公钥和端口。地址改变后请重新交换配对信息。
+- **Tailscale**。两台机器用自己的账号连接同一可信 Tailnet，确保 `tailscale status --json` 和 `tailscale whois --json 对端地址` 可用。双方设置 `"tailscale":true` 后重启，同样交换配对信息。Tobs 模块在 Tailnet 接口上选择 43191–43198 中可用的端口，通过节点身份与 Noise 验证。未启用局域网时向导可选环回。
+- **Connect**。需要已经授权且未绑定其他 Bot Network 身份的 Connect 主机、同一账号、有效的 Connect HTTPS 入口。将该主机的 `/botharness-device/bots/v1/` 转发至加密连接端口，保持原始路径和请求体，不附加代理的 Cookie 或 Authorization。设置环境变量 `CREWBOT_CONNECT_ACCESS_TOKEN`、`CREWBOT_CONNECT_RELAY_KEY`，在配置顶层添加 `connect` 对象，字段为 `relay`（已核实的 HTTPS 源）、`accountId` 和 `localId`（Connect 主机 ID）。刷新将通过官方模块注册身份，不要指向其他人的主机。过期凭据需要在原账号系统更新。此适配不代办账号、隧道或续期。
+
+## 在 DSH 中接收渠道消息
+
+按 [DSH 安装说明](DSH.md) 启动，DSH 进程也需要上述私有目录环境变量。使用宿主现有的 `dshIm` 服务及其官方「设置 → IM 机器人」登录。不要启动两个接收器争用同一账号。Tobs 官方账号支持 Slack、Discord、飞书或 Lark、QQ 和微信，内部渠道标识分别为 `slack`、`discord`、`feishu`、`qq`、`weixin`。
+
+在网络配置顶层添加 `im` 数组，每项填写实际绑定。使用渠道各自的原始标识，账号指纹来自宿主已认证账号，字段说明如下。
+
+| 字段 | 内容 |
+| --- | --- |
+| platform | 渠道标识 |
+| accountRef | 宿主 IM 账号的 botId |
+| fingerprint | 服务 describeBot 返回的 account.fingerprint，64 位小写十六进制 |
+| botId | 本机承办岗位 ID |
+| senders | 允许发消息给该岗位的用户 ID 数组 |
+| conversations | 获准的会话或群组 ID 数组 |
+
+重启后在跨机协作页核对账号连接状态。仅允许名单中的人和会话，群聊须明确点名，不接其他机器人发来的群消息。消息进入同一收件箱，接单、审批和回传仍需本人操作。账号改变、原路由不可信或渠道回复窗口过期时不自动改发到其他会话。当前仅桥接文字，实际可用渠道依赖宿主、平台权限和在线状态。
+
+## 来源与实测范围
+
+- 源码为 [BotHarness/DeepSeekBot 固定提交](https://github.com/BotHarness/DeepSeekBot/tree/4e5310f518647bb5f82009b66d7cf8cd973e151f)，MIT，Copyright (c) 2026 BotHarness，附 [原许可](../integrations/tobs/BOT-HARNESS-LICENSE)。复用 `packages/core/src/devices` 下的设备配对、LAN 发现及双向准入、Tailnet、Connect、路由和消息传输，`packages/host-protocol/src/noise/xk.ts` 以及 `packages/core/src/messaging/dsh-im.ts` 的五渠道检查。无像素素材、主题或专有接口。
+- npm 对照包 `@botharness/tobs@1.8.2` 的 tgz SHA-256 为 `f4a38e7d497cee1756c68b9b9258cbb0bec8430fe56dc5ed14fdc2be4141b66d`。按发行包的 `cordis.im.patch.yml` 和 `@botharness/im-provider@4.32.0-botharness.31` 核对服务。后者 tgz SHA-256 为 `761d43a2b564d438719afa313abeb66c92a3b47c8f2b332785e22a46653f2524`。对照发行包和源码各自固定，未假定两者构建完全相同。只依赖宿主实际提供的服务，没有再分发 IM Provider。
+- [构建脚本](../integrations/tobs/vendor.mjs) 会先核对原始 Git 提交和许可。网络模块用本地错误类型代替宿主错误基类，配对模块去除未开放的私有中继令牌接口，其他协议直接打包。要复核生成内容，请在清洁检出对应提交后执行以下命令。
+
+```sh
+npm ci --prefix integrations/tobs --ignore-scripts
+npm run vendor --prefix integrations/tobs -- /path/to/DeepSeekBot
+git diff --exit-code -- integrations/tobs/upstream.mjs src/tobs-pairing.mjs
+```
+
+常规验证命令如下。最后一条需要 Python Playwright 和本机 Chromium，可通过 `CREWBOT_BROWSER` 指定 Chromium 可执行路径。
+
+```sh
+node --test test/devices.test.mjs
+npm test --prefix integrations/tobs
+python3 integrations/tobs/browser-check.py
+```
+
+- 在同一 Linux 云机实跑两个独立 CLI 进程和两份数据库，使用合成岗位和真实 Tobs LAN 传输，检查双向准入、去重、重启、逐单审批、实际落盘、结果回传和撤权。真实 HTTP、事件流和 WebSocket 验证设备访问与撤销。Chromium 的独立浏览器上下文以键盘和触摸完成配对、接单、下载和回传。见 [桌面](evidence/network-desktop.png)、[移动视口](evidence/network-phone.png) 和对应的 [桌面辅助功能树](evidence/network-desktop.txt)、[移动辅助功能树](evidence/network-phone.txt)。
+- 五渠道通过了 Tobs 官方适配器的受控消息验证，额外使用发行包的 DeliveryService 接入模拟平台传输。可在独立目录运行 `npm pack @botharness/im-provider@4.32.0-botharness.31 --ignore-scripts`，核对上方散列后解包，安装其所需的 `qrcode@1.5.4`。把 `CREWBOT_IM_PROVIDER` 指向解包后的 package 绝对路径，再运行 `npm test --prefix integrations/tobs`。该检查不登录外部账号。
+- 未验证不同物理主机间的路由、真实 Tailscale 或 Connect 账号、真实渠道和手机硬件。现场按上述步骤让第二台独立设备完成来信、交办、回传和撤权，检查同一工单与双方收件箱。不要在真实用户群试发，不要向陌生人分享配对码。

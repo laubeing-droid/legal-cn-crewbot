@@ -45,7 +45,7 @@ async function refresh(){
   status('当前已绑定 '+devices.length+' 台设备。');
 }
 el('generate').onclick=e=>perform(e,async()=>{
-  if(!confirm('配对即可使用本机的聊天、工单、审批、文件和设置。确认仅本人使用？旧配对码将失效。'))return;
+  if(!confirm('配对即可使用本机的聊天、工单、审批和文件。确认仅本人使用？旧配对码将失效。'))return;
   const {offer,expiresAt}=await api({action:'offer',confirmed:true});
   hideCode();
   el('offer').value=offer;el('offer-panel').hidden=false;

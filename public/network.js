@@ -1,3 +1,4 @@
+import './devices.js';
 const el=id=>document.getElementById(id);
 const node=(tag,content,cls='')=>Object.assign(document.createElement(tag),{textContent:content,className:cls});
 const names={
@@ -69,11 +70,13 @@ el('send').onsubmit=async e=>{
 function card(m){
   const incoming=m.direction==='in';
   const peer=m.source==='bot'?(view.paired.find(p=>p.hostId===m.host)?.name||m.host):name(m.source);
-  const remote=peer+' / '+m.peer;
+  const remoteName=view.contacts.find(c=>c.hostId===m.host&&c.botSlug===m.peer)?.displayName||m.peer;
+  const remote=peer+' / '+remoteName;
+  const local=view.directory.find(b=>b.botSlug===m.bot)?.displayName||m.bot;
   const item=node('article','','task work-card');
   const status=m.taskState||m.state;
   item.append(node('span',name(status),['unknown','failed','blocked'].includes(status)?'work-warning':'work-badge'),
-    node('h3',incoming?remote+' → '+m.bot:m.bot+' → '+remote),
+    node('h3',incoming?remote+' → '+local:local+' → '+remote),
     node('time',new Date(m.at).toLocaleString(),'work-meta'),node('p',m.body,'work-goal'));
   const actions=node('div','','work-actions');
   if(incoming&&m.state==='pending'){
@@ -85,7 +88,7 @@ function card(m){
     }));
   }
   if(m.task){
-    const link=node('a','查看工单 '+m.task.slice(0,8));link.href='/work?bot='+encodeURIComponent(m.bot);actions.append(link);
+    const link=node('a','查看工单 '+m.task.slice(0,8));link.href='/work?task='+encodeURIComponent(m.task);actions.append(link);
   }
   if(m.result){
     item.append(node('p',m.result,'work-preview work-goal'));
@@ -106,7 +109,7 @@ const stamp=s=>JSON.stringify(s.messages?.map(m=>[m.id,m.state,m.taskState]));
 function render(state){
   view=state;revision=stamp(state);
   el('setup').hidden=!!state.enabled;el('live').hidden=!state.enabled;
-  if(!state.enabled)return;
+  if(!state.enabled){el('setup').hidden=el('owner').hidden;return;}
   el('name').textContent=state.self.name;
   el('status').textContent=[
     state.self.origin.startsWith('http://127.')?'仅本机连接':state.self.origin,
@@ -117,12 +120,15 @@ function render(state){
     ...(state.discovery==='error'?['局域网发现失败，请手动配对']:[]),
     ...state.im.map(i=>name(i.platform)+' / '+i.botId+' '+name(i.state))
   ].join(' · ');
-  el('own').value=JSON.stringify(state.self);
-  if(!state.paired.length)el('pair').open=true;
+  const owner=!el('owner').hidden;
+  el('pair').hidden=!owner;
+  el('own').value=owner?JSON.stringify(state.self):'';
+  if(owner&&!state.paired.length)el('pair').open=true;
   el('nearby').replaceChildren(...state.candidates.map(p=>button('附近 · '+label(p),()=>admit(p))));
   el('paired').replaceChildren(...state.paired.map(p=>{
     const row=node('div','','work-actions');
-    row.append(node('p',label(p)+' · '+(state.contacts.some(c=>c.hostId===p.hostId)?'在线':'等待对方上线或批准'),'work-muted'),
+    row.append(node('p',(owner?label(p):p.name)+' · '+(state.contacts.some(c=>c.hostId===p.hostId)?'在线':'等待对方上线或批准'),'work-muted work-code'));
+    if(owner)row.append(
       button('撤销对 '+p.name+' 的许可',()=>{
         if(confirm('撤销 '+label(p)+' 的主机许可？已接单任务需另行停止。'))
           void request({action:'revoke',host:p.hostId},'主机许可已撤回');
@@ -137,7 +143,8 @@ function render(state){
   el('mail').replaceChildren(...state.messages.map(card));
 }
 el('refresh').onclick=()=>request({action:'refresh'},'已刷新联系人和工单。');
-await request(null,'已读取设备和最近往来。');
+if(el('redeem').hidden)await request(null,'已读取设备和最近往来。');
+else el('notice').textContent='在主机登录后，打开跨机协作生成一次性配对码。';
 if(view?.enabled)setInterval(async()=>{
   if(busy||document.hidden)return;
   try{

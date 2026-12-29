@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {settings} from './transport.mjs';
 import {openTobs} from '../../src/tobs.mjs';
 import {messagingPlatformIds} from './upstream.mjs';
@@ -110,7 +110,7 @@ test('Tobs five official IM adapters enforce identity, explicit mentions, dedupe
   const net=await openTobs({home,bots:()=>[],crew});
   t.after(async()=>{await net.close();await rm(home,{recursive:true,force:true});});
   const handlers=new Map(),answers=[];
-  const dispose=net.attachIM({
+  let service={
     contractVersion:1,async listBots(){return [];},async listTargets(){return [];},async sendChecked(){throw Error('no proactive sends');},
     async describeBot(botId){return {version:1,channel:botId,botId,connected:true,account:{fingerprint},
       capabilities:['exclusive-text-consumer','reply-text-checked']};},
@@ -124,7 +124,22 @@ test('Tobs five official IM adapters enforce identity, explicit mentions, dedupe
       answers.push({ref,route,text});
       return {sent:true};
     }
-  });
+  };
+  if(process.env.CREWBOT_IM_PROVIDER){
+    const path=join(process.env.CREWBOT_IM_PROVIDER,'plugin-src','host','delivery-service.mjs');
+    const {DeliveryService}=await import(pathToFileURL(path));
+    const delivery=new DeliveryService();
+    const simulated=service;
+    for(const channel of messagingPlatformIds){
+      const unused=()=>{throw Error('unexpected proactive action');};
+      t.after(delivery.registerAdapter({channel,ownsBot:id=>channel===id,listBots:()=>[channel],
+        listTargets:()=>[],listSuggestions:unused,createTarget:unused,updateTarget:unused,deleteTarget:unused,sendText:unused,
+        describeAccount:simulated.describeBot,consumeInbound:simulated.consumeInbound,replyChecked:simulated.replyChecked}));
+    }
+    service=Object.assign(delivery,{contractVersion:1});
+    t.diagnostic('Used published IM DeliveryService with simulated platform transports');
+  }
+  const dispose=net.attachIM(service);
   await until(()=>net.state().im.every(i=>i.state==='online'));
   for(const platform of messagingPlatformIds){
     const event={version:1,channel:platform,botId:platform,fingerprint,eventId:'event',messageId:'msg',

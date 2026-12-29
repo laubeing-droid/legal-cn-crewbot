@@ -1,0 +1,56 @@
+- navigation "主导航":
+  - link "会话":
+    - /url: /
+  - link "任务":
+    - /url: /work
+  - link "同事":
+    - /url: /bots
+  - link "例程":
+    - /url: /routines
+  - link "总管":
+    - /url: /overview
+  - button "搜索"
+- main:
+  - heading "跨机协作" [level=1]
+  - link "回会话":
+    - /url: /
+  - button "刷新"
+  - heading "手机与其他设备" [level=2]
+  - paragraph: 在可信设备上授权访问聊天、文件和任务。异地连接请使用私网 HTTPS。
+  - status: 已通过设备授权登录。请在主机管理其他设备。
+  - alert
+  - status: 已请求回传，请核对送达状态。
+  - alert
+  - heading "办公室" [level=2]
+  - paragraph: 仅本机连接 · 开放岗位 胖蹲、数学研究员 · 在线联系人 2
+  - paragraph: 家里 · 在线
+  - heading "发给另一台电脑" [level=2]
+  - text: 本机发件岗位
+  - combobox "本机发件岗位":
+    - option "胖蹲" [selected]
+    - option "数学研究员"
+  - text: 对方收件岗位
+  - combobox "对方收件岗位":
+    - option "家里 / 胖蹲 (chief)" [selected]
+    - option "家里 / 数学研究员 (math)"
+  - text: 消息或交付要求
+  - textbox "消息或交付要求"
+  - paragraph: 对方接单后才会执行。
+  - button "发送"
+  - heading "往来与工单" [level=2]
+  - link "处理审批":
+    - /url: /work
+  - article:
+    - text: 已送达
+    - heading "数学研究员 → 家里 / 胖蹲" [level=3]
+    - time: 2026/12/29 13:44:33
+    - paragraph: 合成任务：已写入文件并取得工具回执。
+  - article:
+    - text: 已完成
+    - heading "家里 / 胖蹲 → 数学研究员" [level=3]
+    - time: 2026/12/29 13:44:31
+    - paragraph: 请整理一份验收报告
+    - paragraph: 合成任务：已写入文件并取得工具回执。
+    - link "查看工单 d1e2c1bd":
+      - /url: /work?task=d1e2c1bd-16bf-48dc-aed9-3b81f39a1d65
+    - text: 回传已送达

@@ -1,0 +1,58 @@
+- navigation "主导航":
+  - link "CrewBot 首页":
+    - /url: /
+  - link "会话":
+    - /url: /
+  - link "任务":
+    - /url: /work
+  - link "同事":
+    - /url: /bots
+  - link "例程":
+    - /url: /routines
+  - link "总管":
+    - /url: /overview
+  - button "搜索"
+- main:
+  - heading "跨机协作" [level=1]
+  - link "回会话":
+    - /url: /
+  - button "刷新"
+  - heading "手机与其他设备" [level=2]
+  - paragraph: 在可信设备上授权访问聊天、文件和任务。异地连接请使用私网 HTTPS。
+  - button "生成一次性配对码"
+  - button "刷新设备"
+  - status: 当前已绑定 0 台设备。
+  - alert
+  - status: 已刷新联系人和工单。
+  - alert
+  - heading "家里" [level=2]
+  - paragraph: 仅本机连接 · 开放岗位 胖蹲、数学研究员 · 在线联系人 2
+  - group: 添加电脑 · 双方分别批准
+  - paragraph: 办公室 · http://127.0.0.1:45713 · 在线
+  - button "撤销对 办公室 的许可"
+  - heading "发给另一台电脑" [level=2]
+  - text: 本机发件岗位
+  - combobox "本机发件岗位":
+    - option "胖蹲" [selected]
+    - option "数学研究员"
+  - text: 对方收件岗位
+  - combobox "对方收件岗位":
+    - option "办公室 / 胖蹲 (chief)"
+    - option "办公室 / 数学研究员 (math)" [selected]
+  - text: 消息或交付要求
+  - textbox "消息或交付要求"
+  - paragraph: 对方接单后才会执行。
+  - button "发送"
+  - heading "往来与工单" [level=2]
+  - link "处理审批":
+    - /url: /work
+  - article:
+    - text: 已收到结果
+    - heading "办公室 / 数学研究员 → 胖蹲" [level=3]
+    - time: 2026/12/29 13:44:33
+    - paragraph: 合成任务：已写入文件并取得工具回执。
+  - article:
+    - text: 已送达
+    - heading "胖蹲 → 办公室 / 数学研究员" [level=3]
+    - time: 2026/12/29 13:44:31
+    - paragraph: 请整理一份验收报告
