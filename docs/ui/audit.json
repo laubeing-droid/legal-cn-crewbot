@@ -1,0 +1,1178 @@
+{
+  "chromium": "156.0.8078.79",
+  "checks": [
+    {
+      "view": "login",
+      "width": 1300,
+      "height": 820,
+      "controls": 3,
+      "roles": {
+        "textbox": 1,
+        "button": 1,
+        "link": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-login.png"
+    },
+    {
+      "view": "home",
+      "width": 1300,
+      "height": 820,
+      "controls": 20,
+      "roles": {
+        "link": 11,
+        "button": 8,
+        "DisclosureTriangle": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-home.png"
+    },
+    {
+      "view": "commands",
+      "width": 1300,
+      "height": 820,
+      "controls": 3,
+      "roles": {
+        "button": 1,
+        "searchbox": 1,
+        "link": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-commands.png"
+    },
+    {
+      "view": "chat",
+      "width": 1300,
+      "height": 820,
+      "controls": 25,
+      "roles": {
+        "link": 11,
+        "button": 10,
+        "DisclosureTriangle": 1,
+        "textbox": 1,
+        "combobox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-chat.png"
+    },
+    {
+      "view": "attachment",
+      "width": 1300,
+      "height": 820,
+      "controls": 28,
+      "roles": {
+        "link": 12,
+        "button": 11,
+        "DisclosureTriangle": 1,
+        "textbox": 1,
+        "combobox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-attachment.png"
+    },
+    {
+      "view": "dispatch",
+      "width": 1300,
+      "height": 820,
+      "controls": 22,
+      "roles": {
+        "link": 7,
+        "button": 5,
+        "DisclosureTriangle": 1,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-dispatch.png"
+    },
+    {
+      "view": "approval",
+      "width": 1300,
+      "height": 820,
+      "controls": 31,
+      "roles": {
+        "link": 7,
+        "button": 9,
+        "DisclosureTriangle": 6,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-approval.png"
+    },
+    {
+      "view": "delivery",
+      "width": 1300,
+      "height": 820,
+      "controls": 27,
+      "roles": {
+        "link": 9,
+        "button": 5,
+        "DisclosureTriangle": 4,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-delivery.png"
+    },
+    {
+      "view": "ticket",
+      "width": 1300,
+      "height": 820,
+      "controls": 33,
+      "roles": {
+        "link": 9,
+        "button": 9,
+        "DisclosureTriangle": 5,
+        "combobox": 6,
+        "textbox": 4
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-ticket.png"
+    },
+    {
+      "view": "archive",
+      "width": 1300,
+      "height": 820,
+      "controls": 28,
+      "roles": {
+        "link": 9,
+        "button": 8,
+        "DisclosureTriangle": 5,
+        "combobox": 4,
+        "textbox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-archive.png"
+    },
+    {
+      "view": "group",
+      "width": 1300,
+      "height": 820,
+      "controls": 6,
+      "roles": {
+        "textbox": 1,
+        "button": 2,
+        "checkbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-group.png"
+    },
+    {
+      "view": "group-check",
+      "width": 1300,
+      "height": 820,
+      "controls": 28,
+      "roles": {
+        "link": 12,
+        "button": 13,
+        "DisclosureTriangle": 1,
+        "textbox": 1,
+        "combobox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-group-check.png"
+    },
+    {
+      "view": "team",
+      "width": 1300,
+      "height": 820,
+      "controls": 14,
+      "roles": {
+        "link": 7,
+        "button": 3,
+        "combobox": 2,
+        "textbox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-team.png"
+    },
+    {
+      "view": "overview",
+      "width": 1300,
+      "height": 820,
+      "controls": 21,
+      "roles": {
+        "link": 16,
+        "button": 2,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-overview.png"
+    },
+    {
+      "view": "profile",
+      "width": 1300,
+      "height": 820,
+      "controls": 26,
+      "roles": {
+        "link": 7,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 3,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-profile.png"
+    },
+    {
+      "view": "tools",
+      "width": 1300,
+      "height": 820,
+      "controls": 34,
+      "roles": {
+        "link": 7,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "checkbox": 17
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-tools.png"
+    },
+    {
+      "view": "skills",
+      "width": 1300,
+      "height": 820,
+      "controls": 20,
+      "roles": {
+        "link": 7,
+        "button": 5,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-skills.png"
+    },
+    {
+      "view": "correct",
+      "width": 1300,
+      "height": 820,
+      "controls": 5,
+      "roles": {
+        "textbox": 2,
+        "checkbox": 1,
+        "button": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-correct.png"
+    },
+    {
+      "view": "history",
+      "width": 1300,
+      "height": 820,
+      "controls": 26,
+      "roles": {
+        "link": 7,
+        "button": 6,
+        "combobox": 2,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 1,
+        "DisclosureTriangle": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-history.png"
+    },
+    {
+      "view": "automation",
+      "width": 1300,
+      "height": 820,
+      "controls": 20,
+      "roles": {
+        "link": 7,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 2,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-automation.png"
+    },
+    {
+      "view": "analysis",
+      "width": 1300,
+      "height": 820,
+      "controls": 17,
+      "roles": {
+        "link": 8,
+        "button": 2,
+        "combobox": 1,
+        "tab": 6
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-analysis.png"
+    },
+    {
+      "view": "voice",
+      "width": 1300,
+      "height": 820,
+      "controls": 26,
+      "roles": {
+        "link": 7,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 3,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-voice.png"
+    },
+    {
+      "view": "connection",
+      "width": 1300,
+      "height": 820,
+      "controls": 33,
+      "roles": {
+        "link": 7,
+        "button": 3,
+        "combobox": 3,
+        "tab": 6,
+        "textbox": 6,
+        "checkbox": 4,
+        "DisclosureTriangle": 3,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-connection.png"
+    },
+    {
+      "view": "routines",
+      "width": 1300,
+      "height": 820,
+      "controls": 15,
+      "roles": {
+        "link": 7,
+        "button": 4,
+        "combobox": 1,
+        "textbox": 2,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-routines.png"
+    },
+    {
+      "view": "devices",
+      "width": 1300,
+      "height": 820,
+      "controls": 11,
+      "roles": {
+        "link": 7,
+        "button": 4
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "1300-devices.png"
+    },
+    {
+      "view": "login",
+      "width": 390,
+      "height": 844,
+      "controls": 3,
+      "roles": {
+        "textbox": 1,
+        "button": 1,
+        "link": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-login.png"
+    },
+    {
+      "view": "home",
+      "width": 390,
+      "height": 844,
+      "controls": 17,
+      "roles": {
+        "link": 9,
+        "button": 7,
+        "DisclosureTriangle": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-home.png"
+    },
+    {
+      "view": "commands",
+      "width": 390,
+      "height": 844,
+      "controls": 3,
+      "roles": {
+        "button": 1,
+        "searchbox": 1,
+        "link": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-commands.png"
+    },
+    {
+      "view": "chat",
+      "width": 390,
+      "height": 844,
+      "controls": 8,
+      "roles": {
+        "button": 4,
+        "link": 1,
+        "textbox": 1,
+        "combobox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-chat.png"
+    },
+    {
+      "view": "attachment",
+      "width": 390,
+      "height": 844,
+      "controls": 11,
+      "roles": {
+        "button": 5,
+        "link": 2,
+        "textbox": 1,
+        "combobox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-attachment.png"
+    },
+    {
+      "view": "dispatch",
+      "width": 390,
+      "height": 844,
+      "controls": 21,
+      "roles": {
+        "link": 6,
+        "button": 5,
+        "DisclosureTriangle": 1,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-dispatch.png"
+    },
+    {
+      "view": "approval",
+      "width": 390,
+      "height": 844,
+      "controls": 30,
+      "roles": {
+        "link": 6,
+        "button": 9,
+        "DisclosureTriangle": 6,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-approval.png"
+    },
+    {
+      "view": "delivery",
+      "width": 390,
+      "height": 844,
+      "controls": 26,
+      "roles": {
+        "link": 8,
+        "button": 5,
+        "DisclosureTriangle": 4,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-delivery.png"
+    },
+    {
+      "view": "ticket",
+      "width": 390,
+      "height": 844,
+      "controls": 32,
+      "roles": {
+        "link": 8,
+        "button": 9,
+        "DisclosureTriangle": 5,
+        "combobox": 6,
+        "textbox": 4
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-ticket.png"
+    },
+    {
+      "view": "archive",
+      "width": 390,
+      "height": 844,
+      "controls": 27,
+      "roles": {
+        "link": 8,
+        "button": 8,
+        "DisclosureTriangle": 5,
+        "combobox": 4,
+        "textbox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-archive.png"
+    },
+    {
+      "view": "group",
+      "width": 390,
+      "height": 844,
+      "controls": 6,
+      "roles": {
+        "textbox": 1,
+        "button": 2,
+        "checkbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-group.png"
+    },
+    {
+      "view": "group-check",
+      "width": 390,
+      "height": 844,
+      "controls": 10,
+      "roles": {
+        "button": 6,
+        "link": 2,
+        "textbox": 1,
+        "combobox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-group-check.png"
+    },
+    {
+      "view": "team",
+      "width": 390,
+      "height": 844,
+      "controls": 13,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 2,
+        "textbox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-team.png"
+    },
+    {
+      "view": "overview",
+      "width": 390,
+      "height": 844,
+      "controls": 20,
+      "roles": {
+        "link": 15,
+        "button": 2,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-overview.png"
+    },
+    {
+      "view": "profile",
+      "width": 390,
+      "height": 844,
+      "controls": 25,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 3,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-profile.png"
+    },
+    {
+      "view": "tools",
+      "width": 390,
+      "height": 844,
+      "controls": 33,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "checkbox": 17
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-tools.png"
+    },
+    {
+      "view": "skills",
+      "width": 390,
+      "height": 844,
+      "controls": 19,
+      "roles": {
+        "link": 6,
+        "button": 5,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-skills.png"
+    },
+    {
+      "view": "correct",
+      "width": 390,
+      "height": 844,
+      "controls": 5,
+      "roles": {
+        "textbox": 2,
+        "checkbox": 1,
+        "button": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-correct.png"
+    },
+    {
+      "view": "history",
+      "width": 390,
+      "height": 844,
+      "controls": 25,
+      "roles": {
+        "link": 6,
+        "button": 6,
+        "combobox": 2,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 1,
+        "DisclosureTriangle": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-history.png"
+    },
+    {
+      "view": "automation",
+      "width": 390,
+      "height": 844,
+      "controls": 19,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 2,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-automation.png"
+    },
+    {
+      "view": "analysis",
+      "width": 390,
+      "height": 844,
+      "controls": 16,
+      "roles": {
+        "link": 7,
+        "button": 2,
+        "combobox": 1,
+        "tab": 6
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-analysis.png"
+    },
+    {
+      "view": "voice",
+      "width": 390,
+      "height": 844,
+      "controls": 25,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 3,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-voice.png"
+    },
+    {
+      "view": "connection",
+      "width": 390,
+      "height": 844,
+      "controls": 32,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 3,
+        "tab": 6,
+        "textbox": 6,
+        "checkbox": 4,
+        "DisclosureTriangle": 3,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-connection.png"
+    },
+    {
+      "view": "routines",
+      "width": 390,
+      "height": 844,
+      "controls": 14,
+      "roles": {
+        "link": 6,
+        "button": 4,
+        "combobox": 1,
+        "textbox": 2,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-routines.png"
+    },
+    {
+      "view": "devices",
+      "width": 390,
+      "height": 844,
+      "controls": 10,
+      "roles": {
+        "link": 6,
+        "button": 4
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "390-devices.png"
+    },
+    {
+      "view": "login",
+      "width": 320,
+      "height": 640,
+      "controls": 3,
+      "roles": {
+        "textbox": 1,
+        "button": 1,
+        "link": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-login.png"
+    },
+    {
+      "view": "home",
+      "width": 320,
+      "height": 640,
+      "controls": 17,
+      "roles": {
+        "link": 9,
+        "button": 7,
+        "DisclosureTriangle": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-home.png"
+    },
+    {
+      "view": "commands",
+      "width": 320,
+      "height": 640,
+      "controls": 3,
+      "roles": {
+        "button": 1,
+        "searchbox": 1,
+        "link": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-commands.png"
+    },
+    {
+      "view": "chat",
+      "width": 320,
+      "height": 640,
+      "controls": 8,
+      "roles": {
+        "button": 4,
+        "link": 1,
+        "textbox": 1,
+        "combobox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-chat.png"
+    },
+    {
+      "view": "attachment",
+      "width": 320,
+      "height": 640,
+      "controls": 11,
+      "roles": {
+        "button": 5,
+        "link": 2,
+        "textbox": 1,
+        "combobox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-attachment.png"
+    },
+    {
+      "view": "dispatch",
+      "width": 320,
+      "height": 640,
+      "controls": 21,
+      "roles": {
+        "link": 6,
+        "button": 5,
+        "DisclosureTriangle": 1,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-dispatch.png"
+    },
+    {
+      "view": "approval",
+      "width": 320,
+      "height": 640,
+      "controls": 30,
+      "roles": {
+        "link": 6,
+        "button": 9,
+        "DisclosureTriangle": 6,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-approval.png"
+    },
+    {
+      "view": "delivery",
+      "width": 320,
+      "height": 640,
+      "controls": 26,
+      "roles": {
+        "link": 8,
+        "button": 5,
+        "DisclosureTriangle": 4,
+        "combobox": 6,
+        "textbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-delivery.png"
+    },
+    {
+      "view": "ticket",
+      "width": 320,
+      "height": 640,
+      "controls": 32,
+      "roles": {
+        "link": 8,
+        "button": 9,
+        "DisclosureTriangle": 5,
+        "combobox": 6,
+        "textbox": 4
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-ticket.png"
+    },
+    {
+      "view": "archive",
+      "width": 320,
+      "height": 640,
+      "controls": 27,
+      "roles": {
+        "link": 8,
+        "button": 8,
+        "DisclosureTriangle": 5,
+        "combobox": 4,
+        "textbox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-archive.png"
+    },
+    {
+      "view": "group",
+      "width": 320,
+      "height": 640,
+      "controls": 6,
+      "roles": {
+        "textbox": 1,
+        "button": 2,
+        "checkbox": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-group.png"
+    },
+    {
+      "view": "group-check",
+      "width": 320,
+      "height": 640,
+      "controls": 10,
+      "roles": {
+        "button": 6,
+        "link": 2,
+        "textbox": 1,
+        "combobox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-group-check.png"
+    },
+    {
+      "view": "team",
+      "width": 320,
+      "height": 640,
+      "controls": 13,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 2,
+        "textbox": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-team.png"
+    },
+    {
+      "view": "overview",
+      "width": 320,
+      "height": 640,
+      "controls": 20,
+      "roles": {
+        "link": 15,
+        "button": 2,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-overview.png"
+    },
+    {
+      "view": "profile",
+      "width": 320,
+      "height": 640,
+      "controls": 25,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 3,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-profile.png"
+    },
+    {
+      "view": "tools",
+      "width": 320,
+      "height": 640,
+      "controls": 33,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "checkbox": 17
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-tools.png"
+    },
+    {
+      "view": "skills",
+      "width": 320,
+      "height": 640,
+      "controls": 19,
+      "roles": {
+        "link": 6,
+        "button": 5,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-skills.png"
+    },
+    {
+      "view": "correct",
+      "width": 320,
+      "height": 640,
+      "controls": 5,
+      "roles": {
+        "textbox": 2,
+        "checkbox": 1,
+        "button": 2
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-correct.png"
+    },
+    {
+      "view": "history",
+      "width": 320,
+      "height": 640,
+      "controls": 25,
+      "roles": {
+        "link": 6,
+        "button": 6,
+        "combobox": 2,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 1,
+        "DisclosureTriangle": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-history.png"
+    },
+    {
+      "view": "automation",
+      "width": 320,
+      "height": 640,
+      "controls": 19,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 2,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-automation.png"
+    },
+    {
+      "view": "analysis",
+      "width": 320,
+      "height": 640,
+      "controls": 16,
+      "roles": {
+        "link": 7,
+        "button": 2,
+        "combobox": 1,
+        "tab": 6
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-analysis.png"
+    },
+    {
+      "view": "voice",
+      "width": 320,
+      "height": 640,
+      "controls": 25,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 1,
+        "tab": 6,
+        "textbox": 3,
+        "checkbox": 3,
+        "DisclosureTriangle": 3
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-voice.png"
+    },
+    {
+      "view": "connection",
+      "width": 320,
+      "height": 640,
+      "controls": 32,
+      "roles": {
+        "link": 6,
+        "button": 3,
+        "combobox": 3,
+        "tab": 6,
+        "textbox": 6,
+        "checkbox": 4,
+        "DisclosureTriangle": 3,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-connection.png"
+    },
+    {
+      "view": "routines",
+      "width": 320,
+      "height": 640,
+      "controls": 14,
+      "roles": {
+        "link": 6,
+        "button": 4,
+        "combobox": 1,
+        "textbox": 2,
+        "spinbutton": 1
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-routines.png"
+    },
+    {
+      "view": "devices",
+      "width": 320,
+      "height": 640,
+      "controls": 10,
+      "roles": {
+        "link": 6,
+        "button": 4
+      },
+      "unnamed": 0,
+      "horizontalOverflow": false,
+      "screenshot": "320-devices.png"
+    }
+  ]
+}
