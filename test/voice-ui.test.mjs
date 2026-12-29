@@ -36,7 +36,8 @@ test('app.js：麦克风采集、16k 上行、24k 下行、/api/voice 连接与�
   assert.match(app, /channelCount:1, echoCancellation:true, noiseSuppression:true/, '采集约束按契约');
   assert.match(app, /VOICE_UP_RATE = 16000/, '上行重采样 16kHz');
   assert.match(app, /VOICE_DOWN_RATE = 24000/, '下行 PCM 24kHz');
-  assert.match(app, /\/api\/voice\?token=" \+ encodeURIComponent\(token\)/, 'token 走查询参数建 WS');
+  assert.match(app, /\/api\/voice\?nonce=" \+ encodeURIComponent\(nonce\)/, '单次凭证建立 WS');
+  assert.doesNotMatch(app,/voice\?token=/);
   assert.match(app, /JSON\.stringify\(\{event:"start"\}\)/, '连接后先发 start');
   assert.match(app, /JSON\.stringify\(\{event:"stop"\}\)/, '挂断发 stop');
   assert.match(app, /VOICE_FRAME_SAMPLES = 320/, '20ms 切帧（320 样本）');

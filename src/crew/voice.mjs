@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { openDoubaoVoice } from './voice-doubao.mjs';
 
 // 语音通话会话管理器：豆包只当耳朵（流式 ASR + 原生打断），大脑与手脚全程是主 Agent 岗位。
-// 每句最终转写 = 一笔真实交办（core.submit kind:'chat'，走岗位完整管线与审批口径）；
+// 普通终稿送入聊天。明确说“交办”时建工作单，沿用工作台的权限和审批。
 // 回嘴两段：提交成功立即 DeepSeek TTS 确认语，工单完成（轮询 ≤90s）再念最终回执（≤300 字）；
 // 451 首字打断只通知客户端停播，不取消已提交工单（停手是显式动作，走工单台）。
 // 挂断后：全程转写整包出纪要（≤60s）+ TTS 播报 + 时长留痕（纪要已生成/未生成原因）。
@@ -22,7 +22,7 @@ const SUMMARY_PROMPT = '请把以下通话转写整理成简明纪要（聊了�
 export async function deepseekTts({ key, text, voiceId = 'stella', endpoint = DEEPSEEK_TTS_ENDPOINT, fetchImpl = fetch, signal }) {
   if (!key) throw new Error('TTS 未配置：岗位 keyEnv 未指向可用密钥');
   const res = await fetchImpl(endpoint, {
-    method: 'POST',
+    method: 'POST', redirect:'error',
     headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
     body: JSON.stringify({ text, voice_id: voiceId, format: 'wav' }),
     signal: signal ?? AbortSignal.timeout(TTS_TIMEOUT_MS),
@@ -33,7 +33,7 @@ export async function deepseekTts({ key, text, voiceId = 'stella', endpoint = DE
   return wav;
 }
 
-export function createVoiceHub({ core, botFor, emit = () => {}, env = process.env, openProvider = openDoubaoVoice, tts = deepseekTts, maxActive = 8 } = {}) {
+export function createVoiceHub({ core, crew, botFor, emit = () => {}, env = process.env, openProvider = openDoubaoVoice, tts = deepseekTts, maxActive = 8 } = {}) {
   const sessions = new Map();
 
   const fail = (conn, message) => {
@@ -65,13 +65,22 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
 
     const send = obj => { if (!connClosed) conn.sendText(JSON.stringify(obj)); };
     const sendErr = message => send({ event: 'error', message });
-    const ttsKey = () => (bot.keyEnv ? env[bot.keyEnv] : undefined);
+    const ttsKey = () => {
+      if (tts !== deepseekTts) return env[bot.keyEnv];
+      if (env.DEEPSEEK_TTS_KEY) return env.DEEPSEEK_TTS_KEY;
+      // 兼容服务和本地模型的凭据绝不能转交给另一家服务。
+      if (bot.backend === 'api' && new URL(bot.baseUrl || 'https://api.deepseek.com').origin === 'https://api.deepseek.com')
+        return env[bot.keyEnv || 'DEEPSEEK_API_KEY'];
+    };
+    let playback=0;
 
     const pushWav = wav => { if (!connClosed) conn.sendBinary(wav); };
 
     const speak = async (text) => {
       try {
-        pushWav(await tts({ key: ttsKey(), text }));
+        const turn=playback;
+        const data=await tts({ key: ttsKey(), text });
+        if (!ended && turn===playback) pushWav(data);
       } catch (e) {
         // TTS 失败如实降级：文字照发，只少一段音频；留痕不静默。
         emit('voice.tts_failed', { sessionId: id, roomId, stage: 'call', error: String(e?.message ?? e).slice(0, 200) });
@@ -80,7 +89,7 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
 
     function pollTicket(taskId, timeoutMs, onDone) {
       const begin = Date.now();
-      let timer = null;
+      let timer = null, announced;
       const finish = value => {
         clearInterval(timer);
         polls.delete(timer);
@@ -88,9 +97,16 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
       };
       timer = setInterval(() => {
         let task;
-        try { task = core.getTask(taskId); } catch { return finish(''); } // 服务关停等：停止轮询，不挂住连接
-        if (task && task.status === 'completed') return finish(task.result ?? '');
-        if (task && task.status === 'failed') return finish(''); // 失败不念：结果走会话消息与既有通知
+        try { task = core.getTask(taskId) ?? crew?.get(taskId); } catch { return finish(''); } // 服务关停等：停止轮询，不挂住连接
+        if(task?.state==='awaiting_approval' && task.approval?.approvalId!==announced){
+          announced=task.approval.approvalId;
+          send({event:'approval',ticketId:taskId,text:'需要你在任务中核对并批准。挂断后也可以处理。'});
+        }
+        if ((task?.state ?? task?.status) === 'completed') return finish(task.result ?? '');
+        if (['blocked','failed','cancelled'].includes(task?.state ?? task?.status)){
+          if(task.kind==='work')send({event:'reply',ticketId:taskId,text:'任务没有完成，请在任务中查看原因并处理。'});
+          return finish('');
+        } // 失败不念：结果走会话消息与既有通知
         if (Date.now() - begin > timeoutMs) return finish(''); // 超时不念，不打断通话干等
       }, POLL_INTERVAL_MS);
       timer.unref();
@@ -102,17 +118,22 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
       archive.push({ role: 'user', text });
       let task;
       try {
-        task = core.submit({ roomId, botId, text: text.slice(0, 16000), requestId: `voice:${id}:u${++userSeq}` });
+        const requestId=`voice:${id}:u${++userSeq}`;
+        const order=/^(?:请)?(?:交办|安排任务|执行任务)[\s，,:：。]*(.+)$/u.exec(text.trim());
+        if (!botFor(botId)) return sendErr('该岗位已删除');
+        task = order
+          ? crew.submit({roomId,botId,goal:order[1],requestId})
+          : core.submit({roomId,botId,text:text.slice(0,16000),requestId});
       } catch (e) {
         return sendErr('语音交办落账失败：' + String(e?.message ?? e).slice(0, 200));
       }
-      send({ event: 'ack', ticketId: task.id });
+      send({ event: 'ack', ticketId: task.id, kind:task.kind??'chat' });
       void speak(`已记下，工单号 ${task.id}。`);
       pollTicket(task.id, RECEIPT_TIMEOUT_MS, result => {
         const receipt = String(result ?? '').trim().slice(0, RECEIPT_MAX);
         if (!receipt) return;
         archive.push({ role: 'assistant', text: receipt });
-        send({ event: 'reply', final: true, text: receipt });
+        send({ event: 'reply', ticketId:task.id, final: true, text: receipt });
         void speak(receipt);
       });
     }
@@ -146,7 +167,7 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
         }
       }
       try {
-        core.submit({ roomId, botId, text: note, requestId: `voice:${id}:note` });
+        core.recordCall({ roomId, botId, text: note, requestId: `voice:${id}:note` });
       } catch (e) {
         emit('voice.note_failed', { sessionId: id, roomId, error: String(e?.message ?? e).slice(0, 200) });
       }
@@ -164,7 +185,7 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
         ? Promise.resolve()
         : summarize(minutes);
       void tail.catch(e => emit('voice.note_failed', { sessionId: id, roomId, error: String(e?.message ?? e).slice(0, 200) }));
-      void tail.finally(() => {
+      void tail.catch(()=>{}).finally(() => {
         if (!connClosed) conn.close(1000, 'call ended');
         sessions.delete(id);
       });
@@ -194,6 +215,7 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
     // 豆包侧事件入口（外边界）：任何异常转错误帧，不炸进程。
     function onDoubao(type, payload) {
       try {
+        if(ended)return;
         if (type === 'started') {
           phase = 'live';
           startedAt ??= Date.now();
@@ -204,6 +226,7 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
           send({ event: 'transcript', final: true, text: payload.text });
           handleFinal(payload.text);
         } else if (type === 'interrupted') {
+          playback++;
           send({ event: 'interrupted' }); // 只停播放，不动已提交的工单
         } else if (type === 'audio.delta') {
           // 豆包自己的 TTS 音频：丢弃不转发（大脑是主 Agent，不是豆包）。
@@ -220,6 +243,7 @@ export function createVoiceHub({ core, botFor, emit = () => {}, env = process.en
     // 客户端控制帧入口（外边界）：JSON 解析与分发，异常转错误帧。
     function onClientText(raw) {
       let msg;
+      if(ended)return;
       try { msg = JSON.parse(raw); } catch { return sendErr('控制帧 JSON 无效'); }
       try {
         if (msg.event === 'start') {

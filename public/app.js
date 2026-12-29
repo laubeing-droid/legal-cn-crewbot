@@ -1172,7 +1172,7 @@ $("mention-all").addEventListener("click",()=>{
 });
 
 // —— 岗位级语音通话（豆包只当流式识别的耳朵；理解与执行走 DeepSeek 岗位管线）——
-// 连接：WS /api/voice?token=…&room=…&bot=…（浏览器 WS 无法自定义请求头，token 走查询参数）；
+// 连接：WS /api/voice?nonce=…&room=…&bot=…（短时单次通话凭证）；
 // 上行：二进制帧 = 原始 PCM 16kHz 单声道 int16 小端，每包 20ms（320 样本 = 640 字节），按实时节奏发；
 // 下行：JSON 控制帧（started/transcript/ack/reply/interrupted/summary/stopped/error）之后跟
 //       二进制 WAV 分段（确认语/工单回执/通话纪要，头在第一帧，流式播报，走同一播放队列）；
@@ -1232,7 +1232,7 @@ async function startVoice() {
   }
   if (voice.state !== "connecting") { for (const track of stream.getTracks()) track.stop(); return; } // 等授权期间已被收尾
   voice.stream = stream;
-  openVoiceSocket();
+  openVoiceSocket().catch(()=>voiceFail("通话授权失败，请检查连接并重新登录。"));
 }
 
 // 权限被拒/不支持：浮层明示原因，不冒充通话。
@@ -1245,9 +1245,14 @@ function voiceFail(message) {
   $("voice-hangup").textContent = "关闭";
 }
 
-function openVoiceSocket() {
+async function openVoiceSocket() {
+  const original=voice.stream;
+  const {createVad}=await import('./vad.js');
+  const {nonce}=await api('/api/voice/access',{room:voice.roomId,bot:voice.botId});
+  if(voice.stream!==original||voice.state!=="connecting")return;
+  voice.detector=createVad({stream:true,startVoicedMs:160,minActiveDbfs:-38});
   const proto = location.protocol === "https:" ? "wss://" : "ws://";
-  const ws = new WebSocket(proto + location.host + "/api/voice?token=" + encodeURIComponent(token)
+  const ws = new WebSocket(proto + location.host + "/api/voice?nonce=" + encodeURIComponent(nonce)
     + "&room=" + encodeURIComponent(voice.roomId) + "&bot=" + encodeURIComponent(voice.botId));
   voice.ws = ws;
   ws.binaryType = "arraybuffer";
@@ -1274,8 +1279,15 @@ function startVoiceAudio() {
   const src = ctx.createMediaStreamSource(voice.stream);
   const processor = ctx.createScriptProcessor(2048, 1, 1);
   processor.onaudioprocess = (e) => {
-    if (!voice.ws || voice.ws.readyState !== 1 || !voice.uplinkOpen) return; // 半双工：uplinkOpen=false 即暂停上行
-    const pcm = voiceResample(e.inputBuffer.getChannelData(0), ctx.sampleRate);
+    if (!voice.ws || voice.ws.readyState !== 1 || voice.state!=="live") return;
+    let pcm = voiceResample(e.inputBuffer.getChannelData(0), ctx.sampleRate);
+    if(!voice.uplinkOpen){
+      // 播报时只在本地检查人声，确认打断后把句首一起送给 ASR。
+      const events=voice.detector.push(pcm);
+      if(!events.some(x=>x.type==='speech-start'))return;
+      voiceInterruptPlayback();
+      pcm=Int16Array.from(events.filter(x=>x.type==='audio').flatMap(x=>Array.from(x.pcm)));
+    }else voice.detector.reset();
     const box = voice.box;
     if (box.n + pcm.length > box.samples.length) box.n = 0; // 网络停顿兜底：弃旧防溢出
     box.samples.set(pcm, box.n);
@@ -1378,7 +1390,7 @@ function onVoiceControl(text) {
   let msg;
   try { msg = JSON.parse(text); } catch { return; }
   const event = msg?.event;
-  if (event === "started") { voice.state = "live"; $("voice-status").textContent = "通话中"; startVoiceTimer(); return; }
+  if (event === "started") { voice.state = "live"; $("voice-status").textContent = "通话中 · 说“交办”加任务内容可创建工单"; startVoiceTimer(); return; }
   if (event === "transcript") {
     if (msg.final) return addVoiceLine("user", msg.text); // 终稿（这句话已成为一笔工单）
     voiceInterruptPlayback(); // 说话自动打断播报，不用点任何东西
@@ -1386,6 +1398,7 @@ function onVoiceControl(text) {
     return;
   }
   if (event === "ack") { addVoiceAck(msg.ticketId); beginWavStream("已记下，正在播报确认…"); return; }
+  if (event === "approval") { addVoiceLine("assistant",msg.text); return; }
   if (event === "reply") { addVoiceLine("assistant", msg.text); beginWavStream("回执播报中…"); return; }
   if (event === "interrupted") { voiceInterruptPlayback(); return; }
   if (event === "summary") { addVoiceSummary(msg.text); beginWavStream("纪要已生成，正在播报"); return; }

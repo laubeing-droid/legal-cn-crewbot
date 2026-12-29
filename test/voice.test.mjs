@@ -106,7 +106,7 @@ async function fixture(t, { tts = fakeTts() } = {}) {
     voiceDeps: { tts },
     bots: [
       { id: 'chief', primary: true, name: '胖蹲', role: '总调度', backend: 'synthetic' },
-      { id: 'voicey', name: '小语', role: '法务助理', backend: 'synthetic', keyEnv: 'SYNTH_TTS_KEY', voice: { provider: 'doubao-realtime', voiceId: 'zh_female', keyEnv: 'SYNTH_TTS_KEY' } },
+      { id: 'voicey', tools:['create_file'], name: '小语', role: '法务助理', backend: 'synthetic', keyEnv: 'SYNTH_TTS_KEY', voice: { provider: 'doubao-realtime', voiceId: 'zh_female', keyEnv: 'SYNTH_TTS_KEY' } },
       { id: 'voicey2', name: '哑嗓', role: '法务助理', backend: 'synthetic', voice: { provider: 'doubao-realtime' } },
       { id: 'plain', name: '静默', role: '旁听', backend: 'synthetic' },
     ],
@@ -264,4 +264,47 @@ test('豆包凭据缺失：start 时错误帧点名环境变量', async t => {
     process.env.DOUBAO_VOICE_ACCESS_KEY = saved;
   }
   assert.equal(doubao.state.sessionPayload, null); // 没碰过假豆包
+});
+
+test('短时凭证只能用一次，口述交办进入工作台，批准后实际写入，回执关联同一工单',async t=>{
+  const {server,request,doubao}=await fixture(t);
+  const body={room:'dm:voicey',bot:'voicey'};
+  const access=await request('/api/voice/access',{body});
+  assert.equal(access.status,201);
+  const url=server.url.replace(/^http/,'ws')+'/api/voice?'+new URLSearchParams({...body,nonce:access.json.nonce});
+  const c=voiceClient(t,url);
+  await c.opened;
+  c.send({event:'start'});
+  await waitEvent(c,e=>e.event==='started','接通');
+  const replay=voiceClient(t,url);
+  await waitEvent(replay,e=>e.event==='error'&&e.message.includes('失效'),'拒绝重用');
+  doubao.push(EV.asrResponse,{results:[{text:'请交办，写日报',is_interim:false}]});
+  const {ticketId,kind}=await waitEvent(c,e=>e.event==='ack','接单');
+  assert.equal(kind,'work');
+  await waitEvent(c,e=>e.event==='approval'&&e.ticketId===ticketId,'提示审批');
+  const path='/api/work/'+ticketId;
+  const task=(await request(path)).json;
+  assert.equal(task.goal,'写日报');
+  const {argHash,approvalId,call}=task.approval;
+  assert.equal(call.name,'create_file');
+  const approved=await request(path+'/approval',{body:{argHash,approvalId,allow:true}});
+  assert.ok(approved.status<300,JSON.stringify(approved));
+  const reply=await waitEvent(c,e=>e.event==='reply'&&e.ticketId===ticketId,'同一工单回执');
+  assert.match(reply.text,/已写入/);
+  const done=(await request(path)).json;
+  assert.equal(done.state,'completed');
+  assert.equal((await request(path+'/artifacts/'+call.args.path)).status,200);
+  c.send({event:'stop'});
+  await waitEvent(c,e=>e.event==='summary','纪要');
+  await c.closed;
+});
+
+test('Tobs VAD 对静音不打断，有声时保留句首',async()=>{
+  const {createVad}=await import('../public/vad.js');
+  const vad=createVad({stream:true,startVoicedMs:160,minActiveDbfs:-38});
+  assert.deepEqual(vad.push(new Int16Array(8000)),[]);
+  const samples=Int16Array.from({length:4800},(_,i)=>Math.round(16000*Math.sin(i*2*Math.PI*220/16000)));
+  const events=vad.push(samples);
+  assert.equal(events.filter(e=>e.type==='speech-start').length,1);
+  assert.ok(events.find(e=>e.type==='audio').pcm.length>=2560);
 });

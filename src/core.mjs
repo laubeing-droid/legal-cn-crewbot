@@ -161,6 +161,21 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
     })
   }
 
+  // 本地通话留痕只落账。写入即完成，不再为“纪要已生成”调用一次模型。
+  function recordCall({roomId,botId,text,requestId}) {
+    assertOpen()
+    if(!roomByID(roomId)?.members.includes(botId))fail(400,'会话已失效')
+    const id=randomUUID(), stamp=now()
+    transaction(()=>{
+      db.prepare(`INSERT INTO tickets(id,request_id,kind,bot_id,room_id,goal,state,created_at,updated_at)
+        VALUES(?,?,'chat',?,?,?,'completed',?,?)`).run(id,requestId,botId,roomId,text,stamp,stamp)
+      db.prepare(`INSERT INTO messages(id,room_id,bot_id,role,text,created_at,task_id) VALUES(?,?,NULL,'user',?,?,?)`)
+        .run(randomUUID(),roomId,text,stamp,id)
+      db.prepare('UPDATE rooms SET updated_at=? WHERE id=?').run(stamp,roomId)
+    })
+    emit('message.created',{roomId,taskId:id,botId:null,role:'user',text})
+  }
+
   function submit({ roomId, botId, text, requestId, sourceTaskId, replyToId, isFork, attachments } = {}) {
     assertOpen()
     text = tidy(text, LIMITS.text, '消息不能为空或超过 16000 字符')
@@ -604,5 +619,5 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
   }
 
   schedule()
-  return { replaceRoster, listRooms, createGroup, getRoom, submit, submitMany, stop, resume, getTask, outbox: outboxMark, outboxSent, outboxList, close }
+  return { replaceRoster, recordCall, listRooms, createGroup, getRoom, submit, submitMany, stop, resume, getTask, outbox: outboxMark, outboxSent, outboxList, close }
 }

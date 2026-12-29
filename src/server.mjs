@@ -33,6 +33,7 @@ import { createVoiceHub } from './crew/voice.mjs';
 
 const assets = new Map([['/',['index.html','text/html; charset=utf-8']], ['/app.js',['app.js','text/javascript; charset=utf-8']], ['/shared.js',['shared.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']], ['/work',['work.html','text/html; charset=utf-8']], ['/work.js',['work.js','text/javascript; charset=utf-8']], ['/bots',['bots.html','text/html; charset=utf-8']], ['/bots.js',['bots.js','text/javascript; charset=utf-8']], ['/team',['team.html','text/html; charset=utf-8']], ['/team.js',['team.js','text/javascript; charset=utf-8']], ['/routines',['routines.html','text/html; charset=utf-8']], ['/routines.js',['routines.js','text/javascript; charset=utf-8']]]);
 assets.set('/devices.js',['devices.js','text/javascript; charset=utf-8']);
+assets.set('/vad.js',['vad.js','text/javascript; charset=utf-8']);
 for(const page of ['overview','network']){
   assets.set('/'+page,[page+'.html','text/html; charset=utf-8']);
   assets.set('/'+page+'.js',[page+'.js','text/javascript; charset=utf-8']);
@@ -271,7 +272,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         next=validateBots(clean.filter(x=>x.id!==bot.id),synthetic||!!run);
       }else{
         const patch={...previous,...bot};
-        for(const k of ['maxOutputTokens','reasoningEffort'])if(patch[k]===null)delete patch[k];
+        for(const k of ['maxOutputTokens','reasoningEffort','voice'])if(patch[k]===null)delete patch[k];
         if(patch.backend==='api'&&patch.baseUrl){
           let u;
           try{u=new URL(patch.baseUrl);}catch{throw err(400,'API 地址无效');}
@@ -439,7 +440,8 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     const ticketRoutes=registerTicketRoutes({db:ticketsDb,dataDir,router,err,emit:(topic,payload)=>bus.emit(topic,payload)});
     // 岗位级语音通话：豆包只当耳朵（ASR+打断），每句最终转写经 core.submit 走岗位完整管线；
     // 回嘴两段（确认语+回执）与挂断纪要都由 voice.mjs 编排（DeepSeek TTS，凭据用岗位 keyEnv）。
-    voiceHub=createVoiceHub({core,botFor:id=>clean.find(b=>b.id===id),emit:(topic,payload)=>bus.emit(topic,payload),...voiceDeps});
+    const voiceAccess=new Map();
+    voiceHub=createVoiceHub({core,crew,botFor:id=>clean.find(b=>b.id===id),emit:(topic,payload)=>bus.emit(topic,payload),...voiceDeps});
     const proof=hash('Bearer '+token);
     server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
       res.setHeader('Cache-Control','no-store');
@@ -463,6 +465,15 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         const owner=safeEqual(req.headers.authorization,proof);
         if(!owner&&!devices.admit(req.headers.authorization,res))throw err(401,'先输入控制口令');
         // 手机可以交办、逐单审批和下载。设备签发、岗位权限和常驻设置只能由主机修改。
+        if(p==='/api/voice/access'&&req.method==='POST'){
+          const {room,bot}=await body(req);
+          if(typeof room!=='string'||!core.getRoom(room)?.members.includes(bot))throw err(400,'请选择有效会话和岗位');
+          for(const [k,v] of voiceAccess)if(v.until<=Date.now())voiceAccess.delete(k);
+          if(voiceAccess.size>=128)throw err(429,'请稍后再发起通话');
+          const nonce=randomUUID();
+          voiceAccess.set(nonce,{room,bot,auth:req.headers.authorization,until:Date.now()+30000});
+          return json(201,{nonce});
+        }
         if(p==='/api/devices'&&['GET','POST'].includes(req.method)){
           if(!owner)throw err(403,'请在主机管理设备');
           return json(200,devices.manage(req.method==='POST'?await body(req):null));
@@ -677,7 +688,13 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         const conn=wsAccept({req,socket,head});
         if(!conn)return;
         const fail=message=>{conn.sendText(JSON.stringify({event:'error',message}));conn.close(1008,'rejected');};
-        const auth='Bearer '+(u.searchParams.get('token')??'');
+        const nonce=u.searchParams.get('nonce');
+        const grant=voiceAccess.get(nonce);
+        voiceAccess.delete(nonce);
+        if(nonce&&(!grant||grant.until<=Date.now()||grant.room!==u.searchParams.get('room')||
+            grant.bot!==u.searchParams.get('bot')))return fail('通话凭证失效，请重新拨打');
+        // 旧客户端仍可用 token，当前网页和 Android 只在 URL 携带短时单次票据。
+        const auth=grant?.auth??('Bearer '+(u.searchParams.get('token')??''));
         if(!safeEqual(auth,proof)&&!devices.admit(auth,socket))return fail('先输入控制口令');
         voiceHub.connect({conn,roomId:u.searchParams.get('room'),botId:u.searchParams.get('bot')});
       }catch{socket.destroy();}
