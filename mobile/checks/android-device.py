@@ -52,19 +52,38 @@ def node(root, name):
 
 def capture(label, name, contains=''):
     global last
+    retried_mode = False
     def ready():
         global last
+        nonlocal retried_mode
         try:
             last = tree()
         except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             return False
+        # During first boot Android may still be drawing the launcher when
+        # input starts. Only retry selecting an unchecked mode, never submit.
+        if name == 'secret_label' and not retried_mode:
+            choice = 'mode_relay' if label == '02-relay' else 'mode_direct'
+            radio = node(last, choice)
+            if radio is not None and radio.get('checked') == 'false':
+                retried_mode = True
+                tap(choice)
+                return False
         element = node(last, name)
         return element is not None and contains in element.get('text', '')
 
     try:
         wait(ready, 220)
     except TimeoutError:
+        print('Timeout waiting for screen', label,
+              next((v.strip() for v in shell('dumpsys','power').splitlines() if 'mWakefulness=' in v), ''),
+              next((v.strip() for v in shell('dumpsys','window').splitlines() if 'mCurrentFocus=' in v), ''), flush=True)
         if 'last' in globals():
+            print('Visible packages:', sorted({e.get('package','') for e in last.iter('node')}), flush=True)
+            for key_id in ('mode_direct','mode_relay'):
+                control = node(last, key_id)
+                if control is not None:
+                    print(key_id,control.get('checked'),control.get('bounds'),flush=True)
             reason = node(last,'config_status')
             if reason is not None:
                 print('Current state:', reason.get('text',''), flush=True)
@@ -112,7 +131,7 @@ def check_tls(folder):
     failed = threading.Event()
     def accept():
         sock, _ = listener.accept()
-        sock.settimeout(15)
+        sock.settimeout(30)
         try:
             with context.wrap_socket(sock, server_side=True):
                 return
@@ -135,6 +154,11 @@ def check_tls(folder):
 
 assert shell('getprop', 'ro.kernel.qemu') == '1'
 assert not shell('pm', 'list', 'packages', package), 'requires a fresh emulator'
+# A CPU-only AVD may take more than the default 60s to dump a screen.
+# Delay automatic sleep on the disposable AVD. The explicit sleep/wake check remains mandatory.
+print('Initial screen timeout (ms)', shell('settings','get','system','screen_off_timeout'), flush=True)
+shell('settings','put','system','screen_off_timeout','1800000')
+assert shell('settings','get','system','screen_off_timeout') == '1800000'
 print(serial, shell('getprop','ro.build.fingerprint'), flush=True)
 webview = re.search(r'versionName=([\d.]+)', shell('dumpsys','package','com.android.webview'))
 legacy29 = (shell('getprop','ro.build.version.sdk') == '29' and webview
@@ -152,7 +176,9 @@ capture('01-first-open', 'save_button', '保存并连接')
 assert node(last, 'mode_direct').get('checked') == 'true'
 tap('mode_relay')
 capture('02-relay', 'secret_label', '配对码')
+assert node(last,'mode_relay').get('checked') == 'true'
 tap('addr_input')
+time.sleep(1)
 shell('input','text','http://127.0.0.1')
 time.sleep(1)
 if 'mInputShown=true' in shell('dumpsys','input_method'):
@@ -164,7 +190,9 @@ launch('-a', 'android.intent.action.VIEW', '-d', 'crewbot://pair?server=wss://12
 capture('04-link','addr_input','https://127.0.0.1:18741')
 tap('mode_direct')
 capture('04-direct','secret_label','32')
+assert node(last,'mode_direct').get('checked') == 'true'
 tap('secret_input')
+time.sleep(1)
 shell('input', 'text', 'x'*32)
 time.sleep(2)
 if 'mInputShown=true' in shell('dumpsys','input_method'):
