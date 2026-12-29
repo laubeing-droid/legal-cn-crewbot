@@ -6,7 +6,7 @@ import { mkdir,readFile,rm,writeFile } from 'node:fs/promises';
 import { backupTeam,recoverTeam } from './archive.mjs';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
-import { launch,stop,current,healthy } from './service.mjs';
+import { launch,stop,current,healthy,configuredPhone,phoneOrigin } from './service.mjs';
 import { setStartup,startupFolder,startupEntry } from './startup.mjs';
 import { system,vault,readKey,configure,readSecret,saveIdentity } from './vault.mjs';
 
@@ -37,6 +37,7 @@ async function main(){
       console.log(name,state,active.url,'本次自动恢复',active.restarts??0,'次。');
     }
     console.log('跨机协作',process.env.CREWBOT_TOBS_HOME?'由环境变量配置。':existsSync(marker)?'已配置。':'未启用。');
+    console.log('手机私网入口',process.env.PANGDUN_ALLOWED_ORIGINS?'由环境变量配置。':await configuredPhone(live)??'未启用。');
     const link=await startupEntry(startupFolder());
     console.log('登录启动',link?'已设置，程序位于 '+link.cwd:'未设置。');
     return;
@@ -58,6 +59,26 @@ async function main(){
     const credentials=await vault(live);
     credentials.apiKey=await readKey(live);
     await launch({home:live,synthetic:false,credentials});
+    return;
+  }
+  if(action==='phone-on'||action==='phone-off'){
+    if(!ready)throw Error('请先双击启动，选择 2 或 3 创建正式团队。');
+    if(process.env.PANGDUN_ALLOWED_ORIGINS)throw Error('正在使用 PANGDUN_ALLOWED_ORIGINS，请先在原配置处修改或取消。');
+    const path=join(live,'phone.origin');
+    const enable=action==='phone-on';
+    if(enable)console.log('先按 docs/MOBILE.md 配好仅自己可用的私网 HTTPS 代理，转到 127.0.0.1:8765。不要开启公网分享。');
+    const origin=enable?phoneOrigin(await ask('输入私网 HTTPS 地址')):null;
+    console.log(enable?'仅为正式团队接受这个地址，仍需配对登录。请核对域名。 '+origin:
+      '移除本向导设置的手机入口。不会关闭外部代理或撤销手机凭据。');
+    console.log('即将重启正式团队。');
+    if(!await confirm())return;
+    const credentials=await vault(live);
+    credentials.apiKey=await readKey(live);
+    await stop(live);
+    if(enable)await writeFile(path,origin,{mode:0o600,flush:true});
+    else await rm(path,{force:true});
+    await launch({home:live,synthetic:false,credentials});
+    console.log(enable?'已设置。电脑上打开「跨机协作与手机配对」，生成一次性配对码。手机浏览器打开 '+origin+'/network，Android 直连只填 '+origin:'已移除手机私网入口。');
     return;
   }
   if(action==='network-on'||action==='network-off'){

@@ -1,4 +1,5 @@
 // Exercise the extracted Chinese .cmd entries in an isolated Windows CI user directory.
+import {get} from 'node:http';
 import {spawn,spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -22,7 +23,7 @@ let stage='start';
 const deadline=setTimeout(()=>{
   console.error('::error title=Launcher::Timed out at '+stage);
   process.exit(1);
-},105000).unref();
+},150000).unref();
 function run(file,answers,folder=cwd){
   stage=file;
 
@@ -85,6 +86,18 @@ try{
     assert.equal(r.status,200);
     return r.json();
   };
+  const origin='https://crewbot.private.test';
+  function viaProxy(){
+    return new Promise((resolve,reject)=>{
+      get('http://127.0.0.1:8765/api/state',{headers:{Host:new URL(origin).host,Origin:origin,
+        Authorization:'Bearer '+formal.token}},r=>{r.resume();resolve(r.statusCode);}).on('error',reject);
+    });
+  }
+  assert.equal(await viaProxy(),403);
+  await run('配置手机访问.cmd',[['输入私网 HTTPS 地址',origin],['确认后按 Y','N']]);
+  assert.equal(await viaProxy(),403);
+  await run('配置手机访问.cmd',[['输入私网 HTTPS 地址',origin],['确认后按 Y','Y']]);
+  assert.equal(await viaProxy(),200);
   stage='check private Tobs adapter';
   const before=await network();
   assert.equal(before.enabled,true);
@@ -108,6 +121,10 @@ try{
   await setStartup(startup,false);
   assert.equal(await startupEntry(startup),null);
   assert.equal((await current(team)).id,first.id);
+  assert.equal(await viaProxy(),200);
+  await run('关闭手机访问.cmd',[['确认后按 Y','Y']]);
+  assert.equal(await viaProxy(),403);
+  console.log('PASS 明确设置手机来源、登录后沿用、取消设置。不需要开放公网端口。');
   await run('关闭跨机协作.cmd',[['确认后按 Y','Y']]);
   assert.equal((await network()).enabled,false);
   await run('停止服务.cmd',[]);

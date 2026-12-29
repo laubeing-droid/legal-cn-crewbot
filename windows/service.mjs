@@ -16,6 +16,18 @@ function alive(id){
   catch(error){if(error.code==='ESRCH')return false;throw error;}
 }
 
+export function phoneOrigin(value){
+  const url=URL.parse(value);
+  if(!url||url.protocol!=='https:'||url.username||url.password||
+      (value!==url.origin && value!==url.origin+'/')||url.hostname.includes('*')||value.includes(','))
+    throw Error('只填私网 HTTPS 地址，不要带路径、查询参数、用户名或密码。');
+  return url.origin;
+}
+export async function configuredPhone(home){
+  try{return phoneOrigin((await readFile(join(home,'phone.origin'),'utf8')).trim());}
+  catch(error){if(error.code==='ENOENT')return null;throw error;}
+}
+
 export async function current(home) {
   let record;
   try { record=JSON.parse(await readFile(statusPath(home),'utf8')); }
@@ -65,6 +77,10 @@ export async function launch({home, synthetic, credentials, port=synthetic?8766:
     for(const key of Object.keys(env))if(/^(CREWBOT_|PANGDUN_|DEEPSEEK_|DOUBAO_)/i.test(key))delete env[key];
   }else if(!env.CREWBOT_TOBS_HOME&&existsSync(join(home,'network.enabled'))){
     env.CREWBOT_TOBS_HOME=join(home,'network');
+  }
+  if(!synthetic&&!env.PANGDUN_ALLOWED_ORIGINS){
+    const origin=await configuredPhone(home);
+    if(origin)env.PANGDUN_ALLOWED_ORIGINS=origin;
   }
   const child=fork(new URL(import.meta.url),['supervise'],{
     stdio:['ignore','ignore','ignore','ipc'],detached:true,windowsHide:true,env,execArgv:[],

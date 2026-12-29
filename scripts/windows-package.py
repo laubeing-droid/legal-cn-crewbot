@@ -32,7 +32,7 @@ def batch(action):
         '"runtime\\node.exe" windows\\' + args,
         'set "status=%errorlevel%"',
         "pause" if action in ("stop","verify","backup","restore","status","startup-on","startup-off",
-                              "network-on","network-off") else 'if not "%status%"=="0" pause',
+                              "network-on","network-off","phone-on","phone-off") else 'if not "%status%"=="0" pause',
         "exit /b %status%", "",
     ])
 
@@ -41,6 +41,7 @@ launchers = {"双击启动":"start", "离线体验":"demo", "配置密钥":"conf
              "重启正式团队":"restart", "停止服务":"stop", "验证安装":"verify",
              "备份正式团队":"backup", "恢复正式团队":"restore", "查看服务状态":"status",
              "启用登录启动":"startup-on", "取消登录启动":"startup-off",
+             "配置手机访问":"phone-on", "关闭手机访问":"phone-off",
              "配置跨机协作":"network-on", "关闭跨机协作":"network-off"}
 with TemporaryDirectory(prefix="crewbot-win-") as tmp:
     base = Path(tmp)
