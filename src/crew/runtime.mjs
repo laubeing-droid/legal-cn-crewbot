@@ -1,3 +1,4 @@
+import {setTimeout as delay} from 'node:timers/promises';
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
 import {nextModel} from './model.mjs';
@@ -385,6 +386,7 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
      const p=readPending(cur);
      if(p&&isWriteAction(p.call.name)&&p.attemptedAt)settle(r.id,'blocked','mutation_uncertain',uncertainNote);
      else if(ac.signal.aborted)settle(r.id,'failed',null,pausedNote);
+     else if(error?.code==='unreachable')settle(r.id,'failed',null,'模型服务仍未连通。检查网络和模型地址后，可在本单继续，已回验的动作无需重做。');
      else if(error?.code==='CREW_TIMEOUT')settle(r.id,'failed',null,timeoutNote);
      else settle(r.id,'failed',null,unverifiedNote);
    }).finally(()=>{live.delete(r.id);liveBots.delete(r.bot_id);schedule();});
@@ -686,7 +688,22 @@ export function openCrew({dbPath,root,bots,recall,model=nextModel,tool=useTool,e
     // 交付约束只进入系统指令。不得把提示语拼在用户要原样写入的正文后面。
     request.bot={...bot,role:(bot.role||'')+note};
    }
-   const result=await deadline(()=>model(request),modelTimeoutMs,signal);
+   let result;
+   const waits=[1000,3000,8000];
+   for(let attempt=0;;attempt++){
+    try{
+     result=await deadline(()=>model(request),modelTimeoutMs,signal);
+     break;
+    }catch(error){
+     if(closed||signal.aborted||error?.code!=='unreachable'||attempt>=waits.length)throw error;
+     const retryMs=waits[attempt];
+     append(id,'model.disconnected',{attempt:attempt+1,retryMs});
+     emit('task.phase',{taskId:id,botId:bot.id,roomId:r.room_id??null,phase:'reconnecting',retryMs});
+     await delay(retryMs,undefined,{signal});
+     if(closed||!stillConfigured(id,bot))return;
+     emit('task.phase',{taskId:id,botId:bot.id,roomId:r.room_id??null,phase:'generating'});
+    }
+   }
    if(closed)return;
    signal.throwIfAborted();
    if(!result||typeof result!=='object')throw new Error('模型无结果');

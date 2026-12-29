@@ -207,7 +207,14 @@ function extractDecision(got, mode, store, allowed, allowServerTools = false) {
     const raw = rawCalls[0];
     if (typeof raw.id !== 'string' || !CALL_ID.test(raw.id) || !allowed.has(raw.name))
       fail('tool_denied', '模型请求了未获准的工具或无效的调用编号，未执行。');
-    return {call:{id:raw.id,name:raw.name,args:typedArgs(raw.args)},text:null,responseId:store ? id : null};
+    const args=typedArgs(raw.args);
+    // Some function-calling models always populate optional strings. The
+    // X11 read/save operations take no text. Never send a guessed value to
+    // the desktop, the approval card or the next model turn.
+    if(raw.name==='computer_use'&&['read','save'].includes(args.action)&&
+       typeof args.value==='string'&&args.value.length<=500&&Object.keys(args).length===2)
+      delete args.value;
+    return {call:{id:raw.id,name:raw.name,args},text:null,responseId:store ? id : null};
   }
   if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT)
     fail('reply_format', '未获得有效、完整且在长度限制内的文本。');
@@ -292,6 +299,11 @@ export async function nextModel({bot,items,previousResponseId,env=process.env,fe
       if (usage) err.usage = usage;
       throw err;
     }
+    // Only connect/DNS failures prove that no request reached the service.
+    const cause=err?.cause;
+    if((cause?.syscall==='connect'||cause?.syscall==='getaddrinfo')&&
+        ['ECONNREFUSED','ENOTFOUND','ENETUNREACH','EAI_AGAIN','EHOSTUNREACH'].includes(cause.code))
+      throw new ModelProblem('unreachable','未能连接模型服务。',usage);
     throw new ModelProblem('network','未能获取模型响应，未自动重试，计费状态未知。',usage);
   }
 }

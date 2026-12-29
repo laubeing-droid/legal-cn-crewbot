@@ -176,3 +176,27 @@ test('DeepSeek stateless Responses tool mode disables thinking and rejects repor
       return Response.json({...stored,usage:{input_tokens:12,output_tokens:65,total_tokens:77}});
     }}),e=>e.code==='output_budget'&&e.usage.output===65&&e.usage.outputLimit===64);
 });
+
+test('桌面读取和保存剔除无用字符串，不改写输入或替任意额外字段放行', async ()=>{
+  const {describeCall}=await import('../src/crew/workspace.mjs');
+  const request=async args=>{
+    const output=[{...responseCall,name:'computer_use',arguments:JSON.stringify(args)}];
+    const result=await run({bot:{...bot,tools:['computer_use']},fetchImpl:async()=>Response.json({...stored,output})});
+    return result.call;
+  };
+  for(const action of ['read','save']){
+    const call=await request({action,value:'unused'});
+    assert.deepEqual(call.args,{action});
+    assert.equal(describeCall(call).decision,'require_approval');
+    const extra=await request({action,value:'unused',extra:'not allowed'});
+    assert.throws(()=>describeCall(extra),/不匹配/);
+    const wrong=await request({action,value:{text:'not a string'}});
+    assert.throws(()=>describeCall(wrong),/不匹配/);
+  }
+  for(const action of ['type','program']){
+    const raw={action,value:'original'};
+    const call=await request(raw);
+    assert.deepEqual(call.args,raw);
+    assert.equal(describeCall(call).decision,'require_approval');
+  }
+});
