@@ -123,6 +123,18 @@ async function trustRoot(root) {
   } catch { throw error('BAD_ROOT'); }
 }
 
+// In the interval between fork and --die-with-parent setup, a bwrap
+// helper can outlive the wrapper and hold all the stdio pipes open.
+// Only address an owned, detached group while the leader is still alive.
+export function stopIsolated(child, signal='SIGKILL') {
+  if (child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+  if (process.platform === 'linux' && child.spawnfile === BWRAP) {
+    try { process.kill(-child.pid, signal); return; }
+    catch (e) { if (e.code === 'ESRCH') return; }
+  }
+  child.kill(signal);
+}
+
 function invoke(handle, task, signal, timeoutMs) {
   return new Promise((resolveCall, reject) => {
     if (signal?.aborted) return reject(error('INTERRUPTED'));
@@ -135,16 +147,14 @@ function invoke(handle, task, signal, timeoutMs) {
       '--ro-bind',SELF,'/runtime/worker.mjs','--chdir','/work',
       '/runtime/node','/runtime/worker.mjs','--crew-local-worker',
     ];
-    const child = spawn(BWRAP,flags,{env:{LANG:'C.UTF-8',HOME:'/nonexistent'},shell:false,stdio:['pipe','pipe','pipe','pipe',handle.fd]});
+    const child = spawn(BWRAP,flags,{detached:true,env:{LANG:'C.UTF-8',HOME:'/nonexistent'},shell:false,stdio:['pipe','pipe','pipe','pipe',handle.fd]});
     let cause;
-    let killTimer;
     let bytes=0;
     const chunks=[];
     function terminate(code) {
       if (cause) return;
       cause=error(code);
-      child.kill('SIGTERM');
-      killTimer=setTimeout(() => child.kill('SIGKILL'),500).unref();
+      stopIsolated(child);
     }
     const onAbort=()=>terminate('INTERRUPTED');
     signal?.addEventListener('abort',onAbort,{once:true});
@@ -161,7 +171,7 @@ function invoke(handle, task, signal, timeoutMs) {
     child.stdio[3].on('error',()=>{});
     child.on('error',()=>{cause??=error('BOUNDARY');});
     child.on('close',(code)=>{
-      clearTimeout(timer); clearTimeout(killTimer);
+      clearTimeout(timer);
       signal?.removeEventListener('abort',onAbort);
       if (cause) return reject(cause);
       if (code!==0) return reject(error('BOUNDARY'));

@@ -1,3 +1,4 @@
+import { stopIsolated } from './crew/local-exec.mjs';
 import { spawn } from 'node:child_process';
 import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -191,14 +192,17 @@ function execute({ command, args, work, childEnv }, input, signal, timeoutMs) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(interrupted());
     const child = spawn(command, args, {
-      cwd: work, env: childEnv, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: work, env: childEnv, detached: command === '/usr/bin/bwrap', shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
     let cause, elapsed, force, stdout = [], out = 0, err = 0;
     const terminate = (why) => {
       if (cause) return;
       cause = why;
-      child.kill('SIGTERM');
-      force = setTimeout(() => child.kill('SIGKILL'), 1500).unref();
+      if(command==='/usr/bin/bwrap')stopIsolated(child);
+      else{
+        child.kill('SIGTERM');
+        force = setTimeout(() => child.kill('SIGKILL'), 1500).unref();
+      }
     };
     const onAbort = () => terminate(interrupted());
     signal?.addEventListener('abort', onAbort, { once: true });

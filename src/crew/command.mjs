@@ -1,3 +1,4 @@
+import { stopIsolated } from './local-exec.mjs';
 import { spawn } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
@@ -72,16 +73,16 @@ export async function runCommand({ bot, call, env = process.env, timeoutMs = TIM
 
 function execute(file, args, timeoutMs, env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { shell: false, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(file, args, { detached: file === BWRAP, shell: false, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks = []; let errChunks = []; let bytes = 0; let settled = false;
-    const timer = setTimeout(() => { child.kill('SIGKILL'); }, timeoutMs).unref();
+    const timer = setTimeout(() => { stopIsolated(child); }, timeoutMs).unref();
     const finish = (error, value) => {
       if (settled) return;
       settled = true; clearTimeout(timer);
       if (error) reject(error); else resolve(value);
     };
-    child.stdout.on('data', b => { bytes += b.length; if (bytes <= LIMIT_OUT) chunks.push(b); else child.kill('SIGKILL'); });
-    child.stderr.on('data', b => { bytes += b.length; if (bytes <= LIMIT_OUT) errChunks.push(b); else child.kill('SIGKILL'); });
+    child.stdout.on('data', b => { bytes += b.length; if (bytes <= LIMIT_OUT) chunks.push(b); else stopIsolated(child); });
+    child.stderr.on('data', b => { bytes += b.length; if (bytes <= LIMIT_OUT) errChunks.push(b); else stopIsolated(child); });
     child.on('error', e => finish(Object.assign(new Error('命令未能启动：' + e.code), { code: 'COMMAND_SPAWN' })));
     child.on('close', code => {
       const out = Buffer.concat(chunks).toString('utf8').slice(0, LIMIT_OUT);

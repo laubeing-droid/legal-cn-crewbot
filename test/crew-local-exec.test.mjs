@@ -94,7 +94,10 @@ test('size, output, UTF-8 and cancellation limits are enforced', {skip:!compatib
   const controller=new AbortController();
   controller.abort();
   await assert.rejects(runLocalTool({root,action:'list',signal:controller.signal}),code('INTERRUPTED'));
-  await assert.rejects(runLocalTool({root,action:'list',timeoutMs:1}),code('TIMEOUT'));
+  // Repeated early termination exercises the fork/parent-death setup race.
+  for(let i=0;i<8;i++)
+    await assert.rejects(runLocalTool({root,action:'list',timeoutMs:1}),code('TIMEOUT'));
+  assert.ok(await runLocalTool({root,action:'list'}));
 });
 
 test('unsupported hosts have no direct-run fallback', {skip:compatible}, async()=>{
