@@ -181,24 +181,43 @@ def touch(target):
 
 
 def type_into(name, value):
-    # Avoid delivering text or BACK to a half-open IME or the launcher.
+    # Only edit the unsubmitted synthetic field, never retry a connection.
+    # An OS stall can consume all or part of an Android input sequence.
     tap(name)
-    def focused():
+    entries = 0
+    def entered():
+        nonlocal entries
         ui = tree()
         if ui is None or wait_system_dialog(ui):
             return False
         field = node(ui, name)
         if field is None:
+            reveal(ui, name)
             return False
-        if field.get('focused') == 'true':
-            return True
-        touch(field)
+        secret = field.get('password') == 'true'
+        shown = field.get('text','')
+        if entries:
+            if not secret and shown == value:
+                return True
+            # Some images suppress even the number of dots. A failed or
+            # incomplete code then fails the separate server-side TLS check.
+            if secret and len(shown) in (0,len(value)):
+                return True
+        if field.get('focused') != 'true':
+            touch(field)
+            return False
+        if not any('mCurrentFocus=' in line and package+'/' in line for line in shell('dumpsys','window').splitlines()):
+            return False
+        if entries >= 3:
+            raise AssertionError('Android did not accept the full input')
+        if entries:
+            print('Re-entering interrupted form field, attempt',entries+1,flush=True)
+            shell('input','keyevent','KEYCODE_MOVE_END',*(['KEYCODE_DEL']*len(value)))
+        shell('input','text',value)
+        entries += 1
+        time.sleep(2)
         return False
-    wait(focused, 220)
-    shell('input','text', value)
-    time.sleep(2)
-    # The workflow uses the AVD hardware keyboard. A soft keyboard may also
-    # be visible on local images. Hide it only when the app still has focus.
+    wait(entered, 300)
     if 'mInputShown=true' in shell('dumpsys','input_method'):
         if any('mCurrentFocus=' in line and package+'/' in line for line in shell('dumpsys','window').splitlines()):
             key('BACK')
