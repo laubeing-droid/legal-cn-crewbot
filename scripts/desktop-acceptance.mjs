@@ -9,7 +9,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {startServer} from '../src/server.mjs';
 import {cuaCall,closeMcpSessions} from '../src/crew/mcp.mjs';
 
-async function run(steps, expected, check, restartAt){
+export async function run(steps, expected, check, restartAt){
   const dataDir=await mkdtemp(join(tmpdir(),'crewbot-app-'));
   const token=randomUUID();
   const tools=[...new Set(steps.map(([name])=>name))];
@@ -108,4 +108,4 @@ if(process.argv.includes('--mousepad')){
   assert.equal(await readFile(process.env.CREWBOT_TEST_DOCUMENT,'utf8'),before+value);
   console.log('PASS 文件实读与预期一致');
 }
-assert.ok(process.argv.some(v=>['--browser','--mousepad','--dsh'].includes(v)),'请选择 --browser / --mousepad / --dsh');
+if(import.meta.main)assert.ok(process.argv.some(v=>['--browser','--mousepad','--dsh'].includes(v)),'请选择 --browser / --mousepad / --dsh');

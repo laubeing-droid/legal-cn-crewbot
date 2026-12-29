@@ -6,14 +6,13 @@ import {tmpdir} from 'node:os';
 import {setTimeout as wait} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
-import {cuaCall,closeMcpSessions} from '../src/crew/mcp.mjs';
-import {computerUse} from '../src/crew/computer.mjs';
+import {run} from './desktop-acceptance.mjs';
 
 assert.equal(process.platform,'win32');
 assert.equal(process.env.DSH_CUA_CONSENT,'allow','仅在已授权的隔离测试桌面运行');
 const directory=await mkdtemp(join(tmpdir(),'crewbot-cua-'));
 const exe=join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
-const title='CrewBot QA '+randomUUID(),botId='test-window';
+const title='CrewBot QA '+randomUUID();
 const script=`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -26,7 +25,7 @@ $label=New-Object System.Windows.Forms.Label
 $label.Top=60
 $label.Text='Count 41'
 $button.Add_Click({
-  $label.Text='Count 42'
+  $label.Text='Count '+(1+[int]$label.Text.Substring(6))
   [IO.File]::WriteAllText([IO.Path]::Combine($env:CREW_FIXTURE,'result.txt'),$label.Text)
 })
 $form.Controls.Add($label)
@@ -44,15 +43,7 @@ try{
  const end=Date.now()+45000;
  while(Date.now()<end&&app.exitCode===null&&(await read('ready'))!=='ready')await wait(100);
  assert.equal(await read('ready'),'ready','Windows 窗口未能启动，退出码 '+app.exitCode+' '+failure);
- const ref=await cuaCall(botId,'cua_get_api_reference',{});
- assert.equal(ref.provider?.version,'0.4.0-rc.2');
- assert.ok(ref.tools.includes('cua_run_code'),'Windows provider unavailable');
- const program=async value=>{
-  const result=await computerUse({botId,call:{args:{action:'program',value}}});
-  if(result.error)throw Error(result.error+' '+(result.text??'').slice(0,440));
-  return result.text;
- };
- const state=await program(`
+ const openWindow=`
   const capabilities=await cua.getCapabilities()
   if (capabilities.sessionLocked!==false) throw Error('No unlocked session')
   const targetApp=await cua.getApp(${JSON.stringify(exe)})
@@ -60,19 +51,35 @@ try{
   if(!candidate)throw Error('Missing fixture')
   const testWindow=await targetApp.getWindow(candidate.windowId)
   const initial=await testWindow.getAccessibilityTree()
+ `;
+ const initial=`${openWindow}
   const buttonId=/\\[([\\d/\\-]+)\\] Button(?: focused)? "Record click"/.exec(initial)?.[1]
   if (!buttonId || !initial.includes('Count 41')) throw Error('Unexpected controls '+JSON.stringify(initial.split('\\n').filter(line=>/Count 41|Record click/.test(line)).slice(0,2)))
   console.log('Ready')
- `);
- assert.match(state,/Ready/);
- await program('console.log(await testWindow.invoke(buttonId))');
+ `;
+ const steps=[
+   {action:'reference'},
+   {action:'program',value:initial},
+   {action:'program',value:'console.log(await testWindow.invoke(buttonId))'},
+   {action:'reference'},
+   {action:'program',value:openWindow+'console.log(initial)'},
+   {action:'reset'}
+ ];
+ // Stop the server after the click. Rediscover the target by its unique name.
+ await run(steps.map(a=>['computer_use',a]),steps.length,rows=>{
+   for(const row of rows)assert.ok(!row.error,row.error);
+   for(const ref of [rows[0],rows[3]]){
+     assert.equal(ref.provider?.version,'0.4.0-rc.2');
+     assert.ok(ref.tools.includes('cua_run_code'),'Windows provider unavailable');
+   }
+   assert.match(rows[1].text,/Ready/);
+   assert.match(rows[4].text,/Count 42/);
+   return 'Windows RC2 已在重启后重新读取窗口，计数从 41 变为 42';
+ },3);
  for(let i=0;i<50&&!(await read('result'));i++)await wait(100);
  assert.equal(await read('result'),'Count 42');
- assert.match(await program('console.log(await testWindow.getAccessibilityTree())'),/Count 42/);
- assert.ok(!(await cuaCall(botId,'cua_reset',{})).error);
  console.log('PASS Windows DSH RC2: observed 41, invoked one known button, read 42 through UI Automation and independent file');
 }finally{
  app.kill();
- await closeMcpSessions();
  await rm(directory,{recursive:true,force:true,maxRetries:5});
 }
