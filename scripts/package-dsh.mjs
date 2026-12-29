@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../',import.meta.url));
 const stage = mkdtempSync(join(tmpdir(),'crewbot-pack-'));
 const dist = join(root,'dist');
-const docs=['docs/TOBS.md','docs/MOBILE.md','docs/evidence/dsh-entrance.png','docs/evidence/dsh-team.png',
+const docs=['docs/evidence/isolated-files.txt',
+  'docs/evidence/file-incoming.png','docs/evidence/file-returned.png',
+  'docs/evidence/file-incoming.txt','docs/evidence/file-returned.txt','docs/TOBS.md','docs/MOBILE.md','docs/evidence/dsh-entrance.png','docs/evidence/dsh-team.png',
   'docs/evidence/voice-mobile.png','docs/evidence/voice-file.png','docs/evidence/voice-review.png','docs/evidence/voice-paired.png',
   'docs/evidence/return-phone.png','docs/evidence/return-phone.txt',
   'docs/evidence/network-desktop.png','docs/evidence/network-phone.png',

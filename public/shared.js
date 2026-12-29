@@ -371,7 +371,7 @@ if (typeof globalThis.document?.addEventListener === "function") document.addEve
   // 原生链接不携带控制口令。仅对同源的下载端点加请求头，正文作为本地文件保存。
   document.addEventListener("click",async event=>{
     const link=event.target.closest("a[href]");
-    if(!link || link.origin!==location.origin || !/^\/api\/(attachments\/|network\/receipts\/|work\/[^/]+\/artifacts\/)/.test(link.pathname))return;
+    if(!link || link.origin!==location.origin || !/^\/api\/(attachments\/|network\/(?:receipts|files)\/|work\/[^/]+\/artifacts\/)/.test(link.pathname))return;
     event.preventDefault();
     if(!link.hasAttribute('download') && window.CrewPreview?.postMessage){window.CrewPreview.postMessage(link.href);return;}
     if(window.CrewDownloads?.postMessage){window.CrewDownloads.postMessage(link.href);return;}

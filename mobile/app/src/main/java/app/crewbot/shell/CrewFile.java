@@ -35,6 +35,9 @@ final class CrewFile {
         } else if (path.matches("/api/work/[A-Za-z0-9_-]{1,64}/artifacts/.+")) {
             name = last;
             limit = 64 * 1024 * 1024;
+        } else if (path.matches("/api/network/files/[a-f0-9]{64}/[^/]+")) {
+            name = last;
+            limit = 20 * 1024 * 1024;
         } else if (path.matches("/api/network/receipts/[a-f0-9]{64}")) {
             name = "CrewBot-result.txt";
             limit = 1024 * 1024;

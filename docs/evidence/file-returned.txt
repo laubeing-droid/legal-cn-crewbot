@@ -1,0 +1,87 @@
+- navigation "主导航":
+  - link "CrewBot 首页":
+    - /url: /
+  - link "会话":
+    - /url: /
+  - link "任务":
+    - /url: /work
+  - link "同事":
+    - /url: /bots
+  - link "例程":
+    - /url: /routines
+  - link "总管":
+    - /url: /overview
+  - button "搜索"
+- main:
+  - heading "跨机协作" [level=1]
+  - link "回会话":
+    - /url: /
+  - button "刷新"
+  - link "往来与工单":
+    - /url: "#inbox"
+  - link "发给同事":
+    - /url: "#composer"
+  - link "待审批":
+    - /url: /work?show=review
+  - heading "手机与其他设备" [level=2]
+  - paragraph: 在可信设备上授权访问聊天、文件和任务。异地连接请使用私网 HTTPS。
+  - button "生成一次性配对码"
+  - button "刷新设备"
+  - status: 当前已绑定 0 台设备。
+  - alert
+  - status: 已接收并核验，请点击文件名下载。
+  - alert
+  - heading "家里" [level=2]
+  - paragraph: 仅本机连接 · 开放岗位 胖蹲、数学研究员 · 在线联系人 2
+  - group: 添加电脑 · 双方分别批准
+  - paragraph: 办公室 · http://127.0.0.1:38845 · 在线
+  - button "撤销对 办公室 的许可"
+  - heading "发给另一台电脑" [level=2]
+  - text: 本机发件岗位
+  - combobox "本机发件岗位":
+    - option "胖蹲" [selected]
+    - option "数学研究员"
+  - text: 对方收件岗位
+  - combobox "对方收件岗位":
+    - option "办公室 / 胖蹲 (chief)"
+    - option "办公室 / 数学研究员 (math)" [selected]
+  - text: 消息或交付要求
+  - textbox "消息或交付要求"
+  - text: 随单附件（可选）
+  - button "随单附件（可选）"
+  - paragraph: 可选一份图片、PDF、Office 文档或文本，最大 20 MiB。对方确认接收后才能取回。
+  - paragraph: 对方接单后才会执行。
+  - button "发送"
+  - heading "往来与工单" [level=2]
+  - combobox "筛选跨机往来":
+    - option "全部往来"
+    - option "待接单"
+    - option "待回传"
+    - option "收到的成果" [selected]
+    - option "待核对"
+  - article:
+    - text: 已收到结果
+    - heading "办公室 / 数学研究员 → 胖蹲" [level=3]
+    - time: 2026/12/29 15:57:34
+    - paragraph: 合成任务：已写入文件并取得工具回执。
+    - strong: 复核.png
+    - paragraph: 39855 字节 · 已核验原件
+    - group: 核对 SHA-256
+    - link "下载 复核.png":
+      - /url: /api/network/files/98c1a5b152e18e0d4248e3f28808abb644be201778f33c6f3fb6b1e9a86a48d2/%E5%A4%8D%E6%A0%B8.png
+    - link "保存回传正文":
+      - /url: /api/network/receipts/98c1a5b152e18e0d4248e3f28808abb644be201778f33c6f3fb6b1e9a86a48d2
+  - article:
+    - text: 已收到结果
+    - heading "办公室 / 数学研究员 → 胖蹲" [level=3]
+    - time: 2026/12/29 15:57:29
+    - paragraph: 这是一份合成验收交付。
+    - link "保存回传正文":
+      - /url: /api/network/receipts/367921e0b4d70d7000071f9ce62191e31a9b89de863c428db06363e6be63e980
+  - article:
+    - text: 已收到结果
+    - heading "办公室 / 数学研究员 → 胖蹲" [level=3]
+    - time: 2026/12/29 15:57:26
+    - paragraph: 合成任务：已写入文件并取得工具回执。
+    - link "保存回传正文":
+      - /url: /api/network/receipts/915f2e7b05608d6676568133ae074a8eeddc8e579d9b16b4acf0328a0c85591b

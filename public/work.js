@@ -17,6 +17,7 @@ const stateNames = {
   failed:"失败",paused:"已暂停",uncertain:"结果未知"
 };
 const eventNames = {
+  "model.disconnected":"暂时连不上模型，正在重连",
   "bot.message":"收到你的任务","plan.created":"建立任务计划","model.requested":"发出模型请求",
   "artifact.rechecked":"已核实文件内容","tool.uncertain":"操作结果未知","approval.frozen":"审批已冻结","task.requeued":"重启后继续","artifact.reminded":"已提醒交付文件","model.responded":"模型回执","tool.call":"开始执行工具","tool.result":"工具回执","policy.allowed":"权限允许",
   "policy.denied":"权限拦截","approval.required":"请求人工审批","approval.granted":"你已批准","approval.denied":"你已拒绝",
@@ -123,6 +124,11 @@ function taskContent(task) {
   head.append(make("div",botName(task.botId),"work-bot"),make("span",Crew.deliveryLabel(task) || stateNames[task.state] || task.state || "状态未知","work-badge"));
   if(turnLost(task))head.append(make("span","turn-lost",TURN_LOST_TEXT));
   block.append(head,make("h3",task.goal,"work-goal"));
+  if(/^network:[a-f0-9]{64}$/.test(task.requestId)){
+    const link=make("a",task.state==="completed"?"去原来信核对并回传":"查看跨机来信和附件","work-link");
+    link.href="/network#mail-"+task.requestId.slice(8);
+    block.append(link);
+  }
   const meta=[stamp(task.createdAt),Number.isInteger(task.step)?task.step+" 轮模型调用":""].filter(Boolean);
   if(task.requireArtifact)meta.push("必须交付文件");
   block.append(make("p",meta.join(" · "),"work-meta"));

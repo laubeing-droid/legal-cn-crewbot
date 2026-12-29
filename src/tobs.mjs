@@ -59,6 +59,12 @@ export async function openTobs({home,bots,crew,workspaces}){
     const prior=sent&&JSON.parse(sent.route);
     const parent=sent&&sent.source==='bot'&&sent.host===m.host&&sent.peer===m.peer&&sent.bot===m.bot&&
       prior.rootSourceEventId===m.route.rootSourceEventId&&prior.hop+1===m.route.hop ? sent.id : null;
+    if(m.attachment&&!parent&&!text(m.body,7800))throw invalid('带附件的任务要求最多 7800 字。');
+    if(parent&&sent.admission){
+      const scope=JSON.parse(sent.admission);
+      if(scope?.remote&&(scope.local!==m.admission?.local||scope.remote!==m.admission?.remote))
+        throw invalid('原任务的主机许可已经变化，请重新交办。',403);
+    }
     insert({...m,id,direction:'in',state:parent?'result':'pending',parent});
     // A correlated authenticated response resolves a missing send receipt. No retry.
     if(parent)db.prepare("UPDATE mail SET state='sent' WHERE id=? AND state IN ('sending','unknown')").run(parent);
@@ -145,7 +151,7 @@ export async function openTobs({home,bots,crew,workspaces}){
         route={...route,hop:route.hop+1,parentSourceEventId:msg.remoteId};
       }
     }
-    if(!text(host,512)||!text(peer,512)||!text(bot,64)||!text(body,action==='reply'?20000:8000))
+    if(!text(host,512)||!text(peer,512)||!text(bot,64)||!text(body,action==='reply'?20000:file?7800:8000))
       throw invalid('收发岗位或正文无效，无法发送');
     const id=key('out',requestId);
     if(file&&!get(id))admission=await transport.fileContact({host,peer,bot,admission});

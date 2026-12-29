@@ -15,6 +15,7 @@ final class FileCheck {
                 "https://example.org" + work + "files", origin.replace("https://", "https://user@") + work + "x",
                 origin + work + "%2e./x", origin + work + "x%2Fy", origin + work + "x%5cy", origin + work + "x?token",
                 origin + work + "x#y", origin + "/api/devices", origin + "/api/network/receipts/x/y",
+                origin + "/api/network/files/" + "f".repeat(64) + "/x%2Fy",
                 origin + "/api/network/receipts/not-a-receipt"}) {
             try {
                 new CrewFile(origin, url);
@@ -35,6 +36,8 @@ final class FileCheck {
         }
         if (!new CrewFile(origin, origin + "/api/network/receipts/" + "f".repeat(64)).name.endsWith(".txt"))
             throw new AssertionError("Receipt name");
+        if (!new CrewFile(origin, origin + "/api/network/files/" + "e".repeat(64) + "/会议（终）.docx").name.equals("会议（终）.docx"))
+            throw new AssertionError("Network filename");
         CrewFile incoming = new CrewFile(origin, origin + attachment);
         ByteArrayOutputStream content = new ByteArrayOutputStream();
         incoming.save(credential, content);

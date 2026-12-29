@@ -12,6 +12,11 @@
 <body class="crew-work">
 <main class="work-wrap">
 <header class="work-head"><h1>跨机协作</h1><a href="/">回会话</a><button id="refresh" type="button">刷新</button></header>
+<div class="work-actions" id="network-links" hidden>
+<a class="work-link" id="inbox-link" href="#inbox">往来与工单</a>
+<a class="work-link" id="compose-link" href="#composer">发给同事</a>
+<a class="work-link" href="/work?show=review">待审批</a>
+</div>
 <section class="work-panel">
 <h2>手机与其他设备</h2>
 <p class="work-muted">在可信设备上授权访问聊天、文件和任务。异地连接请使用私网 HTTPS。</p>
@@ -46,7 +51,7 @@
 <section id="setup" class="work-panel" hidden>
 <h2>把家里和办公室的同事连起来</h2>
 <p>双方各自选择可见的岗位，核对设备后互相批准，就能给对方留言、交办和收取结果。私人记忆和工作区留在各自电脑。</p>
-<p>本机尚未启用跨机服务。请在两台电脑的 CrewBot 安装目录内运行一次以下命令。</p>
+<p>本机尚未启用跨机服务。Windows 便携版请在两端分别双击「配置跨机协作.cmd」。源码版请在两台电脑的 CrewBot 安装目录内各运行一次以下命令。</p>
 <pre class="work-preview">npm ci --prefix integrations/tobs --omit=dev --ignore-scripts
 node integrations/tobs/setup.mjs</pre>
 <p class="work-muted">按提示选择私网地址和岗位，依照提示重启主机。使用外部聊天渠道时，还需在宿主中启用已授权的消息账号。详见安装包的 docs/TOBS.md。</p>
@@ -70,17 +75,27 @@ node integrations/tobs/setup.mjs</pre>
 </details>
 <div id="paired" class="work-task-list"></div>
 </section>
-<section id="composer" hidden>
+<section id="composer" tabindex="-1" hidden>
 <div class="work-section-head"><h2>发给另一台电脑</h2></div>
 <form id="send" class="work-form work-panel">
 <label for="from">本机发件岗位</label><select id="from" required></select>
 <label for="to">对方收件岗位</label><select id="to" required></select>
 <label for="body">消息或交付要求</label>
 <textarea id="body" rows="3" maxlength="8000" required></textarea>
+<label for="dispatch-file">随单附件（可选）</label>
+<input type="file" id="dispatch-file" aria-describedby="file-help">
+<p id="file-help" class="work-muted">可选一份图片、PDF、Office 文档或文本，最大 20 MiB。对方确认接收后才能取回。</p>
 <div class="work-submit-row"><p class="work-muted">对方接单后才会执行。</p><button type="submit" class="primary">发送</button></div>
 </form>
 </section>
-<div class="work-section-head"><h2>往来与工单</h2><a href="/work">处理审批</a></div>
+<div class="work-section-head" id="inbox" tabindex="-1"><h2>往来与工单</h2>
+<select aria-label="筛选跨机往来" id="mail-filter">
+<option value="all">全部往来</option>
+<option value="pending">待接单</option>
+<option value="reply">待回传</option>
+<option value="result">收到的成果</option>
+<option value="check">待核对</option>
+</select></div>
 <p id="empty" class="work-muted">还没有消息。双方配对后刷新，即可选择在线岗位。</p>
 <div id="mail" class="work-task-list"></div>
 </div>

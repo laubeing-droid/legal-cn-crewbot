@@ -11,24 +11,44 @@ const name=value=>names[value]??value;
 const label=peer=>peer.name+' · '+peer.origin;
 let busy=false, view, retry, revision;
 
-async function api(payload){
+async function api(payload,file){
   const token=(window.crewbotDeviceToken || localStorage.getItem('pangdun-token'));
   if(!token)throw Error('请在本页绑定手机或回会话登录。');
-  const response=await fetch('/api/network',{
-    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    ...(payload?{method:'POST',body:JSON.stringify({...payload,confirmed:true})}:{}),
-    cache:'no-store'
-  });
+  const headers={Authorization:'Bearer '+token};
+  let body;
+  if(payload){
+    const action=JSON.stringify({...payload,confirmed:true});
+    if(file){
+      if(!file.size||file.size>20*1024*1024)throw Error('请选择非空文件，最大 20 MiB。');
+      body=new FormData();body.append('action',action);body.append('file',file);
+    }else{headers['Content-Type']='application/json';body=action;}
+  }
+  const response=await fetch('/api/network',{headers,method:payload?'POST':'GET',body,cache:'no-store',redirect:'error'});
   const data=await response.json();
   if(!response.ok)throw Error(data.error||'未收到成功回执');
   return data;
 }
 
-async function request(payload,notice){
+async function request(payload,notice,file){
   if(busy)return false;
   busy=true;el('problem').textContent='';el('notice').textContent='处理中…';
+  const panel=payload?.id&&el('mail-'+payload.id)?.querySelector('.network-file');
+  let timer,checking=false;
+  if(panel&&['collect','accept'].includes(payload.action)){
+    const progress=node('span','正在核验文件…','work-meta');
+    progress.setAttribute('role','status');panel.append(progress);
+    timer=setInterval(async()=>{
+      if(checking||!progress.isConnected)return;
+      checking=true;
+      try{
+        const f=(await api()).messages.find(m=>m.id===payload.id)?.attachment;
+        if(f)progress.textContent=f.ready?'文件已核验':'已接收 '+Math.floor(100*f.received/f.size)+'%';
+      }catch{}finally{checking=false;}
+    },1000);
+  }
   try{
-    const state=await api(payload);
+    const state=await api(payload,file);
+    if(payload?.action==='send'||payload?.action==='reply')el('mail-filter').value='all';
     render(state);
     if(payload?.action==='send'){
       const receipt=state.messages.find(m=>m.direction==='out'&&m.remoteId===payload.requestId);
@@ -41,9 +61,10 @@ async function request(payload,notice){
     return true;
   }catch(error){
     el('notice').textContent='未确认完成';
+    if(payload?.action==='collect'||payload?.action==='accept')try{render(await api());}catch{}
     el('problem').textContent=error.message+' 请刷新核对后再操作。';
     return false;
-  }finally{busy=false;}
+  }finally{clearInterval(timer);busy=false;}
 }
 function button(label,listener,cls=''){
   const b=node('button',label,cls);b.type='button';b.addEventListener('click',listener);return b;
@@ -64,15 +85,16 @@ el('copy').onclick=async()=>{
 };
 el('send').onsubmit=async e=>{
   e.preventDefault();
-  const body=el('body').value.trim();
+  const body=el('body').value.trim(),file=el('dispatch-file').files[0];
+  if(file&&body.length>7800){el('problem').textContent='带附件的任务要求请控制在 7800 字以内。';return;}
   if(!body)return;
   const [host,peer]=JSON.parse(el('to').value),bot=el('from').value;
-  if(!confirm('将以 '+bot+' 身份发给 '+el('to').selectedOptions[0].textContent+'？\n'+body))return;
-  const same=retry&&retry.host===host&&retry.peer===peer&&retry.bot===bot&&retry.body===body;
+  if(!confirm('将以 '+bot+' 身份发给 '+el('to').selectedOptions[0].textContent+'？\n'+body+(file?'\n附件 '+file.name+' · '+file.size+' 字节':'')))return;
+  const same=retry&&retry.file===file&&retry.host===host&&retry.peer===peer&&retry.bot===bot&&retry.body===body;
   if(!same||view.messages.some(m=>m.remoteId===retry.requestId&&m.state==='failed'))
-    retry={action:'send',host,peer,bot,body,requestId:crypto.randomUUID()};
-  if(await request(retry,'请查看最新送达状态。')){
-    retry=null;el('body').value='';
+    retry={file,action:'send',host,peer,bot,body,requestId:crypto.randomUUID()};
+  if(await request({...retry,file:undefined},'请查看最新送达状态。',file)){
+    retry=null;el('body').value='';el('dispatch-file').value='';
   }
 };
 async function previewFile(m,file,remote){
@@ -109,19 +131,45 @@ function card(m){
   const remote=peer+' / '+remoteName;
   const local=view.directory.find(b=>b.botSlug===m.bot)?.displayName||m.bot;
   const item=node('article','','task work-card');
+  item.id='mail-'+m.id;item.tabIndex=-1;
+  if(location.hash==='#'+item.id)item.setAttribute('aria-current','true');
   const status=m.taskState||m.state;
   item.append(node('span',name(status),['unknown','failed','blocked'].includes(status)?'work-warning':'work-badge'),
     node('h3',incoming?remote+' → '+local:local+' → '+remote),
     node('time',new Date(m.at).toLocaleString(),'work-meta'),node('p',m.body,'work-goal'));
   const actions=node('div','','work-actions');
+  const file=m.attachment;
+  if(file){
+    const panel=node('div','','network-file');
+    const status=file.withdrawn?'已撤回分享':!incoming?(m.state==='sent'?'已分享，等对方领取或核对':'已留存发送原件'):file.ready?'已核验原件':file.received?'已接收 '+file.received+' 字节':'等待领取';
+    panel.append(node('strong',file.name),node('p',file.size+' 字节 · '+status,'work-meta'));
+    const detail=node('details','');detail.append(node('summary','核对 SHA-256'),node('p',file.hash.slice(7),'work-code'));
+    panel.append(detail);
+    if(m.workspaceName)panel.append(node('p','岗位工作区  '+m.workspaceName,'work-code'));
+    if(incoming&&file.ready){
+      const link=node('a','下载 '+file.name,'work-link');
+      link.href='/api/network/files/'+m.id+'/'+encodeURIComponent(file.name);link.download=file.name;panel.append(link);
+    }else if(incoming&&m.state!=='dismissed'){
+      panel.append(button(file.received?'继续领取':'领取文件',()=>{
+        if(confirm('从 '+remote+' 领取 '+file.name+' 到本机并核验？不会执行文件。'))
+          void request({action:'collect',id:m.id},'已接收并核验，请点击文件名下载。');
+      }));
+    }else if(!incoming&&!file.withdrawn&&!el('owner').hidden){
+      panel.append(button('撤回分享',()=>{
+        if(confirm('停止向 '+remote+' 提供此文件？已经领取的副本无法收回。'))
+          void request({action:'withdraw',id:m.id},'已停止提供后续下载。');
+      }));
+    }
+    item.append(panel);
+  }
   if(incoming&&m.state==='pending'){
     const requireFile=node('input','');requireFile.type='checkbox';
     if(m.source==='bot'){
       const option=node('label','接单后必须交付文件');option.prepend(requireFile);actions.append(option);
     }
     actions.append(button('接单',()=>{
-      if(confirm('请确认来信内容可信。交给 '+m.bot+' 执行？将使用该岗位已有权限和预算，回执另行确认发送。\n'+m.body))
-        void request({action:'accept',id:m.id,requireArtifact:requireFile.checked},'已接单，请在任务页处理审批。');
+      if(confirm((file?'将核验并导入 '+file.name+' 到承办岗位工作区。岗位工具可能将文件内容发送给所选模型。\n':'')+'请确认来信内容可信。交给 '+m.bot+' 执行？将使用该岗位已有权限和预算，回执另行确认发送。\n'+m.body))
+        void request({action:'accept',id:m.id,acceptHash:file?.hash,requireArtifact:requireFile.checked},'已接单，请在任务页处理审批。');
     },'primary'),button('忽略',()=>{
       if(confirm('忽略这条来信并保留记录？'))void request({action:'dismiss',id:m.id},'来信已忽略');
     }));
@@ -148,7 +196,25 @@ function card(m){
     const previous=view.messages.find(x=>x.direction==='out'&&x.parent===m.id&&x.state!=='failed');
     if(previous)actions.append(node('span','回传'+name(previous.state),'work-meta'));
     else {
-      for(const file of m.artifacts||[])actions.append(button('核对并回传正文 · '+file.path,()=>previewFile(m,file,remote)));
+      for(const artifact of m.artifacts||[]){
+        actions.append(button('发送已核验文件 · '+artifact.path,()=>{
+          if(confirm('向 '+remote+' 分享 '+artifact.path+'（'+artifact.bytes+' 字节）和以下回执？\n'+m.result))
+            void request({action:'reply',id:m.id,requestId:crypto.randomUUID(),body:m.result,artifact,transfer:true},'已发出文件分享。');
+        }));
+        if(artifact.bytes<=60000)actions.append(button('核对并回传正文 · '+artifact.path,()=>previewFile(m,artifact,remote)));
+      }
+      if(m.source==='bot'){
+        const choose=node('input','');choose.type='file';choose.setAttribute('aria-label','选择本机交付件');
+        const more=node('details','','work-evidence');
+        more.append(node('summary','另选本机交付件'),node('p','选择经你核对的文件，随原单回执发送。最大 20 MiB。','work-muted'),choose,
+          button('确认交付文件',()=>{
+            const picked=choose.files[0];
+            if(!picked){el('problem').textContent='请先选择交付文件。';choose.focus();return;}
+            if(confirm('向 '+remote+' 分享本人选择的 '+picked.name+'（'+picked.size+' 字节）和以下回执？\n'+m.result))
+              void request({action:'reply',id:m.id,requestId:crypto.randomUUID(),body:m.result},'已发出文件分享。',picked);
+          }));
+        item.append(more);
+      }
       actions.append(button('回传结果',()=>{
         if(confirm('将以下回复发回 '+remote+'？仅发送回复文字。\n'+m.result))
           void request({action:'reply',id:m.id,body:m.result,requestId:crypto.randomUUID()},'已请求回传，请核对送达状态。');
@@ -161,9 +227,22 @@ function updateOptions(id,items){
   const select=el(id), prior=select.value;select.replaceChildren(...items);
   if(items.some(item=>item.value===prior))select.value=prior;
 }
-const stamp=s=>JSON.stringify(s.messages?.map(m=>[m.id,m.state,m.taskState]));
+const stamp=s=>JSON.stringify(s.messages?.map(m=>[m.id,m.state,m.taskState,m.attachment?.received,m.attachment?.withdrawn]));
+function renderMail(){
+  const scope=el('mail-filter').value;
+  const messages=view.messages.filter(m=>{
+    if(scope==='reply')return m.result&&!view.messages.some(r=>r.direction==='out'&&r.parent===m.id&&r.state!=='failed');
+    if(scope==='check')return m.state==='unknown'||m.taskState==='failed'||m.taskState==='blocked';
+    return scope==='all'||m.state===scope;
+  });
+  el('empty').hidden=!!messages.length;
+  el('empty').textContent=scope==='all'?'还没有消息。双方配对后刷新，即可选择在线岗位。':'没有符合条件的往来。';
+  el('mail').replaceChildren(...messages.map(card));
+}
+el('mail-filter').onchange=renderMail;
 function render(state){
   view=state;revision=stamp(state);
+  el('network-links').hidden=!state.enabled;
   el('setup').hidden=!!state.enabled;el('live').hidden=!state.enabled;
   if(!state.enabled){el('setup').hidden=el('owner').hidden;return;}
   el('name').textContent=state.self.name;
@@ -195,12 +274,19 @@ function render(state){
   updateOptions('to',state.contacts.map(c=>new Option(
     (state.paired.find(p=>p.hostId===c.hostId)?.name||c.hostId)+' / '+c.displayName+' ('+c.botSlug+')',
     JSON.stringify([c.hostId,c.botSlug]))));
-  el('empty').hidden=!!state.messages.length;
-  el('mail').replaceChildren(...state.messages.map(card));
+  el('compose-link').hidden=el('composer').hidden;
+  const waiting=state.messages.filter(m=>m.state==='pending').length;
+  el('inbox-link').textContent=waiting?'待接单 '+waiting+' · 往来与工单':'往来与工单';
+  renderMail();
 }
 el('refresh').onclick=()=>request({action:'refresh'},'已刷新联系人和工单。');
 if(el('redeem').hidden)await request(null,'已读取设备和最近往来。');
 else el('notice').textContent='在主机登录后，打开跨机协作生成一次性配对码。';
+if(/^#mail-[a-f0-9]{64}$/.test(location.hash)){
+  const match=el(location.hash.slice(1));
+  if(match){match.focus();match.scrollIntoView({block:'center'});}
+  else el('problem').textContent='这条来信不在近期记录中。';
+}
 if(view?.enabled)setInterval(async()=>{
   if(busy||document.hidden)return;
   try{
