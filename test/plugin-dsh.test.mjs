@@ -37,7 +37,7 @@ const syntheticBots = [
 async function bootComponent(t, { bots = syntheticBots, config = {} } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'crewbot-dsh-'));
   const ctx = mockCtx();
-  const crewbot = await crewbotApply(ctx, { ...config, dataDir: dir, bots });
+  const crewbot = await crewbotApply(ctx, { synthetic:true, ...config, dataDir: dir, bots });
   t.after(async () => { await crewbot.close(); await rm(dir, { recursive: true, force: true }); });
   return { ctx, crewbot, dir };
 }
@@ -71,4 +71,22 @@ test('crewbot_assign 工具：交办/查状态出线可用，缺目标明确报�
   await until(() => { const r = crewbot.crew.get(out.ticketId); return r?.state === 'completed' && r; }, '交办工单完成');
   await assert.rejects(() => assign.execute({ goal: '' }), /必填|goal/, '空目标明确报错');
   await assert.rejects(() => status.execute({ ticketId: '不存在的票' }), /找不到工单/, '查无此票明确报错');
+});
+
+test('DSH 会话身份分隔，重试去重，名册保密，卸载关闭工作台', async t => {
+  const {ctx,crewbot}=await bootComponent(t,{bots:[{...syntheticBots[0],keyEnv:'SENSITIVE_REFERENCE',baseUrl:'https://private.invalid'}]});
+  const tool=name=>ctx.tools.registered.find(x=>x.name===name);
+  const first={agent:{id:'first'}},other={agent:{id:'other'}};
+  const args={goal:'为第一轮生成回执',requestId:'persist'};
+  const submitted=await tool('crewbot_assign').execute(args,first);
+  assert.equal((await tool('crewbot_assign').execute(args,first)).ticketId,submitted.ticketId);
+  await assert.rejects(tool('crewbot_ticket_status').execute(submitted,other), /找不到工单/);
+  const status=await tool('crewbot_ticket_status').execute(submitted,first);
+  assert.equal(status.ticketId,submitted.ticketId);
+  const state=await ctx.connection.fetch.routes.find(r=>r.path==='/api/crewbot/state').fetch();
+  assert.doesNotMatch(await state.text(),/SENSITIVE_REFERENCE|private\.invalid/);
+  const ticket=ctx.connection.fetch.routes.find(r=>r.path==='/api/crewbot/ticket');
+  assert.equal((await ticket.fetch(new Request('https://example.invalid/api/crewbot/ticket?id='+submitted.ticketId))).status,200);
+  await crewbot.close();
+  await assert.rejects(fetch(crewbot.url+'/healthz'));
 });

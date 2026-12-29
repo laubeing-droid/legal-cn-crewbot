@@ -4,18 +4,45 @@
   "license": "MIT",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26",
+    "dsh": "0.4.0-rc.2"
+  },
   "exports": {
     ".": "./src/cli.mjs",
     "./dsh-component": "./src/dsh-component.mjs",
-    "./cordis.patch.yml": "./cordis.patch.yml"
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./dsh-rc2": "./src/dsh-rc2.mjs",
+    "./package.json": "./package.json"
   },
   "dsh": {
     "manifestVersion": 1,
-    "bundle": { "patch": "./cordis.patch.yml" }
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   },
   "scripts": {
     "start": "node src/cli.mjs",
-    "test": "node --test --test-timeout=60000 \"test/**/*.test.mjs\""
+    "test": "node --test --test-timeout=60000 \"test/**/*.test.mjs\"",
+    "package:dsh": "node scripts/package-dsh.mjs"
+  },
+  "files": [
+    "LICENSE",
+    "src",
+    "public",
+    "docs/DSH.md",
+    "cordis.patch.yml"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.2"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    }
   }
 }
