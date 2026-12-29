@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const token=localStorage.getItem('pangdun-token'),roomId=new URLSearchParams(location.search).get('room');
+const token=(window.crewbotDeviceToken || localStorage.getItem('pangdun-token')),roomId=new URLSearchParams(location.search).get('room');
 let bots=[],request,submitting=false,painted='';
 const form=$('team-form'),steps=$('team-steps');
 function el(tag,val){const n=document.createElement(tag);if(val)n.textContent=val;return n;}
@@ -13,11 +13,21 @@ function add(){
  const group=el('fieldset'),legend=el('legend','步骤 '+(steps.children.length+1)),sel=el('select'),instruction=el('textarea');
  sel.setAttribute('aria-label','交给的同事');instruction.setAttribute('aria-label','本步交付要求');
  instruction.required=true;instruction.rows=2;instruction.maxLength=2000;
- for(const bot of bots){const option=el('option',bot.name);option.value=bot.id;sel.append(option);}
+ for(const bot of bots){const option=el('option',bot.name);option.value=bot.id;option.defaultSelected=bots.indexOf(bot)===Math.min(steps.children.length,bots.length-1);sel.append(option);}
  sel.selectedIndex=Math.min(steps.children.length,bots.length-1);
- const remove=el('button','移除最后一个步骤');remove.type='button';
- remove.addEventListener('click',()=>{if(steps.children.length>2&&steps.lastElementChild===group)group.remove();});
- group.append(legend,sel,instruction,remove);steps.append(group);
+ instruction.placeholder='写下这一步需要交付的内容…';
+ const remove=el('button','移除步骤 '+(steps.children.length+1));remove.type='button';
+ remove.addEventListener('click',()=>{
+  if(steps.children.length<=2 || steps.lastElementChild!==group)return;
+  if(instruction.value&&!confirm('确认删除这一步和已填写的内容？'))return;
+  group.remove();syncSteps();
+  $('step-add').focus();
+ });
+ group.append(legend,sel,instruction,remove);steps.append(group);syncSteps();
+}
+function syncSteps(){
+ for(const group of steps.children)group.querySelector('button').hidden=steps.children.length<=2 || group!==steps.lastElementChild;
+ $('step-add').disabled=steps.children.length>=6;
 }
 const states={queued:'排队中',working:'进行中',completed:'已完成',blocked:'受阻',awaiting_approval:'需要审批',interrupted:'未知'};
 function overview(teams){
@@ -35,14 +45,16 @@ function overview(teams){
  $('team-items').replaceChildren(...cards);
 }
 async function refresh(){try{overview((await api('/api/team?room='+encodeURIComponent(roomId))).teams);}catch(e){warning(e.message);}}
-$('step-add').addEventListener('click',add);
+$('step-add').addEventListener('click',()=>{add();steps.lastElementChild.querySelector('select').focus();});
 form.addEventListener('submit',async e=>{
  e.preventDefault();if(submitting||bots.length<2)return;
  const data=Array.from(steps.children).map(g=>({botId:g.querySelector('select').value,instruction:g.querySelector('textarea').value}));
+ if(!confirm('确认按顺序交给 '+data.length+' 位同事协作？可能产生模型费用。'))return;
+ $('team-status').textContent='正在安排协作…';
  const key=JSON.stringify(data);if(request?.key!==key)request={key,id:crypto.randomUUID()};
  submitting=true;$('team-submit').disabled=true;warning();
- try{await api('/api/team',{roomId,requestId:request.id,steps:data});request=null;await refresh();form.reset();}
- catch(err){warning(err.message+'；同样的安排再次发送会复用原编号。');}
+ try{await api('/api/team',{roomId,requestId:request.id,steps:data});request=null;await refresh();$('team-status').textContent='已安排协作，请在下方查看进度。';form.reset();}
+ catch(err){$('team-status').textContent='未收到确认。';warning(err.message+'；同样的安排再次发送会复用原编号。');}
  finally{submitting=false;$('team-submit').disabled=false;}
 });
 (async()=>{
@@ -53,7 +65,7 @@ form.addEventListener('submit',async e=>{
   $('team-back').href='/?room='+encodeURIComponent(roomId);
   bots=state.bots.filter(b=>room.members.includes(b.id)&&['api','synthetic'].includes(b.backend));
   if(bots.length<2){warning('群里至少要有两位可执行任务的同事。');return;}
-  add();add();$('team-submit').disabled=false;
+  $('team-status').textContent='当前群聊 · '+room.name;add();add();$('team-submit').disabled=false;
   await refresh();
   // D1：轮询已删；进度由 SSE 推送驱动，断线时一次性全量恢复。
   const Crew=globalThis.CrewUI;

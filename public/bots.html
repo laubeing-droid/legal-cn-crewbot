@@ -1,29 +1,48 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CrewBot · 岗位</title><link rel="stylesheet" href="/style.css"><script type="module" src="/bots.js"></script></head><body class="crew-work"><main class="work-wrap">
-<header class="work-head"><h1>管理同事</h1><a href="/">回会话</a></header><p id="bot-error" role="alert"></p>
-<label for="bot-list">选择岗位</label><select id="bot-list"></select><button id="new-bot" type="button">新增</button>
-<form id="bot-form" class="work-form">
-<label for="bot-id">稳定 ID</label><input id="bot-id" required pattern="[a-z][a-z0-9_\-]{0,39}" maxlength="40" autocomplete="off">
-<label for="bot-name">显示名</label><input id="bot-name" required maxlength="64">
-<label for="bot-role">岗位提示词</label><textarea id="bot-role" maxlength="2400" rows="3"></textarea>
-<label for="bot-model">模型</label><input id="bot-model" maxlength="120">
-<label for="bot-url">兼容 API 根地址</label><input id="bot-url" type="url" maxlength="800">
-<label for="bot-key">密钥环境变量名（不要填密钥）</label><input id="bot-key" maxlength="100" autocomplete="off">
-<label for="bot-protocol">工作流模型协议</label><select id="bot-protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option></select>
-<label><input id="bot-primary" type="checkbox">群内无点名时由此岗位接话</label>
-<label><input id="bot-notify" type="checkbox">有更新就通知（浏览器通知；首次开启会请求通知权限）</label>
-<button id="bot-save" class="primary" type="submit">保存岗位</button>
-</form>
-<nav id="bot-tabs" class="bot-tabs" aria-label="岗位设置分页">
-<button type="button" class="tab quiet" data-tab="tools" aria-selected="true">工具</button>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover"><title>CrewBot · 岗位</title><link rel="stylesheet" href="/style.css"><script src="/shared.js"></script><script type="module" src="/bots.js"></script></head><body class="crew-work"><main class="work-wrap">
+<header class="work-head"><h1>管理同事</h1><a href="/">回会话</a></header>
+<div class="bot-picker"><label for="bot-list">选择同事</label><select id="bot-list"></select><button id="new-bot" class="primary" type="button">＋ 新增</button></div>
+<p id="bot-error" role="status"></p>
+<nav id="bot-tabs" class="bot-tabs" role="tablist" aria-label="岗位设置分页">
+<button type="button" class="tab quiet" data-tab="profile" aria-selected="true">基本信息</button>
+<button type="button" class="tab quiet" data-tab="tools">工具</button>
 <button type="button" class="tab quiet" data-tab="skills">技能</button>
 <button type="button" class="tab quiet" data-tab="memory">记忆</button>
 <button type="button" class="tab quiet" data-tab="routines">自动化</button>
 <button type="button" class="tab quiet" data-tab="analyze">分析</button>
 </nav>
-<section id="tab-tools" class="tab-panel" role="tabpanel" aria-label="工具权限">
-<h2>工具权限（注册表）</h2>
-<p class="work-muted">勾选即登记该类工具（能力边界）；「自动运行」开关开启后该岗位全部登记动作自动执行，关闭时写入与外发逐次批准。</p>
+<section id="tab-profile" class="tab-panel" role="tabpanel" aria-label="基本信息">
+<h2>基本信息</h2>
+<form id="bot-form" class="work-form">
+<label for="bot-id">唯一标识（保存后不可修改）</label><input id="bot-id" required pattern="[a-z][a-z0-9_\-]{0,39}" maxlength="40" autocomplete="off" title="小写字母开头，限小写字母、数字、下划线和短横线" placeholder="例如，assistant">
+<label for="bot-name">显示名</label><input id="bot-name" required maxlength="64">
+<label for="bot-role">工作职责</label><textarea id="bot-role" maxlength="2400" rows="3" placeholder="描述这位同事能做什么、如何交付。"></textarea>
+<details><summary>外观与可见性</summary><div class="work-form">
+<label for="bot-title">头衔</label><input id="bot-title" maxlength="120">
+<label for="bot-avatar">头像（表情或短文本）</label><input id="bot-avatar" maxlength="64">
+<label for="bot-visibility">联系人列表</label><select id="bot-visibility"><option value="visible">显示</option><option value="hidden">收进全部机器人</option></select>
+</div></details>
+<details id="bot-advanced"><summary>模型与连接</summary>
+<div class="work-form">
+<p id="backend-info" class="work-muted"></p>
+<label for="bot-model">模型名称</label><input id="bot-model" maxlength="120">
+<label for="bot-url">兼容 API 根地址</label><input id="bot-url" type="url" maxlength="800">
+<label for="bot-key">密钥环境变量名（不要填密钥）</label><input id="bot-key" type="password" pattern="[A-Za-z_][A-Za-z0-9_]*" title="仅允许环境变量名" maxlength="100" autocomplete="off">
+<label for="bot-protocol">工作流模型协议</label><select id="bot-protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option></select>
+<label for="bot-reasoning">推理强度</label><select id="bot-reasoning"><option value="">模型默认</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select>
+<label for="bot-limit">输出词元上限（64 到 8192）</label><input id="bot-limit" type="number" min="64" max="8192" placeholder="使用模型默认值">
+<label><input id="bot-search" type="checkbox">启用模型自带的联网搜索</label>
+</div></details>
+<label><input id="bot-primary" type="checkbox">群内无点名时由此岗位接话</label>
+<label><input id="bot-notify" type="checkbox">有更新就通知（浏览器通知；首次开启会请求通知权限）</label>
+<button id="bot-save" class="primary" type="submit">保存岗位</button>
+</form>
+<details id="bot-maintenance"><summary>模板与删除</summary></details>
+</section>
+<section id="tab-tools" class="tab-panel" role="tabpanel" aria-label="工具权限" hidden>
+<h2>工具权限</h2>
+<p class="work-muted">勾选可使用的工具后保存。删除、外发和修改需要逐次审批。</p>
 <div id="tool-registry" class="tool-registry"></div>
+<button type="submit" id="tool-save" class="primary" form="bot-form">保存权限和岗位设置</button>
 </section>
 <section id="tab-skills" class="tab-panel" role="tabpanel" aria-label="技能预设" hidden>
 <h2>技能预设（本机配置）</h2>
@@ -38,6 +57,17 @@
 <h2>记忆</h2>
 <p id="memory-status" class="work-muted" role="status"></p>
 <div id="memory-list"></div>
+<dialog id="memory-editor" aria-labelledby="edit-title">
+<form id="correct-form" class="modal">
+  <h2 id="edit-title">更正记忆</h2>
+  <p id="revision-note"></p>
+  <label for="edit-text">更正后的内容</label><textarea id="edit-text" rows="4" maxlength="12000" required></textarea>
+  <label for="edit-source">更正依据</label><input id="edit-source" maxlength="600" required>
+  <label><input type="checkbox" id="edit-send">允许发给模型</label>
+  <p id="edit-error" class="error" role="alert"></p>
+  <div class="button-row"><button type="button" id="cancel-edit">取消</button><button type="submit" id="save-edit" class="primary">保存新版本</button></div>
+</form>
+</dialog>
 <form id="memory-form" class="work-form">
 <label for="memory-kind">类型</label><select id="memory-kind"><option value="preference">偏好</option><option value="project_fact">项目事实</option><option value="routine">例行</option></select>
 <label for="memory-text">内容</label><textarea id="memory-text" rows="3" maxlength="12000" required></textarea>

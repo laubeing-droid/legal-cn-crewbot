@@ -320,3 +320,49 @@ dialog::backdrop{background:#1321457a;backdrop-filter:blur(5px)}
 [data-group=done] .work-badge{color:#146452;background:#d9f3ec}
 [data-group=active] .work-badge{color:#253f94;background:#e7eeff}
 @media(min-width:1050px){.work-layout{grid-template-columns:35% minmax(0,1fr)}}
+.person{border-top:1px solid var(--line)}
+.person>summary{padding:16px 0}
+.person>summary strong{display:inline-block;min-width:min(10em,50%);max-width:100%;margin-right:14px;font-size:1rem}
+.person>summary small{float:right;font-weight:450;font-size:.87rem;margin-top:4px}
+.person>summary [data-alert=yes]{background:#fff2cf;color:#7e4506}
+.person-content{padding:0 18px 12px}
+.person-content .work-actions{gap:16px;margin-top:0}
+.person-content ul{margin:0;padding-left:1.3rem}
+.person-content h3{margin-top:12px}
+.overview-other{margin-top:20px}
+@media(max-width:850px){.person>summary small{float:none;display:block;margin:7px 0 0 18px}}
+.bot-picker{display:flex;gap:12px;align-items:center}
+.bot-picker select{flex:1}
+.bot-picker button,.bot-picker label{flex:none}
+#bot-error{min-height:25px;font-size:.9rem;padding-top:5px;color:#614905}
+.bot-tabs{margin-top:6px}
+.bot-tabs .tab{margin:0;color:var(--muted)}
+.bot-tabs .tab[aria-selected=true]{color:var(--accent);background:#e3ebff}
+#bot-form>details{border-top:1px solid var(--line)}
+#bot-form>.work-form{margin-bottom:8px}
+#bot-maintenance{margin-top:16px}
+.roster-row{display:flex;align-items:center;gap:12px;justify-content:space-between}
+#tool-save{margin-block:12px}
+#auto-run-box{background:#fff8e8;padding:12px;border-radius:12px}
+.memory-row{grid-template-columns:1fr auto;gap:8px}
+.memory-row p{white-space:pre-wrap}
+.memory-row>button{align-self:start}
+.memory-row details{grid-column:1/-1}
+.memory-row details section{padding:12px;background:var(--bg);border-radius:12px;margin-block:6px}
+.memory-row details button{margin-top:8px;display:block}
+@media(max-width:760px){
+ .bot-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:2px}
+ .bot-tabs .tab{padding:4px}
+ .bot-picker{gap:6px;font-size:.88rem}
+}
+#team-steps{display:grid;gap:12px}
+#team-steps fieldset{display:grid;gap:10px}
+#team-steps select{width:100%}
+#team-steps button{justify-self:start}
+#team-steps legend{font-weight:600;color:var(--accent)}
+#team-status,#routine-status,#routine-list{margin:10px 0}
+#routine-list .task p{margin-block:7px}
+#team-items a{display:inline-block;padding:10px 0}
+#routine-list .task-status{flex:none}
+#routine-list .work-actions{margin:0}
+#team-items li{margin-block:8px}

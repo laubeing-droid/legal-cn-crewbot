@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CrewBot · 总管</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/shared.js"></script>
+<script type="module" src="/overview.js"></script>
+</head>
+<body class="crew-work">
+<main class="work-wrap">
+  <header class="work-head">
+    <div><h1>团队总管</h1><p id="sync" class="work-muted" role="status">读取团队状态…</p></div>
+    <div class="button-row"><a href="/" class="button">回会话</a><button type="button" id="refresh">刷新</button><a href="/work" class="button primary">交办任务</a></div>
+  </header>
+  <p id="sync-error" role="alert"></p>
+  <section class="work-panel" aria-labelledby="people">
+    <h2 id="people">我的同事</h2>
+    <p class="work-muted">点开同事可查看待审批、在办和最近交付。用量只统计工作任务已上报的输入和输出。</p>
+    <div id="team-summary"></div>
+  </section>
+  <section class="work-panel overview-other" aria-labelledby="activity-title">
+    <h2 id="activity-title">近期活动</h2>
+    <p id="chat-count" class="work-muted"></p>
+    <div class="work-actions">
+      <a class="button" href="/work?show=review">处理审批</a>
+      <a class="button" href="/work?show=done">查看交付</a>
+      <a class="button" href="/network">跨机协作与设备</a>
+    </div>
+  </section>
+</main>
+</body>
+</html>

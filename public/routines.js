@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const token=localStorage.getItem('pangdun-token');
+const token=(window.crewbotDeviceToken || localStorage.getItem('pangdun-token'));
 let bots=[];
 function requestId(){return globalThis.crypto.randomUUID?.()||[...globalThis.crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,'0')).join('');}
 async function api(path,body){
@@ -37,8 +37,9 @@ function card(routine){
   toggle.disabled=true;warning();
   try{
    const enabled=!routine.enabled;
+   if(enabled&&!confirm('确认启用此例程？自动交办可能产生模型费用。')){toggle.disabled=false;return;}
    await api('/api/routines/'+encodeURIComponent(routine.id)+'/enabled',{enabled,confirmed:true});
-   await refresh();
+   await refresh();$('routine-status').textContent=routine.title+(enabled?' 已启用':' 已暂停');
   }catch(err){warning('例程启停未完成：'+err.message);toggle.disabled=false;}
  });
  article.append(toggle);
