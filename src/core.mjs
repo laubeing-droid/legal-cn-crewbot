@@ -189,7 +189,7 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
     // 落账事务里 commit 并把元信息挂到本条用户消息。上限 8 个，编号形状先校验。
     let attachList = null
     if (attachments !== undefined && attachments !== null) {
-      if (!Array.isArray(attachments) || attachments.length > 8 ||
+      if (!Array.isArray(attachments) || attachments.length > 8 || new Set(attachments).size !== attachments.length ||
           attachments.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id))) fail(400, '附件清单无效')
       if (attachments.length) {
         if (typeof commitAttachments !== 'function') fail(503, '附件暂存服务未就绪')
@@ -203,6 +203,10 @@ export function createCore({ dbPath, bots, run, emit = () => {}, stepTimeoutMs =
       const prior = db.prepare('SELECT ' + TASK_FIELDS + " FROM tickets WHERE request_id=? AND kind='chat'").get(requestId)
       if (prior) {
         if (prior.roomId !== room.id || prior.botId !== botId || prior.text !== text || prior.sourceTaskId !== (sourceTaskId || null)) fail(409, '请求编号已经用于其他消息')
+        const saved=db.prepare("SELECT attachments,reply_to_id,is_fork FROM messages WHERE task_id=? AND role='user'").get(prior.id)
+        const previousIds=JSON.parse(saved?.attachments||'[]').map(a=>a.path.split('/')[1].slice(0,36))
+        if(JSON.stringify(previousIds)!==JSON.stringify(attachList||[]) || (saved?.reply_to_id??null)!==(replyToId??null) || Boolean(saved?.is_fork)!==fork)
+          fail(409,'请求编号已用于不同附件或引用')
         return { ...prior }
       }
       if (db.prepare(`SELECT count(*) n FROM tickets WHERE kind='chat' AND state IN ('queued','running','awaiting_approval')`).get().n >= LIMITS.queue) {

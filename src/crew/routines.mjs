@@ -108,7 +108,7 @@ export function openRoutines({dbPath,crew,botFor,clock=Date.now,pollMs=5000,emit
   }
  }
  const timer=setInterval(tick,pollMs).unref();
- return {create,setEnabled,tick,recent:()=>db.prepare('SELECT * FROM crew_routines ORDER BY rowid DESC LIMIT 100').all().map(view),
+ return {create,setEnabled,tick,botIdFor:id=>find(id)?.bot,recent:()=>db.prepare('SELECT * FROM crew_routines ORDER BY rowid DESC LIMIT 100').all().map(view),
   runs:routineId=>db.prepare('SELECT * FROM crew_routine_runs WHERE routine_id=? ORDER BY rowid DESC LIMIT 50').all(routineId),
   close(){clearInterval(timer);db.close();}};
 }

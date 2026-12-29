@@ -77,8 +77,8 @@ async function fixture(t, { pushSealed, bots } = {}) {
     dataDir, token: ownerToken, host: '127.0.0.1', port: 0, synthetic: true,
     ...(pushSealed ? { pushSealed } : {}),
     bots: bots ?? [
-      { id: 'chief', primary: true, name: '胖蹲', role: '总调度', backend: 'synthetic', tools: ['create_file'] },
-      { id: 'scribe', name: '文书', role: '写作', backend: 'synthetic' },
+      { id: 'chief', primary: true, name: '胖蹲', role: '总调度', notify: true, backend: 'synthetic', tools: ['create_file'] },
+      { id: 'scribe', name: '文书', role: '写作', notify: true, backend: 'synthetic' },
     ],
   });
   t.after(async () => { await server.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -228,4 +228,20 @@ test('B3 pushSealed 抛错如实记 notify.push_failed', async t => {
   assert.equal(failed.payload.roomId, roomId);
   assert.match(failed.payload.error, /密封失败/);
   stream.close();
+});
+
+test('PIT-11 关闭岗位通知时跳过私聊密封推，审批仍推送',async t=>{
+ const calls=[];
+ const f=await fixture(t,{pushSealed:n=>{calls.push(n.kind);return true;},bots:[
+  {id:'chief',name:'值班',primary:true,backend:'synthetic',notify:false,tools:['create_file']}
+ ]});
+ const stream=f.connect('/api/events');
+ await stream.ready;
+ const id=await f.dmOf('chief');
+ ok(await f.request('/api/rooms/'+encodeURIComponent(id)+'/messages',{body:{text:'仅查看',requestId:randomUUID()}}));
+ await stream.waitForFrame(x=>x.topic==='message.created'&&x.payload.role==='assistant','私聊完成');
+ ok(await f.request('/api/work',{body:{botId:'chief',goal:'创建文件',requestId:randomUUID()}}));
+ await until(()=>calls.includes('approval'),'审批推送');
+ assert.deepEqual(calls,['approval']);
+ stream.close();
 });

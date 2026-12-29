@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto';
-import { constants as F, createReadStream } from 'node:fs';
+import { commit, streamAttachment } from './crew/attachments.mjs';
 import { readFile, mkdir, open, rename, unlink, lstat, realpath } from 'node:fs/promises';
 import { join, sep, resolve } from 'node:path';
 import { hostname } from 'node:os';
@@ -144,26 +144,7 @@ async function streamWorkArtifact(res, home, wanted, disposition) {
     throw err(400, '路径无效：' + (e?.message ?? e));
   }
   if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1) throw err(400, '只允许下载工作区内非链接的普通文件');
-  if (st.size > WORK_ARTIFACT_MAX) throw err(400, '文件超过 64MiB 上限，未提供下载');
-  let handle;
-  try {
-    handle = await open(full, F.O_RDONLY | (F.O_NOFOLLOW ?? 0) | (F.O_NONBLOCK ?? 0));
-    const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== st.dev || opened.ino !== st.ino || opened.nlink !== 1) throw err(400, '文件已变化，未下载');
-    if (opened.size > WORK_ARTIFACT_MAX) throw err(400, '文件超过 64MiB 上限，未提供下载');
-    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': disposition });
-    await new Promise((done, fail) => {
-      const stream = createReadStream('', { fd: handle, autoClose: false });
-      const kill = reason => { stream.destroy(); if (!res.destroyed) res.destroy(); fail(reason); };
-      stream.on('error', kill);
-      res.on('error', kill);
-      res.on('close', () => { if (!res.writableFinished) kill(err(499, '下载中断')); });
-      stream.pipe(res);
-      res.on('finish', done);
-    });
-  } finally {
-    if (handle) await handle.close().catch(() => {});
-  }
+  return streamAttachment(res,{absolute:full,dev:st.dev,ino:st.ino},disposition,WORK_ARTIFACT_MAX);
 }
 // B3 密封推送信封上限：超出即截断，信封只有 kind/title/body/deepLink 四个字段。
 export const NOTIFY_CAPS = Object.freeze({ title: 60, body: 200, deepLink: 200 });
@@ -372,7 +353,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
     dbPath=await openLedger({dataDir});
     bus=openEvents({dbPath});
     const runDispatch=run||(input=>dispatch(input,(topic,payload)=>bus.emit(topic,payload)));
-    core=createCore({dbPath,bots:clean,emit:bus.emit,run:input=>limit(()=>runDispatch(input),input.signal)});
+    core=createCore({dbPath,commitAttachments:(stage,id)=>commit(dataDir,stage,id),bots:clean,emit:bus.emit,run:input=>limit(()=>runDispatch(input),input.signal)});
     // B3 通知闭环：三类紧急事件 → 中继密封推。出口按加密中继工人契约（src/relay-client.mjs：
     // openRelayClient(...) 返回的 client.pushSealed({kind,title,body,deepLink}) → Promise<boolean>，
     // 未连接即刻 false）；优先用注入实现（壳内/测试），CREWBOT_RELAY_URL 配置后（监听成功、
@@ -383,6 +364,10 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
       if(closed)return;
       const note=classifyNotify(ev.topic,ev.payload,notifyCtx);
       if(!note)return;
+      if(ev.topic==='message.created'||ev.topic==='routine.blocked'){
+        const botId=ev.payload.botId??routines?.botIdFor(ev.payload.routineId);
+        if(!clean.find(b=>b.id===botId)?.notify)return;
+      }
       // 信封契约：只有 kind/title/body/deepLink 四个字段；roomId 只进本地记的事件。
       // 经 Promise 转换调用：pushSealed 同步抛错也不得打断事件总线（发送路径共用此总线）。
       const {roomId,...envelope}=note;
@@ -466,6 +451,13 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
         if(p==='/api/network'&&['GET','POST'].includes(req.method)){
           if(!network)return json(200,{enabled:false});
           return json(200,req.method==='GET'?network.state():await network.act(await body(req)));
+        }
+        const noteRoute=/^\/api\/memory\/([a-z][a-z0-9_-]{0,39})\/([a-f0-9-]{36})\/(correct|history)$/.exec(p);
+        if(noteRoute){
+          const [,botId,id,action]=noteRoute;
+          if(!clean.some(b=>b.id===botId))throw err(404,'岗位不存在');
+          if(req.method==='GET'&&action==='history')return json(200,{entries:memory.history(botId,id)});
+          if(req.method==='POST'&&action==='correct')return json(200,memory.correct(botId,id,await body(req)));
         }
         const vault=/^\/api\/memory\/([a-z][a-z0-9_-]{0,39})$/.exec(p);
         if(vault){
@@ -551,19 +543,8 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           const job=crew.get(id);
           if(!job)throw err(404,'找不到任务');
           const wanted=decodeURIComponent(workArtifact[2]);
-          let file=null;
-          try{
-            file=await useTool({root:workspaces,botId:job.botId,call:{id:'artifact-'+randomUUID().slice(0,8),name:'read_file',args:{path:wanted}}});
-          }catch(e){
-            if(e?.code==='ENOENT')throw err(404,'该岗位工作区内没有这个文件');
-            // 超限或非文本 → 流式直出；路径类错误由流式分支按同一套安全口径再校验后拒绝。
-          }
           const name=wanted.split('/').at(-1);
           const disposition="attachment; filename=\""+name.replace(/[^\x20-\x7e]/g,'_').replace(/["\\]/g,'_')+"\"; filename*=UTF-8''"+encodeURIComponent(name);
-          if(file){
-            res.writeHead(200,{'content-type':'application/octet-stream','content-disposition':disposition});
-            return res.end(file.content);
-          }
           return await streamWorkArtifact(res,join(workspaces,job.botId),wanted,disposition);
         }
         const work=/^\/api\/work\/([^/]+)(?:\/(approval|approval\/revoke|events|stop|resume))?$/.exec(p);
@@ -604,7 +585,7 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
           const id=decodeURIComponent(m[1]);
           if(req.method==='GET'&&!m[2]){const room=core.getRoom(id);return room?json(200,{...viewRoom(room),crewTasks:crew.recent(id),teamFinals:team.recent(id).map(t=>t.final).filter(Boolean)}):json(404,{error:'未找到会话'});}
           if(req.method==='POST'&&m[2]){
-            let {text,botId,botIds,requestId,sourceTaskId}=await body(req);
+            let {text,botId,botIds,requestId,sourceTaskId,replyToId,isFork,attachments}=await body(req);
             if(!botId && botIds===undefined && typeof text==='string' && text.startsWith('@')){
               const room=core.getRoom(id);
               if(room?.kind==='group'){
@@ -614,13 +595,14 @@ export async function startServer({dataDir,token,bots,host='127.0.0.1',port=0,ru
               }
             }
             if(botIds!==undefined){
+              if(attachments?.length||replyToId||isFork)throw err(400,'带附件或引用的消息请只选一个接话人');
               if(botId||sourceTaskId)throw err(400,'只能指定一种接话方式；转交须单独选一个人');
               const tasks=core.submitMany({roomId:id,text,botIds,requestId}).map(viewTask);
               // B6 第二步：202 返回即置 sent；没拿到 202 的行停在 queued（发送方视为未送达）。
               if(tasks[0]?.outboxId)core.outboxSent(tasks[0].outboxId);
               return json(202,{tasks});
             }
-            const sent=viewTask(core.submit({roomId:id,text,botId,requestId,sourceTaskId}));
+            const sent=viewTask(core.submit({roomId:id,text,botId,requestId,sourceTaskId,replyToId,isFork,attachments}));
             if(sent.outboxId)core.outboxSent(sent.outboxId);
             return json(202,sent);
           }

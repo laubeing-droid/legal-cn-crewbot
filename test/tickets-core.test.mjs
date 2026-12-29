@@ -1,3 +1,4 @@
+import { Writable } from 'node:stream';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, lstat } from 'node:fs/promises';
@@ -242,12 +243,10 @@ const reqOf = (body) => ({
 });
 const resStub = () => {
   const chunks = [];
-  return {
-    chunks, head: null,
-    writeHead(status, headers) { this.head = { status, headers }; },
-    write(c) { chunks.push(Buffer.from(c)); return true; },
-    end(c) { if (c) chunks.push(Buffer.from(c)); },
-  };
+  const res = new Writable({write(c, encoding, done) { chunks.push(Buffer.from(c)); done(); }});
+  res.chunks = chunks;
+  res.writeHead = (status, headers) => { res.head = {status, headers}; };
+  return res;
 };
 const callRoute = async (routes, method, path, { req, res } = {}) => {
   const url = new URL('http://localhost' + path);

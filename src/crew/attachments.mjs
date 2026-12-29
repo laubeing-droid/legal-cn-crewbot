@@ -1,6 +1,8 @@
+import { open } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { join, resolve, sep } from 'node:path';
-import { mkdirSync, writeFileSync, renameSync, unlinkSync, readFileSync, lstatSync, fstatSync, realpathSync, openSync, readSync, closeSync, constants as F } from 'node:fs';
+import { mkdirSync, writeFileSync, renameSync, unlinkSync, readFileSync, lstatSync, realpathSync, constants as F } from 'node:fs';
 
 // Grok §1.2③42：附件先暂存后提交（stageAttachmentFile → commitStagedAttachments）。
 // 布局：<dataDir>/attachments/.staging/<stagedId>（正文 + .json 记档）→ 提交后
@@ -90,23 +92,16 @@ export function resolveAttachmentPath(dataDir, ticketId, name) {
 }
 
 // O_NOFOLLOW 打开并回比 dev/ino/nlink（防解析与打开之间被换），分块回写；错误如实上抛，不吞。
-export function streamAttachment(res, file, disposition, maxBytes = 64 * 1024 * 1024) {
-  if (file.size > maxBytes) fail(400, '附件超过下载上限，未提供下载');
-  let handle = null;
+export async function streamAttachment(res, file, disposition, maxBytes = 64 * 1024 * 1024) {
+  const handle = await open(file.absolute, F.O_RDONLY | (F.O_NOFOLLOW ?? 0) | (F.O_NONBLOCK ?? 0));
   try {
-    handle = openSync(file.absolute, F.O_RDONLY | (F.O_NOFOLLOW ?? 0));
-    const opened = fstatSync(handle);
-    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== file.dev || opened.ino !== file.ino) fail(400, '附件已变化，未下载');
-    if (opened.size > maxBytes) fail(400, '附件超过下载上限，未提供下载');
-    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': disposition });
-    const buffer = Buffer.alloc(1024 * 1024);
-    for (;;) {
-      const n = readSync(handle, buffer, 0, buffer.length, null);
-      if (n <= 0) break;
-      res.write(buffer.subarray(0, n));
-    }
-    res.end();
-  } finally {
-    if (handle !== null) closeSync(handle);
-  }
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== file.dev || opened.ino !== file.ino)
+      fail(400, '文件已变化，未下载');
+    if (opened.size > maxBytes) fail(400, '文件超过 64MiB 上限，未提供下载');
+    res.writeHead(200, { 'content-type':'application/octet-stream', 'content-disposition':disposition,
+      'content-length': opened.size });
+    if (!opened.size) return res.end();
+    await pipeline(handle.createReadStream({end:opened.size-1,autoClose:false}),res);
+  } finally { await handle.close(); }
 }

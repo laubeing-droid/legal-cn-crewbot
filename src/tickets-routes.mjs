@@ -195,7 +195,7 @@ export function registerTicketRoutes(deps) {
         const file = resolveAttachmentPath(dataDir, ticketId, name);
         const disposition = 'attachment; filename="' + file.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') +
           "\"; filename*=UTF-8''" + encodeURIComponent(file.name);
-        streamAttachment(res, file, disposition);
+        await streamAttachment(res, file, disposition);
       },
     },
   ];

@@ -54,7 +54,7 @@ async function entries(root, expectedMarker) {
         await walk([...components, name]);
       }
     } else if (info.isFile()) {
-      if (SUBTREES.includes(rel)) throw new Error('Expected instance subtree: ' + rel);
+      if (SUBTREES.includes(rel) || rel === 'attachments') throw new Error('Expected instance subtree: ' + rel);
       out.push({ path: rel, type: 'file', ...(await hashFile(path)) });
     } else {
       throw new Error('Special files cannot be backed up: ' + rel);
@@ -67,7 +67,7 @@ async function entries(root, expectedMarker) {
       continue;
     }
     const imported = name.endsWith(IMPORTED) || name.endsWith(IMPORTED + '-wal') || name.endsWith(IMPORTED + '-shm');
-    if (!DATABASES.includes(name) && !SUBTREES.includes(name) && !OPTIONAL.includes(name) && !imported) {
+    if (!DATABASES.includes(name) && !SUBTREES.includes(name) && name !== 'attachments' && !OPTIONAL.includes(name) && !imported) {
       throw new Error('Unexpected top-level data or SQLite sidecar; stop CrewBot cleanly: ' + name);
     }
     await walk([name]);

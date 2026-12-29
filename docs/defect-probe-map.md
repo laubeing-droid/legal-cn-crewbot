@@ -14,6 +14,6 @@
 | PIT-8 | test/static-pages.test.mjs「审批卡/「始终允许」走岗位自动运行开关」 | auto_run 口径断言 |
 | PIT-9 | test/provider.test.mjs PIT-9 | 长对话纪要保护 |
 | PIT-10 | test/crew-collab.test.mjs PIT-10 | 群共享记忆注入 |
-| PIT-11 | 待补（修复时新增推送开关门测试） | 推送受岗位开关口径 |
-| PIT-12 | 待补（合并后以既有 artifact-download/attachments 测试为守卫） | 下载实现单轨 |
+| PIT-11 | test/notify-push.test.mjs PIT-11 | 推送受岗位开关口径 |
+| PIT-12 | test/artifact-download.test.mjs + test/crew-collab.test.mjs PIT-12 | 下载实现单轨 |
 | PIT-13 | —（挂账，不动码） | 历史竞品名一处 |

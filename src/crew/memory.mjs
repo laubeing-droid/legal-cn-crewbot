@@ -34,6 +34,10 @@ export function openMemory({dbPath,keyText}){
  if(!db.prepare("SELECT 1 FROM pragma_table_info('crew_memory') WHERE name='scope'").get()){
   db.exec('ALTER TABLE crew_memory ADD COLUMN scope TEXT');
  }
+ if(!db.prepare("SELECT 1 FROM pragma_table_info('crew_memory') WHERE name='version'").get()){
+  db.exec('ALTER TABLE crew_memory ADD COLUMN version INTEGER NOT NULL DEFAULT 1');
+ }
+ db.exec('CREATE TABLE IF NOT EXISTS crew_memory_history(id TEXT,version INTEGER,record TEXT NOT NULL,PRIMARY KEY(id,version))');
  function assertKey(){if(!key)fail(503,'未配置记忆加密密钥；没有存储、读取或发送明文记忆。');}
  // 写入须为群成员：房间必须存在且是群，且 botId 在成员名单里；非成员读写一律挡下。
  function groupMember(roomId,botId){
@@ -55,7 +59,10 @@ export function openMemory({dbPath,keyText}){
   iv.setAAD(aad(r));iv.setAuthTag(Buffer.from(r.tag,'base64url'));
   const plain=brotliDecompressSync(Buffer.concat([iv.update(Buffer.from(r.cipher,'base64url')),iv.final()]),{maxOutputLength:MAX_TEXT*4+8000});
   const {text,source}=JSON.parse(plain);
-  return {id:r.id,botId:r.bot,kind:r.kind,text,source,sendToModel:r.model===1,createdAt:r.ts,scope:r.scope??null};
+  const updatedAt=r.version===1?r.ts:r.source.slice(('owner:'+r.version+':').length);
+  if(r.version>1&&!r.source.startsWith('owner:'+r.version+':'))throw Error('版本不符');
+  return {id:r.id,botId:r.bot,kind:r.kind,text,source,sendToModel:r.model===1,createdAt:r.ts,scope:r.scope??null,
+    version:r.version,author:'owner',updatedAt};
  }
  function add(botId,{kind,text,source,sendToModel=false}){
   validateBot(botId);assertKey();
@@ -68,7 +75,44 @@ export function openMemory({dbPath,keyText}){
   const sealed=seal(r,{text,source});
   db.prepare('INSERT INTO crew_memory(id,bot,kind,ts,model,source,nonce,tag,cipher,scope) VALUES(?,?,?,?,?,?,?,?,?,NULL)')
    .run(r.id,r.bot,r.kind,r.ts,r.model,r.source,sealed.nonce,sealed.tag,sealed.cipher);
-  return {id:r.id,botId,kind,text,source,sendToModel,createdAt:r.ts};
+  return {id:r.id,botId,kind,text,source,sendToModel,createdAt:r.ts,updatedAt:r.ts,version:1,author:'owner'};
+ }
+ // 旧密文原样归档。版本与修改时刻一并纳入原有 AAD 验证，数据库不存明文。
+ function current(botId,id){
+  validateBot(botId);assertKey();
+  const r=db.prepare('SELECT * FROM crew_memory WHERE id=? AND bot=? AND scope IS NULL').get(id,botId);
+  if(!r)fail(404,'没有找到此岗位的记忆');
+  return r;
+ }
+ function history(botId,id){
+  const latest=current(botId,id);
+  const archived=db.prepare('SELECT record FROM crew_memory_history WHERE id=? ORDER BY version DESC').all(id);
+  try{
+   return [latest,...archived.map(x=>JSON.parse(x.record))].map((r,i)=>{
+    if(r.bot!==botId||r.id!==id||r.scope||r.version!==latest.version-i)throw Error();
+    return unseal(r);
+   });
+  }catch{fail(409,'版本校验失败，请检查原记忆密钥及数据完整性');}
+ }
+ function correct(botId,id,{version,text,source,sendToModel=false}){
+  if(!Number.isSafeInteger(version)||typeof sendToModel!=='boolean')fail(400,'请指定当前版本与使用授权');
+  text=trim(text,MAX_TEXT,'记忆内容无效');
+  source=trim(source,600,'请注明纠正依据');
+  db.exec('BEGIN IMMEDIATE');
+  try{
+   const old=current(botId,id);
+   if(old.version!==version)fail(409,'记忆已被修改，请重新读取');
+   try{unseal(old);}catch{fail(409,'原记忆无法验证，未做修改');}
+   const updatedAt=new Date().toISOString();
+   const r={...old,version:version+1,model:+sendToModel,source:'owner:'+ (version+1) + ':' + updatedAt};
+   Object.assign(r,seal(r,{text,source}));
+   db.prepare('INSERT INTO crew_memory_history(id,version,record) VALUES(?,?,?)').run(id,version,JSON.stringify(old));
+   db.prepare('UPDATE crew_memory SET version=?,model=?,source=?,nonce=?,tag=?,cipher=? WHERE id=?')
+    .run(r.version,r.model,r.source,r.nonce,r.tag,r.cipher,id);
+   const result=unseal(r);
+   db.exec('COMMIT');
+   return result;
+  }catch(e){db.exec('ROLLBACK');throw e;}
  }
  function list(botId,{onlyApproved=false}={}){
   validateBot(botId);assertKey();
@@ -113,5 +157,5 @@ export function openMemory({dbPath,keyText}){
   try{return db.prepare(sql).all(roomId,onlyApproved?10:50).map(unseal);}
   catch{fail(409,'记忆校验失败，可能不是原加密密钥；未发送或改写数据。');}
  }
- return {enabled:!!key,add,list,byIds,groupAdd,groupList,close(){db.close();key?.fill(0);}};
+ return {enabled:!!key,add,list,history,correct,byIds,groupAdd,groupList,close(){db.close();key?.fill(0);}};
 }

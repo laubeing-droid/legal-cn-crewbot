@@ -23,7 +23,7 @@ async function setup(t,options={}){
   ...(body?{method:'POST',body:JSON.stringify(body)}:{})});
   return [r.status,await r.json()];
  }
- return {data,req,restart,close:async()=>{await s.close();}};
+ return {data,req,restart,url:()=>s.url,close:async()=>{await s.close();}};
 }
 test('API 管理新岗位，以随机 ID 和配置路由，热更新持久化且没有固定岗位',async t=>{
  const f=await setup(t,{run:async({bot})=>'已接办：'+bot.id});
@@ -129,4 +129,45 @@ test('PIT-10 群工单只召回当前群获授权的笔记，私人笔记不混�
  assert.doesNotMatch(calls[0],/私人记录|仅保存/);
  assert.match(calls[1],/私人记录/);
  assert.doesNotMatch(calls[1],/群共享/);
+});
+
+test('本人纠错保留加密版本链，拒绝跨岗位和旧版本覆盖，撤销授权后不再召回',async t=>{
+ const calls=[];
+ const f=await setup(t,{memoryKey:randomBytes(32).toString('base64url'),crewModel:async({items})=>{
+  calls.push(items[0].text);return {text:'核验完成'};
+ }});
+ const [,note]=await f.req('/api/memory/a7',{kind:'project_fact',text:'旧结论甲',source:'来源甲',sendToModel:true});
+ const path='/api/memory/a7/'+note.id;
+ const change={version:note.version,text:'更正乙',source:'复查乙',sendToModel:false};
+ assert.equal((await f.req(path.replace('a7/','x9/')+'/correct',change))[0],404);
+ assert.equal((await f.req(path+'/correct',change))[1].version,2);
+ assert.equal((await f.req(path+'/correct',change))[0],409);
+ await f.restart();
+ const [,history]=await f.req(path+'/history');
+ assert.deepEqual(history.entries.map(e=>[e.version,e.author,e.text]),[[2,'owner','更正乙'],[1,'owner','旧结论甲']]);
+ assert.equal((await f.req('/api/memory/a7'))[1].entries[0].sendToModel,false);
+ await f.req('/api/work',{botId:'a7',requestId:randomUUID(),goal:'核对'});
+ for(let i=0;i<100&&!calls.length;i++)await nap(20);
+ assert.deepEqual(calls,['核对']);
+ await f.close();
+ assert.doesNotMatch(String(await readFile(join(f.data,'pangdun.sqlite'))),/旧结论甲|更正乙|复查乙/);
+});
+
+test('PIT-12 通过 HTTP 暂存并随消息提交附件，跨重启下载逐字节一致',async t=>{
+ const f=await setup(t,{run:async()=> '已收到'});
+ const bytes=randomBytes(2100000);
+ const [code,stage]=await f.req('/api/attachments/stage',{name:'文件.bin',dataBase64:bytes.toString('base64')});
+ assert.equal(code,201);
+ const message={text:'请收件',attachments:[stage.stagedId],requestId:randomUUID()};
+ const route='/api/rooms/dm%3Aa7';
+ const [status,task]=await f.req(route+'/messages',message);
+ assert.equal(status,202);
+ await f.restart();
+ assert.equal((await f.req(route+'/messages',message))[1].id,task.id);
+ const [file]=(await f.req(route))[1].messages[0].attachments;
+ const url=f.url()+'/api/attachments/'+file.path;
+ assert.equal((await fetch(url)).status,401);
+ const result=await fetch(url,{headers:{Authorization:'Bearer '+token}});
+ assert.equal(result.status,200);
+ assert.deepEqual(Buffer.from(await result.arrayBuffer()),bytes);
 });
