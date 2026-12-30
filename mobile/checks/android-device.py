@@ -290,6 +290,22 @@ assert 'versionName=0.2.0-rc.6' in installed
 print('PASS installed 0.2.0-rc.6', flush=True)
 key('WAKEUP')
 shell('wm', 'dismiss-keyguard')
+
+
+def launcher_ready():
+    # dumpsys can list a package before the foreground user can launch it.
+    # Require the same entry point the launcher sees. Never retry am start.
+    result = shell('cmd', 'package', 'resolve-activity', '--brief', '--user', 'current',
+                   '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER',
+                   '-p', package)
+    if result.splitlines()[-1:] == [package+'/.MainActivity']:
+        return True
+    print('Waiting for user launcher resolution:', result[-100:], flush=True)
+    return False
+
+
+wait(launcher_ready)
+print('PASS current user resolves CrewBot launcher', flush=True)
 launch()
 capture('01-first-open', 'save_button', '保存并连接')
 assert node(last, 'mode_direct').get('checked') == 'true'
