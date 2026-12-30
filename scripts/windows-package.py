@@ -1,18 +1,18 @@
 """Reproducible Windows x64 portable packaging from a committed Git revision."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import base64, hashlib, shutil, subprocess, tarfile, zipfile
+import base64, hashlib, json, shutil, subprocess, tarfile, zipfile
 
 root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 dist.mkdir(exist_ok=True)
-version = "26.13.1"
+version = "26.15.1"
 archive = dist / "crewbot-windows-x64.zip"
-node_sha256 = "f5109dc868ec38703ad8f305e0aceece717cb60d4889873f434017af4e96cccb"
-license_sha256 = "8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c"
+node_sha256 = "b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e"
+license_sha256 = "1566d3e45ef9276ddbf693d9eb7e4fa60d25261c13f9feebb800158294d88cc8"
 # npm integrity for this exact distribution. Also check the extracted .exe
-# against https://nodejs.org/dist/v26.13.1/SHASUMS256.txt (win-x64/node.exe).
-integrity = "c3vBmOJ1N9GrXCyLOzrcib8+IGKjhj/XH1bYwG0Kh/n4xcrya7XCO5BjHfu8DNyO5AmCuSL3PI+qGWJtmaRfuw=="
+# against https://nodejs.org/dist/v26.15.1/SHASUMS256.txt (win-x64/node.exe).
+integrity = "6LRQYrFVRuNSFdNJWoHHZDFSAQKW1uJdmuVAj72hYoYvHp3Uh8hXfGy7PMZYGZI6TSpEdFTny20np5iFT33eXw=="
 npm = shutil.which("npm")
 if not npm:
     raise SystemExit("Install npm before building the Windows distribution")
@@ -58,6 +58,12 @@ with TemporaryDirectory(prefix="crewbot-win-") as tmp:
     if not (app/"docs/WINDOWS.md").exists():
         raise ValueError("Commit the Windows files before packaging")
     (app/"使用说明.txt").write_text((app/"docs/WINDOWS.md").read_text(encoding="utf-8"),encoding="utf-8-sig")
+    # Keep the source manifest intact. Match the DSH distribution's reference
+    # to the actual repository license in this staged portable copy.
+    manifest = app / "package.json"
+    package_meta = json.loads(manifest.read_text(encoding="utf-8"))
+    package_meta["license"] = "SEE LICENSE IN LICENSE"
+    manifest.write_text(json.dumps(package_meta,indent=2)+"\n",encoding="utf-8")
     for title,action in launchers.items():
         (app/(title+".cmd")).write_bytes(batch(action).encode("ascii"))
     (app/"VERSION.txt").write_text(f"CrewBot {commit}\nNode.js v{version} win-x64\nSHA-256 {node_sha256}\n",encoding="ascii")

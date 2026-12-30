@@ -2,7 +2,7 @@
 
 ## 第一次打开
 
-1. 将 crewbot-windows-x64.zip 完整解压到本人可写、不会自动清理的本机目录。不要在压缩包预览窗口中启动。内含 Node.js 26.13.1，使用系统自带的 Windows PowerShell，无需管理员权限、npm 或 DSH。
+1. 将 crewbot-windows-x64.zip 完整解压到本人可写、不会自动清理的本机目录。不要在压缩包预览窗口中启动。内含 Node.js 26.15.1，使用系统自带的 Windows PowerShell，无需管理员权限、npm 或 DSH。
 2. 双击「双击启动.cmd」。首次体验直接回车。想使用自己的 DeepSeek 模型请按 2，在隐藏输入提示中输入专用 API 密钥；如想之后配置接口，按 3。正式团队与体验团队的数据互不混用。
 3. 浏览器提示登录时回到启动窗口，按 Y 并回车，回到浏览器粘贴访问口令。请及时清空剪贴板和历史记录。浏览器今后在本机保持登录，无需每次复制。请在个人 Windows 帐户下使用。
 4. 选择「总管」或「审核员」开始聊天。点「交办任务」，要求「新建一份工作记录」。审批前先核对文件名和内容。完成后到「已交付」查看回执并下载。体验模式写入示例文件，不调用供应商。正式模式采用 DeepSeek Chat 兼容接口，按账户实际用量计费，模型名、地址与工具授权在「同事」中修改。
@@ -59,7 +59,7 @@ node scripts/windows-recovery.mjs
 python3 scripts/windows-package.py
 ```
 
-构建以已提交的 HEAD 为准。程序从 npm 获取 node-win-x64@26.13.1，核验 npm SHA-512、[Node.js 官方 win-x64/node.exe SHA-256](https://nodejs.org/dist/v26.13.1/SHASUMS256.txt) 和 [Node.js 原版 LICENSE](https://raw.githubusercontent.com/nodejs/node/v26.13.1/LICENSE)，按锁文件安装中继与 Tobs 可选依赖，并在当前机器运行打包目录的验证脚本。产物在 dist/crewbot-windows-x64.zip 及同名 .sha256，包内 VERSION.txt 记录构建提交。便携包没有额外的发布者签名，请从可信来源下载并核对 SHA-256。
+构建以已提交的 HEAD 为准。程序从 npm 获取 node-win-x64@26.15.1，核验 npm SHA-512、[Node.js 官方 win-x64/node.exe SHA-256](https://nodejs.org/dist/v26.15.1/SHASUMS256.txt) 和 [Node.js 原版 LICENSE](https://raw.githubusercontent.com/nodejs/node/v26.15.1/LICENSE)，按锁文件安装中继与 Tobs 可选依赖，并在当前机器运行打包目录的验证脚本。产物在 dist/crewbot-windows-x64.zip 及同名 .sha256，包内 VERSION.txt 记录构建提交。便携包没有额外的发布者签名，请从可信来源下载并核对 SHA-256。
 
 在 Windows 解压后进入 CrewBot 目录，可在 PowerShell 运行以下命令。
 

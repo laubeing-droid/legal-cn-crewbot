@@ -29,3 +29,11 @@ android {
 dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
 }
+
+// Distribute the repository notice verbatim, even when the APK is copied alone.
+def licenseAssets = tasks.register('licenseAssets', Sync) {
+    from(rootProject.file('../LICENSE'))
+    into(layout.buildDirectory.dir('generated/crewbotNotices'))
+}
+android.sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/crewbotNotices'))
+tasks.named('preBuild') { dependsOn(licenseAssets) }

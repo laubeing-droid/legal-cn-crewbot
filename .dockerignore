@@ -1,6 +1,6 @@
 **
 !Dockerfile
-!package.json
+!LICENSE
 !src/
 !src/**
 !public/

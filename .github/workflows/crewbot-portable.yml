@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
-          node-version: 26.13.1
+          node-version: 26.15.1
       - name: Build and check the extracted ZIP on Windows
         shell: pwsh
         run: |
@@ -85,7 +85,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
-          node-version: 26.13.1
+          node-version: 26.15.1
       - name: Build and check the Android debug application
         working-directory: mobile
         run: |
@@ -102,6 +102,10 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/crewbot-shell-debug.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/crewbot-shell-debug.apk
+          unzip -p dist/crewbot-shell-debug.apk assets/LICENSE | cmp - ../LICENSE
+          for notice in BOT-HARNESS-LICENSE Apache-2.0.txt NOTICES.txt; do
+            unzip -p dist/crewbot-shell-debug.apk "assets/$notice" | cmp - "app/src/main/assets/$notice"
+          done
       - name: Build Windows, DSH and source packages and verify all checksums
         run: |
           npm run package:dsh

@@ -51,7 +51,7 @@ sha256sum dist/crewbot-shell-debug.apk
 
 ## 云端复验
 
-当前云端本机构建的调试 APK 共 3,215,287 字节，SHA-256 为 `89b291ec1a16b52dfc4667b4d44be3d9133dbdc885a47e4b606ec0bb11f32c61`。Gradle 构建成功，Android Lint 显示 `No issues found`，apksigner 验证 v2 签名成功，aapt 读出包名 `app.crewbot.shell`、版本 0.2.0-rc.6（3）、最低 API 29、目标 API 34。CI 或自行构建使用的调试签名和散列可能不同，请对照各自交付清单。初次构建时未连接实体手机。之后的模拟器实测见[交付记录](../docs/DELIVERY.md)。
+审计候选的本机调试 APK 共 3,222,848 字节，SHA-256 为 `e288cb1e6521259f065779550aae9864df35e8adf1f5458093f8e3ed95493a4a`。包内 assets/LICENSE 与仓库根目录 LICENSE 逐字节相同，并附 BotHarness 许可、Apache 2.0 和组件说明。Gradle 构建成功，Android Lint 显示 `No issues found`，apksigner 验证 v2 签名成功，aapt 读出包名 `app.crewbot.shell`、版本 0.2.0-rc.6（3）、最低 API 29、目标 API 34。CI 或自行构建使用的调试签名和散列可能不同，请对照各自交付清单。初次构建时未连接实体手机。之后的模拟器实测见[交付记录](../docs/DELIVERY.md)。
 
 以下命令从仓库根目录运行。最后一项另需 JDK 17、OpenSSL 和 curl。仅为在桌面 JVM 执行 Android 的 Java 源文件，脚本从 Maven Central 取 `org.json:json:20250517` 并校验 SHA-256，也可用 `CREWBOT_JSON_JAR` 指向对应文件的绝对路径。它不会进入 APK。
 

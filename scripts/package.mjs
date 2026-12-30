@@ -87,7 +87,7 @@ ${tableRows}
 ${missingApk}
 ## 上手
 
-1. Windows 10/11 x64 用户解压便携包，双击“验证安装.cmd”，再双击“双击启动.cmd”。内含 Node 26.13.1。第一次可离线体验，正式团队请配置自己的模型。验收和停服备份见 docs/WINDOWS.md。
+1. Windows 10/11 x64 用户解压便携包，双击“验证安装.cmd”，再双击“双击启动.cmd”。内含 Node 26.15.1。第一次可离线体验，正式团队请配置自己的模型。验收和停服备份见 docs/WINDOWS.md。
 2. Android 10 以上可自装 ${version} 调试签名 APK。先部署私网 HTTPS，Windows 双击“配置手机访问.cmd”，再从工作台生成一次性配对码。手机使用私网 HTTPS 地址与配对码连接。主机不开放公网。见 docs/MOBILE.md。
 3. DSH 0.4.0 RC2 用户在 tgz 所在目录运行以下命令，按 docs/DSH.md 登录后打开 /api/crewbot/ui。
 
@@ -98,7 +98,7 @@ ${missingApk}
 
 ## 安全和恢复
 
-原项目许可见 LICENSE。发布包不含私人账本、环境变量文件、用户工作区、个人记忆或模型权重。源代码压缩包来自 Git 白名单。测试请先安装中继依赖。
+原项目许可见 LICENSE（MITNC-1.0）。源码包保留仓库原始 package.json，历史 MIT 字段与许可正文不一致，请以 LICENSE 的限制为准。发布包不含私人账本、环境变量文件、用户工作区、个人记忆或模型权重。源代码压缩包来自 Git 白名单。测试请先安装中继依赖。
 
     npm ci --prefix relay
     npm test

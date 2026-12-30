@@ -8,7 +8,7 @@ WORKDIR /app
 RUN install -d -m 0700 -o node -g node /var/lib/crewbot
 # Explicit allowlist: local environment files, logs, git objects and SQLite
 # databases are never copied into an image layer.
-COPY package.json ./
+COPY LICENSE ./
 COPY src/ ./src/
 COPY public/ ./public/
 COPY scripts/backup.mjs ./scripts/backup.mjs

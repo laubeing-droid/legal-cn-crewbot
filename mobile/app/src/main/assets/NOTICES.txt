@@ -1,0 +1,8 @@
+CrewBot Android
+CrewBot 的许可与保留条款见 assets/LICENSE。
+BotHarness 的复用声明见 assets/BOT-HARNESS-LICENSE。
+
+本应用随附的 AndroidX（包括 WebKit、Core、Lifecycle、Annotation、
+Collection、VersionedParcelable）、Kotlin 标准库及 JetBrains Annotations
+采用 Apache License 2.0，全文见 assets/Apache-2.0.txt。
+这些第三方组件保留各自的版权和原始许可。
