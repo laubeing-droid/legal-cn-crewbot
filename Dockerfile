@@ -14,6 +14,9 @@ COPY public/ ./public/
 COPY scripts/backup.mjs ./scripts/backup.mjs
 COPY scripts/crewbot-snapshot.mjs ./scripts/crewbot-snapshot.mjs
 COPY config/bots.example.json ./config/bots.example.json
+# A private checkout (umask 077) must still be readable by the existing
+# application user. Only immutable program files are in /app.
+RUN chgrp -R node /app && chmod -R u=rwX,g=rX,o= /app
 USER node
 HEALTHCHECK --interval=15s --timeout=4s --start-period=10s --retries=3 \
   CMD ["node","-e","const t=process.env.PANGDUN_TOKEN;if(!t)process.exit(1);fetch('http://127.0.0.1:'+process.env.PANGDUN_PORT+'/api/state',{headers:{Authorization:'Bearer '+t},signal:AbortSignal.timeout(2500)}).then(r=>{if(!r.ok)process.exitCode=1;return r.body?.cancel()}).catch(()=>{process.exitCode=1})"]
