@@ -1,0 +1,24 @@
+[
+  {
+    "model": "Qwen3-1.7B",
+    "ticket": "5cc45254-d64d-44ec-865b-4fcbbfaa24cc",
+    "state": "awaiting_approval",
+    "proposal": {
+      "path": "receipt.txt",
+      "content": "86699\nShanghai"
+    },
+    "approved": false,
+    "assertion": "expected exactly five digits, no other bytes"
+  },
+  {
+    "model": "Qwen3-1.7B",
+    "ticket": "867da5f5-7fae-4ef5-a9c2-d921784e45f6",
+    "state": "awaiting_approval",
+    "proposal": {
+      "path": "receipt.txt",
+      "content": "92994\n"
+    },
+    "approved": false,
+    "assertion": "expected exactly five digits, no other bytes"
+  }
+]

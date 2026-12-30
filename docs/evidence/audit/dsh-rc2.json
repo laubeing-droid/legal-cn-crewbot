@@ -1,0 +1,38 @@
+{
+  "host": "DSH Web 0.4.0-rc.2",
+  "node": "v26.15.1",
+  "platform": "linux",
+  "packageSha256": "5c566fc810a2a2686b031ed2e5f7074468e66de09d87ee792e1fcfad7c198333",
+  "model": "Loopback Messages test server",
+  "approval": "Test responder for one matching assignment",
+  "browserLogin": true,
+  "ticketId": "5121596e-f6db-49e7-9ed5-90d2868548cf",
+  "agentDecisions": [
+    "allowed-once"
+  ],
+  "recovered": [
+    "awaiting_approval",
+    "completed"
+  ],
+  "actions": [
+    {
+      "event": "tool.call",
+      "name": "create_file",
+      "callId": "write-321"
+    },
+    {
+      "event": "tool.result",
+      "name": "create_file",
+      "callId": "write-321"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "receipt.txt",
+      "bytes": 17,
+      "sha256": "2793bdba7779826a576b163f8ba830fa35728d29333f2d1c0b4268e7aa4f4cb7"
+    }
+  ],
+  "disabled": true,
+  "uninstalled": true
+}

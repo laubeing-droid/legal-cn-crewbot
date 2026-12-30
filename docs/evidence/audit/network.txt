@@ -1,0 +1,24 @@
+Receiver killed, restarted with 86016 of 1846463 bytes
+PASS 图像（原图）.png 1846463 sha256:0d182c3b6099e72425ec308cc7c5a2c74010a3b61fe17b7feb15a162e394ce5d
+PASS 复核报告.pdf 1402 sha256:a6bd750177ca7d73f70bcac6c91b898d73176b6733c094d26dcfc3bcab0fcfeb
+PASS 会议纪要.docx 36654 sha256:1f32b24e1ff76dac3e8179a9ad2ea62e3f6846f33d23139d37b13f11fb3b980c
+PASS 核对表.xlsx 4868 sha256:65164571f49f42668d42f7a065d5db7829a7ac59dd191c3e02cc7ef57f70a106
+PASS 汇报.pptx 28262 sha256:c311b6204bd6e3ddcc283f40c271fe3ba77e577af20fa15d53ef766e8f3b57a0
+PASS 长文本.txt 342032 sha256:a558b323abdbc02c60bff9eb5696e7f125177ecd15728af72ee55aa8368baa8a
+PASS corruption, withdrawal, host revoke, re-pair isolation, 6 jobs
+
+PASS server rejected 20MiB + 1 byte without delivery
+Receiver killed, restarted with 86016 of 20971520 bytes
+PASS 边界清单.csv 20971520 sha256:b2ad44601020ab37ffdd50c7e701c911414faa9cc5cdf43f6fb8317cc033cc7f
+Seconds including upload, invalid-file rejection, restart, review & downloads 43.184
+
+Qwen3-4B-Instruct-2507 read incoming-df7d68143d3c07a9de59c3aa2eee711d.txt and requested receipt.txt. Same ticket and approval after SIGKILL: ece8511c-0ae3-48c4-8eec-02a09681520f
+Observed tool calls: [('read_file', 'incoming-df7d68143d3c07a9de59c3aa2eee711d.txt'), ('create_file', 'receipt.txt')]
+PASS downloaded receipt still readable after revoking host
+PASS: input b'Delivery reference: 78400\nDestination: Shanghai\n' output receipt.txt 78400 sha256:ab2e1991be4854365b08be40d480ba5831731156b32517c5075a57b7882365e3
+
+Node 26.15.1 / Linux, Windows package sources and dependencies, private bridge
+PASS server rejected 20MiB + 1 byte without delivery
+Receiver killed, restarted with 86016 of 20971520 bytes
+PASS 边界清单.csv 20971520 sha256:b2ad44601020ab37ffdd50c7e701c911414faa9cc5cdf43f6fb8317cc033cc7f
+Seconds including upload, invalid-file rejection, restart, review & downloads 38.189

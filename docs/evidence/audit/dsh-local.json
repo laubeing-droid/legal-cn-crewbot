@@ -1,0 +1,123 @@
+{
+  "started": "2026-12-30T03:35:33.462Z",
+  "sha256": "5c566fc810a2a2686b031ed2e5f7074468e66de09d87ee792e1fcfad7c198333",
+  "serving": {
+    "id": "Qwen3-0.6B",
+    "aliases": [
+      "Qwen3-0.6B"
+    ],
+    "tags": [],
+    "object": "model",
+    "architecture": {
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "text"
+      ]
+    },
+    "created": 1798601733,
+    "owned_by": "llamacpp",
+    "meta": {
+      "vocab_type": 2,
+      "n_vocab": 151936,
+      "n_ctx": 16384,
+      "n_ctx_train": 40960,
+      "n_embd": 1024,
+      "n_params": 596049920,
+      "size": 390753280,
+      "ftype": "Q4_K - Medium"
+    }
+  },
+  "version": "0.4.0-rc.2",
+  "provider": "llm-pi-ai/openai-completions",
+  "first": {
+    "id": "1db8c270-7ec8-480a-a033-f4f51a17b346",
+    "result": "一共有 5 × 2 = 10 本书。",
+    "state": "completed",
+    "error": null
+  },
+  "before": {
+    "requireArtifact": true,
+    "id": "b85a3f90-6655-460b-b4d6-9b5e7a23c30d",
+    "result": null,
+    "state": "awaiting_approval",
+    "error": null,
+    "call": {
+      "name": "create_file",
+      "args": {
+        "path": "meeting.txt",
+        "content": "周五下午三点，请到二楼会议室参加例会。"
+      }
+    }
+  },
+  "restored": true,
+  "after": {
+    "id": "b85a3f90-6655-460b-b4d6-9b5e7a23c30d",
+    "result": "文件 \"meeting.txt\" 已成功创建，内容为：\"周五下午三点，请到二楼会议室参加例会。\"。",
+    "state": "completed",
+    "error": null,
+    "verification": {
+      "state": "artifact_verified",
+      "verifiedArtifacts": [
+        {
+          "path": "meeting.txt",
+          "bytes": 57,
+          "sha256": "9f5581d44d7a791063be0c5ed7bfa44994d3768097a091a3759d1090e2ccea06"
+        }
+      ],
+      "readCount": 0,
+      "failedTools": 0
+    }
+  },
+  "downloaded": true,
+  "tools": [
+    {
+      "event": "tool.call",
+      "name": "create_file"
+    },
+    {
+      "event": "tool.result",
+      "name": "create_file"
+    }
+  ],
+  "metrics": {
+    "bots": [
+      {
+        "botId": "chief",
+        "tokens": {
+          "input": 73,
+          "output": 15
+        },
+        "elapsedMs": {
+          "avg": null,
+          "max": null,
+          "toolResults": 0
+        },
+        "failures": 0,
+        "blocked": 0,
+        "stuck": []
+      },
+      {
+        "botId": "clerk",
+        "tokens": {
+          "input": 656,
+          "output": 64
+        },
+        "elapsedMs": {
+          "avg": 20,
+          "max": 20,
+          "toolResults": 1
+        },
+        "failures": 0,
+        "blocked": 0,
+        "stuck": []
+      }
+    ],
+    "chat": {
+      "total": 0,
+      "byState": {}
+    }
+  },
+  "removed": true
+}

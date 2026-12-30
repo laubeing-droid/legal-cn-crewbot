@@ -1,0 +1,24 @@
+AOSP API 29 x86 / WebView 74.0.3729.185
+UI Automator · app.crewbot.shell:id/config_status
+04-http-rejected  请填写可信的私网 HTTPS 地址，直连时不带路径或参数。
+05-legacy-webview-blocked  请先更新 Android System WebView，再重新打开应用。无需输入主机口令。
+06-resumed  请先更新 Android System WebView，再重新打开应用。无需输入主机口令。
+07-reopened  (empty)
+
+Device check output
+PASS installed 0.2.0-rc.6
+PASS current user resolves CrewBot launcher
+Waiting for slow AOSP process: System UI isn't responding
+PASS 01-first-open
+PASS 02-relay
+PASS 03-address
+PASS 04-http-rejected
+PASS 04-link
+PASS 04-direct
+PASS 04-masked
+PASS 05-legacy-webview-blocked
+TLS test not run on WebView 74. Use the API 35 image for TLS refusal.
+PASS 06-resumed
+PASS HOME, sleep, wake and resume same process
+PASS 07-reopened
+PASS no connection after force-stop, uninstalled

@@ -2,7 +2,7 @@
 
 基线为 `829aa6500c02c1a3a41dfc9f80268f44a2fd29fe`，施工分支为 `codex/cloud-crewbot-optimization`。本次版本为 0.2.0-rc.6。请以包内 VERSION.txt、打包清单的提交与 SHA-256 区分构建。原仓 LICENSE 保持不变，未发布公开版本。
 
-> 以下为 `a3eab48` 及之前的验收记录。审计候选仍使用 rc.6 版本号，但已更新 Windows 运行时、Zod 与 Android 许可附件。旧包的 APK、插件散列和安装记录仅适用于当时构建。请根据新包 PACKAGE.md 和本次审计报告核对实际交付物。
+> 以下为 `a3eab48` 及之前的验收记录。审计候选仍使用 rc.6 版本号，但已更新 Windows 运行时、Zod 与 Android 许可附件。旧包的 APK、插件散列和安装记录仅适用于当时构建。请根据新包 PACKAGE.md 和[本次审计报告](RELEASE-AUDIT.md)核对实际交付物。
 
 ## 下班前与第二天
 

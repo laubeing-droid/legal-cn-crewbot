@@ -1,0 +1,13 @@
+{
+  "model": "Qwen3-0.6B",
+  "ticket": "03f308a8-f4d9-4ce8-8ce1-fc2687d8eddc",
+  "input": "two new API roles",
+  "answers": 1,
+  "stopped": "SIGKILL",
+  "lostResponseDeduped": true,
+  "approvalRestored": true,
+  "toolCalls": 1,
+  "originalAfterOverwrite": true,
+  "bytes": 57,
+  "sha256": "9f5581d44d7a791063be0c5ed7bfa44994d3768097a091a3759d1090e2ccea06"
+}
