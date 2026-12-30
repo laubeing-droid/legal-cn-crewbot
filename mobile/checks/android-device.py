@@ -40,6 +40,13 @@ def wait(check, timeout=145):
 
 
 def tree():
+    # The software AVD can fall asleep between the screenshot and the next
+    # interaction. Only foreground checks use tree(), never the sleep assertion.
+    if re.search(r'mWakefulness=(Asleep|Dozing)', shell('dumpsys', 'power')):
+        print('Waking the idle AVD before reading foreground controls', flush=True)
+        key('WAKEUP')
+        wait(lambda: 'mWakefulness=Awake' in shell('dumpsys', 'power'))
+        shell('wm', 'dismiss-keyguard')
     file = '/data/local/tmp/crewbot-ui.xml'
     # The bridge returns success with no file during focus transitions.
     # Every caller polls a fresh tree, including the cold-start ANR handler.
@@ -164,9 +171,14 @@ def tap(name):
         if target is None:
             reveal(ui, name)
             return False
+        if name == 'save_button':
+            # Read the current form after a system dialog. Never retry a submit.
+            if not any('mCurrentFocus=' in line and package+'/' in line
+                       for line in shell('dumpsys', 'window').splitlines()):
+                return False
         return target.get('enabled') == 'true'
     target = node(last, name)
-    if target is None or target.get('enabled') != 'true':
+    if name == 'save_button' or target is None or target.get('enabled') != 'true':
         print('Locating visible control:',name,flush=True)
         wait(available, 220)
     target = node(last, name)
