@@ -2,7 +2,7 @@ name: CrewBot Android emulator
 on:
   workflow_dispatch:
   push:
-    branches: [codex/cloud-crewbot-optimization]
+    branches: [main]
     paths:
       - mobile/**
       - .github/workflows/crewbot-android-device.yml

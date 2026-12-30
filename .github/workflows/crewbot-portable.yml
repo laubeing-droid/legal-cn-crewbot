@@ -1,7 +1,7 @@
 name: Verify Windows and package CrewBot
 on:
   push:
-    branches: [codex/cloud-crewbot-optimization]
+    branches: [main]
     paths:
       - .github/workflows/crewbot-portable.yml
       - windows/**
